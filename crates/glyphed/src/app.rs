@@ -1,27 +1,39 @@
 //! The running editor: turns input and finished background work into changes.
 
-use std::collections::VecDeque;
+mod find;
+mod project;
+mod tree;
+
+use std::collections::{HashSet, VecDeque};
 use std::env;
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
 use glyphed_core::{Format, Motion, Rope, Selection};
-use glyphed_project::{Contents, Copy, Fingerprint, LoadError, Loaded, SaveError, Store};
+use glyphed_project::{
+    Contents, Copy, Fingerprint, LoadError, Loaded, SaveError, SearchEvent, Store,
+};
 use glyphed_syntax::Highlights;
 use glyphed_tui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use glyphed_tui::ratatui::Frame;
-use glyphed_tui::{Clipboard, ClipboardReply, Event, Input, Session, printable, send_to_terminal};
+use glyphed_tui::{
+    Clipboard, ClipboardReply, Event, Field, Input, Session, printable, send_to_terminal,
+};
 
 use crate::command::{Command, Key, Keymap, Movement};
 use crate::config::{self, Files, Settings};
-use crate::disk::{self, Done, Id, Job, Keep, Opened, Save};
+use crate::disk::{self, Done, Id, Job, Keep, Opened, Save, Watched};
 use crate::document::Document;
-use crate::draw::{Scene, Tabs, draw};
-use crate::prompt::{Action, Item, List, PathField, Prompt, parse_line};
+use crate::draw::{Places, Scene, draw};
+use crate::prompt::{Action, FindBar, Item, List, PathField, Prompt, parse_line};
+use find::{Edits, Find, Key as FindKey};
+pub use project::{Results, Row};
+pub use tree::Tree;
 
 /// How long to wait for the desktop's clipboard.
 const PASTE_WAIT: Duration = Duration::from_secs(1);
@@ -42,6 +54,17 @@ pub enum Message {
     Done(Done),
     Clipboard(ClipboardReply),
     KeepFailed(io::Error),
+    Found(FindKey, Vec<Range<usize>>),
+    Edits(Edits),
+    Search(u64, SearchEvent),
+}
+
+/// Where key presses go, unless a prompt is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Focus {
+    Editor,
+    Tree,
+    Results,
 }
 
 /// Something that must arrive before more input is used.
@@ -87,7 +110,12 @@ pub struct App {
     flow: Option<Flow>,
     /// Copies left by editors that have ended.
     copies: Vec<Copy>,
-    tabs: Tabs,
+    places: Places,
+    pub focus: Focus,
+    find: Find,
+    pub results: Option<Results>,
+    pub tree: Option<Tree>,
+    destination: Option<project::Destination>,
     dragging: bool,
     redraw: bool,
     last_id: u64,
@@ -158,7 +186,12 @@ impl App {
             held: VecDeque::new(),
             flow: None,
             copies: Vec::new(),
-            tabs: Tabs::default(),
+            places: Places::default(),
+            focus: Focus::Editor,
+            find: Find::default(),
+            results: None,
+            tree: None,
+            destination: None,
             dragging: false,
             redraw: false,
             last_id: 0,
@@ -209,9 +242,16 @@ impl App {
             document.view.wrap = self.wrap;
             document.view.tab = self.settings.tab_width;
         }
-        self.tabs = draw(
+        let found = self.marked();
+        let summary = self.find_summary();
+        self.places = draw(
             frame,
             Scene {
+                found: &found,
+                summary: &summary,
+                focus: self.focus,
+                tree: self.tree.as_mut().filter(|tree| tree.visible),
+                results: self.results.as_mut(),
                 documents: &mut self.documents,
                 current: self.current,
                 prompt: self.prompt.as_mut(),
@@ -238,7 +278,8 @@ impl App {
         let documents = documents
             .flat_map(|d| [d.keep_due(), d.check_due])
             .flatten();
-        documents.chain(paste).min()
+        let tree = self.tree.as_ref().and_then(Tree::due);
+        documents.chain(paste).chain(tree).min()
     }
 
     pub fn tick(&mut self, now: Instant) {
@@ -246,6 +287,10 @@ impl App {
             && until <= now
         {
             self.paste(None);
+        }
+        let tree = self.tree.as_ref().and_then(Tree::due);
+        if tree.is_some_and(|due| due <= now) {
+            self.refresh_stale();
         }
         for i in 0..self.documents.len() {
             let document = &mut self.documents[i];
@@ -367,8 +412,12 @@ impl App {
     }
 
     fn watch(&self) {
-        let paths = self.documents.iter().filter_map(|d| d.path.clone());
-        self.send(Job::Watch(paths.collect()));
+        let files = self.documents.iter().filter_map(|d| d.path.clone());
+        let folders = self.tree.as_ref().map_or(HashSet::new(), Tree::folders);
+        self.send(Job::Watch(Watched {
+            files: files.collect(),
+            folders,
+        }));
     }
 
     fn show(&mut self, index: usize) {
@@ -429,7 +478,21 @@ impl App {
                 }
             }
             Message::Done(done) => self.done(done),
+            Message::Found(key, ranges) => self.found(key, ranges),
+            Message::Search(number, event) => self.search_event(number, event),
+            Message::Edits(edits) if edits.project.is_some() => self.project_edits(edits),
+            Message::Edits(edits) => {
+                self.notice = match self.apply_edits(edits) {
+                    Ok(0) => "nothing to replace".into(),
+                    Ok(number) => {
+                        let what = project::count(number, "match", "matches");
+                        format!("replaced {what}")
+                    }
+                    Err(why) => format!("nothing replaced: {why}"),
+                };
+            }
         }
+        self.refresh_matches();
         self.open_next();
         self.release();
     }
@@ -497,6 +560,14 @@ impl App {
                 self.wait = None;
                 self.claimed(id, copy, result);
             }
+            Done::FoldersChanged(folders) => self.folders_changed(folders),
+            Done::Listed { folder, result } => self.listed(folder, result),
+            Done::Tree { job, result } => self.tree_changed(job, result),
+            Done::Replaced { number, report } => {
+                if self.results.as_ref().is_some_and(|r| r.number == number) {
+                    self.replaced(Some(report));
+                }
+            }
             Done::Changed(paths) => {
                 let due = Some(Instant::now() + CHECK_AFTER);
                 for document in &mut self.documents {
@@ -546,10 +617,13 @@ impl App {
 
     fn opened(&mut self, path: PathBuf, result: Opened) {
         match result {
+            Opened::Folder => self.open_folder(path),
             Opened::Already => {
                 let same = |d: &Document| d.path.as_ref() == Some(&path);
                 if let Some(index) = self.documents.iter().position(same) {
                     self.show(index);
+                    self.focus = Focus::Editor;
+                    self.arrive();
                 }
             }
             Opened::Binary => {
@@ -580,6 +654,8 @@ impl App {
                 }
                 document.path = Some(path);
                 self.add(document);
+                self.focus = Focus::Editor;
+                self.arrive();
                 self.offer(copies, id);
             }
         }
@@ -1017,12 +1093,14 @@ impl App {
             return;
         }
         let (x, y) = (mouse.column, mouse.row);
-        let tab = self
-            .tabs
-            .places
-            .iter()
-            .find(|(place, _)| place.contains(&x));
-        let tab = tab.filter(|_| y == self.tabs.row).map(|(_, index)| *index);
+        let tab = self.places.tabs.iter();
+        let tab = tab.clone().find(|(place, _)| place.contains(&x));
+        let tab = tab
+            .filter(|_| y == self.places.tab_row)
+            .map(|(_, index)| *index);
+        if self.mouse_in_panel(mouse) {
+            return;
+        }
         let dragging = std::mem::take(&mut self.dragging);
         let mut drag = dragging;
         let document = self.document();
@@ -1034,10 +1112,12 @@ impl App {
                     // A click held back while a file opened may be out of date.
                     if index < self.documents.len() {
                         self.show(index);
+                        self.focus = Focus::Editor;
                     }
                 } else if document.view.contains(x, y) {
                     document.buffer.set_selections(vec![Selection::at(at)]);
                     drag = true;
+                    self.focus = Focus::Editor;
                 }
             }
             MouseEventKind::Drag(MouseButton::Left) if dragging => {
@@ -1059,6 +1139,81 @@ impl App {
         self.dragging = drag;
     }
 
+    /// Uses a click or a scroll in the tree or the results.
+    fn mouse_in_panel(&mut self, mouse: MouseEvent) -> bool {
+        let at = (mouse.column, mouse.row).into();
+        let (focus, area) = if self.places.tree.contains(at) {
+            (Focus::Tree, self.places.tree)
+        } else if self.places.results.contains(at) {
+            (Focus::Results, self.places.results)
+        } else {
+            return false;
+        };
+        // The end of a selection made in the text.
+        if self.dragging {
+            return false;
+        }
+        let row = usize::from(mouse.row - area.y);
+        let (top, chosen, rows) = match (focus, &mut self.tree, &mut self.results) {
+            (Focus::Tree, Some(tree), _) => (&mut tree.top, &mut tree.chosen, tree.rows.len()),
+            (_, _, Some(results)) => {
+                let rows = results.rows();
+                (&mut results.top, &mut results.chosen, rows)
+            }
+            _ => return true,
+        };
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.focus = focus;
+                if *top + row < rows {
+                    *chosen = *top + row;
+                    match focus {
+                        Focus::Tree => self.activate_tree_row(),
+                        _ => self.open_result(),
+                    }
+                }
+            }
+            MouseEventKind::ScrollUp => *chosen = chosen.saturating_sub(3),
+            MouseEventKind::ScrollDown => *chosen = (*chosen + 3).min(rows.saturating_sub(1)),
+            _ => {}
+        }
+        true
+    }
+
+    fn next_panel(&mut self) {
+        let tree = self.tree.as_ref().is_some_and(|tree| tree.visible);
+        let results = self.results.is_some();
+        self.focus = match self.focus {
+            Focus::Editor if tree => Focus::Tree,
+            Focus::Editor | Focus::Tree if results => Focus::Results,
+            _ => Focus::Editor,
+        };
+    }
+
+    /// A key was pressed in the tree or the results.
+    fn panel_key(&mut self, command: Option<Command>, typed: Option<char>) {
+        let used = match (self.focus, command) {
+            (_, Some(Command::Cancel)) => {
+                self.focus = Focus::Editor;
+                true
+            }
+            (Focus::Tree, Some(command)) => self.tree_key(command),
+            (Focus::Results, Some(command)) => self.results_key(command),
+            (Focus::Results, None) if typed == Some(' ') => {
+                self.toggle_result();
+                true
+            }
+            _ => false,
+        };
+        // Anything meant for the text would be done out of sight.
+        if let Some(command) = command
+            && !used
+            && !command.is_for_text()
+        {
+            self.run_command(command);
+        }
+    }
+
     fn key(&mut self, event: KeyEvent) {
         let command = self.keys.command(Key::pressed(event));
         let typed = match event.code {
@@ -1073,6 +1228,10 @@ impl App {
         };
         if self.prompt.is_some() {
             self.prompt_key(event.code, command, typed);
+            return;
+        }
+        if self.focus != Focus::Editor {
+            self.panel_key(command, typed);
             return;
         }
         if let Some(command) = command {
@@ -1097,10 +1256,15 @@ impl App {
     pub fn run_command(&mut self, command: Command) {
         let current = self.current;
         match command {
-            Command::New => self.add_untitled(Rope::new()),
+            Command::New => {
+                self.add_untitled(Rope::new());
+                self.focus = Focus::Editor;
+            }
             Command::Open => {
                 let path = self.document().path.clone();
                 let folder = path.as_deref().and_then(Path::parent).map(Path::to_owned);
+                let project = || self.tree.as_ref().map(|tree| tree.root.clone());
+                let folder = folder.or_else(project);
                 let folder = folder
                     .or_else(|| env::current_dir().ok())
                     .unwrap_or_default();
@@ -1150,9 +1314,28 @@ impl App {
                 }
             }
             Command::Recover => self.list_copies(),
+            Command::Find => self.open_find(false, false),
+            Command::Replace => self.open_find(true, false),
+            Command::FindInProject => self.open_find(false, true),
+            Command::ReplaceInProject => self.open_find(true, true),
+            Command::FindNext => self.find_next(false),
+            Command::FindPrevious => self.find_next(true),
+            Command::ReplaceAll => self.replace_all_in_document(),
+            Command::ToggleCase | Command::ToggleWord | Command::ToggleRegex => {
+                self.toggle_option(command);
+            }
+            Command::StopSearch => self.stop_search(),
+            Command::CloseResults => self.close_results(),
+            Command::NextPanel => self.next_panel(),
+            Command::ToggleTree => self.toggle_tree(),
+            Command::RefreshTree => self.refresh_tree(),
+            Command::TreeNewFile | Command::TreeNewFolder | Command::TreeRename => {
+                self.ask_tree_name(command);
+            }
+            Command::TreeDelete => self.ask_to_trash(),
             Command::Palette => self.prompt = Some(Prompt::List(List::palette(&self.keys))),
             Command::GoToLine => {
-                self.prompt = Some(Prompt::Line(glyphed_tui::Field::new("Go to line", "")));
+                self.prompt = Some(Prompt::Line(Field::new("Go to line", "")));
             }
             Command::NextTab => self.show((current + 1) % self.documents.len()),
             Command::PreviousTab => {
@@ -1268,12 +1451,10 @@ impl App {
                 if let Some(field) = field(prompt) {
                     field.insert(&pieces.concat());
                 }
-                if let Some(Prompt::List(list)) = &mut self.prompt {
-                    list.typed();
-                }
+                self.field_changed();
             }
             None => {
-                if !self.may_edit() {
+                if self.focus != Focus::Editor || !self.may_edit() {
                     return;
                 }
                 let document = self.document();
@@ -1337,8 +1518,34 @@ impl App {
                 self.send(Job::Complete { typed, path });
                 return;
             }
+            (KeyCode::Tab | KeyCode::BackTab, Prompt::Find(bar)) => {
+                bar.second = bar.replacement.is_some() && !bar.second;
+                return;
+            }
             (KeyCode::Tab | KeyCode::BackTab, _) => return,
             _ => {}
+        }
+        if let (Prompt::Find(bar), Some(command)) = (&*prompt, command) {
+            let in_project = bar.in_project;
+            match command {
+                Command::FindNext | Command::FindPrevious if !in_project => {
+                    self.find_next(command == Command::FindPrevious);
+                    return;
+                }
+                Command::ReplaceAll
+                | Command::ToggleCase
+                | Command::ToggleWord
+                | Command::ToggleRegex => {
+                    self.run_command(command);
+                    return;
+                }
+                Command::Find | Command::Replace | Command::FindInProject => {
+                    self.prompt = None;
+                    self.run_command(command);
+                    return;
+                }
+                _ => {}
+            }
         }
         let Some(field) = field(prompt) else { return };
         let before = field.buffer.version();
@@ -1376,15 +1583,32 @@ impl App {
         if field.buffer.version() == before {
             return;
         }
-        match prompt {
-            Prompt::List(list) => list.typed(),
-            Prompt::Open(path) | Prompt::SaveAs(_, path) => path.names.clear(),
+        self.field_changed();
+    }
+
+    /// The text of the prompt is different now.
+    fn field_changed(&mut self) {
+        match &mut self.prompt {
+            Some(Prompt::List(list)) => list.typed(),
+            Some(Prompt::Open(path) | Prompt::SaveAs(_, path)) => path.names.clear(),
+            Some(Prompt::Find(bar)) => {
+                if bar.second {
+                    let template = bar.replacement.as_ref().map(Field::text);
+                    self.find.template = template.unwrap_or_default();
+                } else {
+                    self.pattern_changed();
+                }
+            }
             _ => {}
         }
     }
 
     /// Enter was pressed.
     fn accept(&mut self) {
+        if matches!(self.prompt, Some(Prompt::Find(_))) {
+            self.accept_find();
+            return;
+        }
         match self.prompt.take() {
             Some(Prompt::Open(path)) => {
                 let text = path.field.text();
@@ -1422,6 +1646,7 @@ impl App {
                 }
                 None => self.notice = "type a line number, or line:column".into(),
             },
+            Some(Prompt::Name(naming, field)) => self.accept_name(naming, &field.text()),
             Some(Prompt::List(list)) => {
                 if let Some(action) = list.action() {
                     self.act(action);
@@ -1473,6 +1698,9 @@ impl App {
                 self.send(Job::Claim { id, copy });
                 self.wait = Some(Wait::Restore);
             }
+            Action::ReplaceInProject => self.replace_in_project(),
+            Action::Trash(path) => self.send(Job::Tree(disk::TreeJob::Trash(path))),
+            Action::DeleteForever(path) => self.send(Job::Tree(disk::TreeJob::Delete(path))),
             Action::DeleteCopy(copy) => {
                 self.copies.retain(|c| c.file != copy.file);
                 self.send(Job::DeleteCopy(copy));
@@ -1481,10 +1709,16 @@ impl App {
     }
 }
 
-fn field(prompt: &mut Prompt) -> Option<&mut glyphed_tui::Field> {
+fn field(prompt: &mut Prompt) -> Option<&mut Field> {
     Some(match prompt {
         Prompt::Open(path) | Prompt::SaveAs(_, path) => &mut path.field,
-        Prompt::Line(field) => field,
+        Prompt::Line(field) | Prompt::Name(_, field) => field,
+        Prompt::Find(FindBar {
+            replacement: Some(field),
+            second: true,
+            ..
+        }) => field,
+        Prompt::Find(bar) => &mut bar.pattern,
         Prompt::List(list) => &mut list.field,
         Prompt::Choice { .. } => return None,
     })

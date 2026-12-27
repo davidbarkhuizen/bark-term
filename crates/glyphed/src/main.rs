@@ -6,12 +6,13 @@ mod document;
 mod draw;
 mod prompt;
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{self, IsTerminal};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::time::Instant;
 use std::{env, fs};
@@ -19,7 +20,7 @@ use std::{env, fs};
 use app::{App, Message, Setup};
 use config::Files;
 use glyphed_core::{Query, find_all};
-use glyphed_project::Store;
+use glyphed_project::{Search, SearchEvent, Store};
 use glyphed_tui::{Clipboard, Session, start_input};
 
 const USAGE: &str = "\
@@ -27,7 +28,7 @@ A text editor for the terminal.
 
   glyphed [FILE]...               open files, or an empty one
   glyphed --check                 check this terminal's keys, mouse and clipboard
-  glyphed --search PATTERN FILE   time an in-file regular expression search
+  glyphed --search PATTERN PATH   time a regular expression search of a file or folder
   glyphed --version
 
 Use -- before a file name that starts with a dash.";
@@ -112,12 +113,30 @@ fn edit(paths: Vec<PathBuf>) -> io::Result<()> {
 }
 
 fn search(pattern: &str, path: &Path) -> io::Result<()> {
+    let query = Query::new(pattern, true, true, false).map_err(io::Error::other)?;
     let start = Instant::now();
+    if path.is_dir() {
+        let count = AtomicUsize::new(0);
+        let search = Search {
+            folder: path,
+            query: &query,
+            template: None,
+            open: HashMap::new(),
+            cancel: &AtomicBool::new(false),
+        };
+        search.run(|event| {
+            if let SearchEvent::File(found) = event {
+                count.fetch_add(found.matches.len(), Ordering::Relaxed);
+            }
+        });
+        let count = count.into_inner();
+        println!("search: {:?}, {count} matches", start.elapsed());
+        return Ok(());
+    }
     let text = glyphed_project::load(path)
         .map_err(|error| io::Error::other(error.to_string()))?
         .text;
     println!("load:   {:?}", start.elapsed());
-    let query = Query::new(pattern, true, true, false).map_err(io::Error::other)?;
     let start = Instant::now();
     let found = find_all(&text, &query, &AtomicBool::new(false)).unwrap_or_default();
     println!("search: {:?}, {} matches", start.elapsed(), found.len());

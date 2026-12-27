@@ -9,4 +9,4 @@ mod search;
 pub use buffer::{Buffer, ByteEdit, Motion, Point, Selection};
 pub use format::{Format, Indent};
 pub use ropey::{Rope, RopeSlice};
-pub use search::{Query, SearchError, find_all};
+pub use search::{Query, Replacement, SearchError, find_all, replace_all};

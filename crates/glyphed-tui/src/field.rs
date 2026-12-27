@@ -52,6 +52,6 @@ impl Field {
         };
         self.view.follow(&self.buffer, rest, true);
         self.view
-            .draw(screen, &self.buffer, &Highlights::default(), theme)
+            .draw(screen, &self.buffer, &Highlights::default(), &[], theme)
     }
 }

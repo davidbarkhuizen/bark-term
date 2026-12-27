@@ -15,7 +15,7 @@ use crate::recovery::{Contents, Details, Store};
 /// The largest file that can be opened, in bytes.
 pub const LARGEST: u64 = 100 << 20;
 
-const BOM: &str = "\u{feff}";
+pub(crate) const BOM: &str = "\u{feff}";
 
 /// How a file looked when it was last loaded or saved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +50,13 @@ impl Fingerprint {
             }
         }
         Ok(Self::new(&meta, hasher.finish()))
+    }
+
+    /// Describes a file whose contents have just been read.
+    pub(crate) fn of_bytes(meta: &Metadata, bytes: &[u8]) -> Self {
+        let mut hasher = DefaultHasher::new();
+        hasher.write(bytes);
+        Self::new(meta, hasher.finish())
     }
 
     fn new(meta: &Metadata, hash: u64) -> Self {
@@ -152,6 +159,11 @@ impl From<io::Error> for LoadError {
     }
 }
 
+/// Whether there are zero bytes near the start.
+pub(crate) fn is_binary(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(8192)].contains(&0)
+}
+
 /// Loads a file. One that does not exist gives an empty text.
 pub fn load(path: &Path) -> Result<Loaded, LoadError> {
     let file = match open_regular(path) {
@@ -176,12 +188,10 @@ pub fn load(path: &Path) -> Result<Loaded, LoadError> {
     if bytes.len() as u64 > LARGEST {
         return Err(LoadError::TooLarge);
     }
-    let mut hasher = DefaultHasher::new();
-    hasher.write(&bytes);
     // If the file changed while being read, the size or time will not match
     // later, and the hash then shows the difference.
-    let print = Fingerprint::new(&meta, hasher.finish());
-    let binary = bytes[..bytes.len().min(8192)].contains(&0);
+    let print = Fingerprint::of_bytes(&meta, &bytes);
+    let binary = is_binary(&bytes);
     let (text, lossy) = match std::str::from_utf8(&bytes) {
         Ok(text) => (std::borrow::Cow::from(text), false),
         Err(_) => (String::from_utf8_lossy(&bytes), true),

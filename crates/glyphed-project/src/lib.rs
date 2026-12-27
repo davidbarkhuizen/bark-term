@@ -1,7 +1,13 @@
-//! Files on disk: loading, safe saving, and recovery copies.
+//! Files on disk: loading, safe saving, recovery copies, the project's folders,
+//! and searching and replacing in all its files.
 
 mod file;
 mod recovery;
+mod search;
+pub mod tree;
 
 pub use file::{Fingerprint, LARGEST, LoadError, Loaded, SaveError, Saved, load, resolve, save};
 pub use recovery::{Contents, Copy, Details, Store};
+pub use search::{
+    FileMatches, LineMatch, OpenText, Replace, Report, Search, SearchEvent, replace_files,
+};

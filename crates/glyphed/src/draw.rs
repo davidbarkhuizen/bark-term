@@ -7,11 +7,19 @@ use glyphed_tui::ratatui::style::Style;
 use glyphed_tui::{Theme, printable};
 use unicode_width::UnicodeWidthStr;
 
+use glyphed_project::LineMatch;
+use glyphed_project::tree::Kind;
+use glyphed_tui::ratatui::style::Modifier;
+
+use crate::app::{Focus, Results, Row, Tree};
 use crate::document::Document;
-use crate::prompt::Prompt;
+use crate::prompt::{FindBar, Prompt};
 
 /// Rows of a list above the bottom line.
 const LIST: u16 = 12;
+
+/// The widest that the tree gets.
+const TREE: u16 = 32;
 
 /// Everything the screen shows.
 pub struct Scene<'a> {
@@ -20,16 +28,24 @@ pub struct Scene<'a> {
     pub prompt: Option<&'a mut Prompt>,
     pub notice: &'a str,
     pub theme: &'a Theme,
+    /// Matches to mark, by byte range.
+    pub found: &'a [Range<usize>],
+    pub summary: &'a str,
+    pub focus: Focus,
+    pub tree: Option<&'a mut Tree>,
+    pub results: Option<&'a mut Results>,
 }
 
-/// The top line, for finding which tab was clicked.
+/// Where things are, for the mouse.
 #[derive(Default)]
-pub struct Tabs {
-    pub row: u16,
-    pub places: Vec<(Range<u16>, usize)>,
+pub struct Places {
+    pub tab_row: u16,
+    pub tabs: Vec<(Range<u16>, usize)>,
+    pub tree: Rect,
+    pub results: Rect,
 }
 
-pub fn draw(frame: &mut Frame, scene: Scene) -> Tabs {
+pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
     let area = frame.area();
     let theme = scene.theme;
     let line = |y| Rect {
@@ -38,29 +54,286 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Tabs {
         ..area
     };
     let bottom = line(area.bottom().saturating_sub(1));
-    let text = Rect {
+    // A second line for the bar must not hide text.
+    let two_lines = matches!(
+        scene.prompt,
+        Some(Prompt::Find(FindBar {
+            replacement: Some(_),
+            ..
+        }))
+    );
+    let mut text = Rect {
         y: area.y + 1.min(area.height),
-        height: area.height.saturating_sub(2),
+        height: area.height.saturating_sub(if two_lines { 3 } else { 2 }),
         ..area
     };
+    let screen = frame.buffer_mut();
+    let mut places = Places {
+        tab_row: area.y,
+        tabs: draw_tabs(screen, line(area.y), scene.documents, scene.current, theme),
+        ..Places::default()
+    };
+    if let Some(tree) = scene.tree {
+        let width = TREE.min(text.width / 3);
+        places.tree = Rect { width, ..text };
+        text.x += width;
+        text.width -= width;
+        draw_tree(screen, places.tree, tree, scene.focus == Focus::Tree, theme);
+    }
+    if let Some(results) = scene.results {
+        let height = text.height * 2 / 5;
+        text.height -= height;
+        let title = Rect {
+            y: text.bottom(),
+            height: height.min(1),
+            ..text
+        };
+        places.results = Rect {
+            y: title.bottom(),
+            height: height.saturating_sub(1),
+            ..text
+        };
+        let focused = scene.focus == Focus::Results;
+        if height > 0 {
+            fill(screen, title, &results.title(), theme.bar);
+            draw_results(screen, places.results, results, focused, theme);
+        }
+    }
+
     let document = &mut scene.documents[scene.current];
     document
         .view
         .follow(&document.buffer, text, document.follow);
-    let screen = frame.buffer_mut();
-    let mut cursor = document
-        .view
-        .draw(screen, &document.buffer, &document.colours, theme);
-    let status = status(document, scene.notice);
-    let tabs = draw_tabs(screen, line(area.y), scene.documents, scene.current, theme);
+    let mut cursor = document.view.draw(
+        screen,
+        &document.buffer,
+        &document.colours,
+        scene.found,
+        theme,
+    );
+    if scene.focus != Focus::Editor {
+        cursor = None;
+    }
+    let above = Rect {
+        y: area.y + 1.min(area.height),
+        height: area.height.saturating_sub(2),
+        ..area
+    };
     match scene.prompt {
-        None => fill(screen, bottom, &status, theme.bar),
-        Some(prompt) => cursor = draw_prompt(screen, text, bottom, prompt, scene.notice, theme),
+        None => fill(screen, bottom, &status(document, scene.notice), theme.bar),
+        Some(Prompt::Find(bar)) => {
+            cursor = draw_find(
+                screen,
+                above,
+                bottom,
+                bar,
+                scene.summary,
+                scene.notice,
+                theme,
+            );
+        }
+        Some(prompt) => cursor = draw_prompt(screen, above, bottom, prompt, scene.notice, theme),
     }
     if let Some(at) = cursor {
         frame.set_cursor_position(at);
     }
-    tabs
+    places
+}
+
+fn draw_find(
+    screen: &mut Screen,
+    above: Rect,
+    bottom: Rect,
+    bar: &mut FindBar,
+    summary: &str,
+    notice: &str,
+    theme: &Theme,
+) -> Option<(u16, u16)> {
+    let first = if bar.replacement.is_some() && above.height > 0 {
+        Rect {
+            y: above.bottom() - 1,
+            height: 1,
+            ..above
+        }
+    } else {
+        bottom
+    };
+    let mut message = printable(summary);
+    if !notice.is_empty() {
+        message += "  ";
+        message += notice;
+    }
+    let width = (message.width() as u16 + 2).min(first.width / 2);
+    let left = Rect {
+        width: first.width - width,
+        ..first
+    };
+    let right = Rect {
+        x: left.right(),
+        width,
+        ..first
+    };
+    let mut cursor = bar.pattern.draw(screen, left, theme);
+    fill(screen, right, &format!(" {message}"), theme.bar);
+    if let Some(field) = &mut bar.replacement {
+        let second = field.draw(screen, bottom, theme);
+        if bar.second {
+            cursor = second;
+        }
+    }
+    cursor
+}
+
+/// The style and mark of a row in a list.
+fn row_style(chosen: bool, focused: bool, theme: &Theme) -> (Style, char) {
+    match (chosen, focused) {
+        (true, true) => (theme.text.patch(theme.chosen), '>'),
+        (true, false) => (theme.text, '>'),
+        _ => (theme.text, ' '),
+    }
+}
+
+/// Scrolls so that the chosen row is visible.
+fn keep_visible(top: &mut usize, chosen: usize, height: usize) {
+    *top = (*top).clamp((chosen + 1).saturating_sub(height), chosen);
+}
+
+fn draw_tree(screen: &mut Screen, area: Rect, tree: &mut Tree, focused: bool, theme: &Theme) {
+    tree.height = usize::from(area.height).max(1);
+    keep_visible(&mut tree.top, tree.chosen, tree.height);
+    let inside = Rect {
+        width: area.width.saturating_sub(1),
+        ..area
+    };
+    for y in area.top()..area.bottom() {
+        fill(
+            screen,
+            Rect {
+                y,
+                height: 1,
+                ..area
+            },
+            "",
+            theme.text,
+        );
+        if area.width > 0 {
+            screen.set_string(area.right() - 1, y, "│", theme.dim);
+        }
+    }
+    let rows = tree.rows.iter().enumerate().skip(tree.top);
+    for ((index, row), y) in rows.zip(area.top()..area.bottom()) {
+        let (style, mark) = row_style(index == tree.chosen, focused, theme);
+        let sign = match row.kind {
+            Kind::Folder if row.expanded => "▾ ",
+            Kind::Folder => "▸ ",
+            _ => "  ",
+        };
+        let link = if row.link { " →" } else { "" };
+        let indent = "  ".repeat(row.depth);
+        let line = format!("{mark}{indent}{sign}{}{link}", row.name);
+        fill(
+            screen,
+            Rect {
+                y,
+                height: 1,
+                ..inside
+            },
+            &line,
+            style,
+        );
+    }
+}
+
+fn draw_results(
+    screen: &mut Screen,
+    area: Rect,
+    results: &mut Results,
+    focused: bool,
+    theme: &Theme,
+) {
+    results.height = usize::from(area.height).max(1);
+    keep_visible(&mut results.top, results.chosen, results.height);
+    for (row, y) in (results.top..).zip(area.top()..area.bottom()) {
+        let line = Rect {
+            y,
+            height: 1,
+            ..area
+        };
+        let (style, mark) = row_style(row == results.chosen, focused, theme);
+        if let Some(outcome) = &results.outcome {
+            let text = outcome
+                .get(row)
+                .map_or(String::new(), |o| format!("{mark}{o}"));
+            fill(
+                screen,
+                line,
+                &text,
+                if text.is_empty() { theme.text } else { style },
+            );
+            continue;
+        }
+        let replacing = results.template.is_some();
+        let tick = |on: bool| match (replacing, on) {
+            (false, _) => "",
+            (true, true) => "[x] ",
+            (true, false) => "[ ] ",
+        };
+        match results.row(row) {
+            Some(Row::File(index)) => {
+                let file = &results.files[index];
+                let path = &file.found.path;
+                let path = path.strip_prefix(&results.folder).unwrap_or(path);
+                let path = printable(&path.to_string_lossy());
+                let count = file.found.matches.len();
+                let tick = tick(file.excluded.len() < count);
+                let style = style.add_modifier(Modifier::BOLD);
+                fill(
+                    screen,
+                    line,
+                    &format!("{mark}{tick}{path} ({count})"),
+                    style,
+                );
+            }
+            Some(Row::Match(index, number)) => {
+                let file = &results.files[index];
+                let found = &file.found.matches[number];
+                fill(screen, line, "", style);
+                let tick = tick(!file.excluded.contains(&number));
+                let start = format!("{mark}  {tick}{}: ", found.line + 1);
+                draw_match(screen, line, &start, found, style, theme);
+            }
+            None => fill(screen, line, "", theme.text),
+        }
+    }
+}
+
+/// Shows a match in its line, with what would replace it.
+fn draw_match(
+    screen: &mut Screen,
+    area: Rect,
+    start: &str,
+    found: &LineMatch,
+    style: Style,
+    theme: &Theme,
+) {
+    let (before, rest) = found.excerpt.split_at(found.shown.start);
+    let (old, after) = rest.split_at(found.shown.len());
+    let (old, after) = (printable(old), printable(after));
+    // The change is marked with signs, not only by colour.
+    let old = match &found.replacement {
+        Some(new) => format!("{{{old} → {}}}", printable(new)),
+        None => old,
+    };
+    let mut x = area.x;
+    for (text, style) in [
+        (start, style),
+        (&printable(before), style),
+        (&old, style.patch(theme.found)),
+        (&after, style),
+    ] {
+        let left = usize::from(area.right() - x);
+        (x, _) = screen.set_stringn(x, area.y, text, left, style);
+    }
 }
 
 fn status(document: &Document, notice: &str) -> String {
@@ -109,7 +382,7 @@ fn draw_tabs(
     documents: &[Document],
     current: usize,
     theme: &Theme,
-) -> Tabs {
+) -> Vec<(Range<u16>, usize)> {
     fill(screen, area, "", theme.bar);
     let names: Vec<String> = documents.iter().map(Document::name).collect();
     let labels: Vec<String> = documents
@@ -157,10 +430,7 @@ fn draw_tabs(
         places.push((x..end, index));
         x = end;
     }
-    Tabs {
-        row: area.y,
-        places,
-    }
+    places
 }
 
 fn draw_prompt(
@@ -210,7 +480,8 @@ fn draw_prompt(
             }
             return None;
         }
-        Prompt::Line(field) => field,
+        Prompt::Line(field) | Prompt::Name(_, field) => field,
+        Prompt::Find(bar) => &mut bar.pattern,
         Prompt::Open(path) | Prompt::SaveAs(_, path) => {
             let area = above(path.names.len());
             blank(screen, area);

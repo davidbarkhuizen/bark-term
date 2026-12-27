@@ -9,6 +9,7 @@ fn draw(buffer: &Buffer, view: &mut View) -> (Vec<String>, Option<(u16, u16)>, S
         &mut screen,
         buffer,
         &Highlights::default(),
+        &[],
         &Theme::TERMINAL,
     );
     let row = |y| (0..area.width).map(|x| screen[(x, y)].symbol()).collect();

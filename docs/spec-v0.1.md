@@ -136,8 +136,8 @@ Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YA
 |---|---|
 | FIND-1 | Find bar (`Ctrl+F`) with results highlighted while typing |
 | FIND-2 | Next and previous match (`F3`, `F2`), with a match count |
-| FIND-3 | Options for case, whole word and regular expression; a pattern matches within a single line |
-| FIND-4 | Replace one or all (`Ctrl+R`); Replace All is one undo step |
+| FIND-3 | Options for case (`Alt+C`), whole word (`Alt+W`) and regular expression (`Alt+R`); a pattern matches within a single line |
+| FIND-4 | Replace one (`Ctrl+R`, then `Enter`) or all (`Alt+A`); Replace All is one undo step |
 | FIND-5 | Capture groups in regular-expression replacements |
 | FIND-6 | An invalid expression shows an error in the find bar |
 
@@ -329,7 +329,7 @@ Versions are the latest stable releases on crates.io on 2026-12-27, except where
 | Terminal output and modes | `crossterm` | 0.29.0 | `ratatui` 0.30 accepts 0.28 or 0.29 |
 | Character boundaries and widths | `unicode-segmentation`, `unicode-width` | 1.14.0, 0.2.3 | |
 | Markdown | `pulldown-cmark` | 0.13.6 |  |
-| Search | `grep-searcher`, `grep-regex`, `ignore` | 0.1.18, 0.1.15, 0.4.35 | The libraries behind ripgrep; `grep-regex` also serves in-file search |
+| Search | `grep-regex`, `ignore` | 0.1.15, 0.4.35 | Two of the libraries behind ripgrep. `ignore` finds the files that Git would track |
 | File watching | `notify` | 9.0.1 | |
 | System trash | `trash` | 5.4.2 | For TREE-4 |
 | Desktop clipboard | `arboard` | 3.7.0 | Local sessions only, with the `wayland-data-control` feature; OSC 52 is written directly |

@@ -11,6 +11,8 @@ pub struct Theme {
     pub current_number: Style,
     pub current_line: Style,
     pub selection: Style,
+    /// What a search found.
+    pub found: Style,
     /// The status bar, and tabs that are not in front.
     pub bar: Style,
     pub current_tab: Style,
@@ -36,6 +38,7 @@ impl Theme {
         // No colour is sure to suit both light and dark backgrounds.
         current_line: Style::new(),
         selection: Style::new().fg(Color::White).bg(Color::Blue),
+        found: Style::new().fg(Color::Black).bg(Color::Yellow),
         bar: Style::new().add_modifier(Modifier::REVERSED),
         current_tab: Style::new().add_modifier(Modifier::BOLD),
         chosen: Style::new().add_modifier(Modifier::REVERSED),
@@ -48,6 +51,7 @@ impl Theme {
         current_number: on(255, 234).add_modifier(Modifier::BOLD),
         current_line: bg(236),
         selection: bg(24),
+        found: bg(58),
         bar: on(250, 238),
         current_tab: on(255, 234).add_modifier(Modifier::BOLD),
         chosen: on(255, 24),
@@ -60,6 +64,7 @@ impl Theme {
         current_number: on(232, 231).add_modifier(Modifier::BOLD),
         current_line: bg(255),
         selection: bg(153),
+        found: bg(229),
         bar: on(237, 252),
         current_tab: on(232, 231).add_modifier(Modifier::BOLD),
         chosen: on(232, 153),

@@ -21,17 +21,41 @@ pub enum Action {
     Discard(Id),
     Restore(Option<Id>, Copy),
     DeleteCopy(Copy),
+    /// Carry out the replacements in the results panel.
+    ReplaceInProject,
+    Trash(PathBuf),
+    DeleteForever(PathBuf),
 }
 
 pub enum Prompt {
     Open(PathField),
     SaveAs(Id, PathField),
     Line(Field),
+    Find(FindBar),
+    Name(Naming, Field),
     List(List),
     Choice {
         question: String,
         options: Vec<(char, &'static str, Action)>,
     },
+}
+
+pub struct FindBar {
+    pub pattern: Field,
+    pub replacement: Option<Field>,
+    /// The replacement is being typed, not the pattern.
+    pub second: bool,
+    pub in_project: bool,
+    /// Where to look from while typing.
+    pub origin: usize,
+}
+
+/// What a name is wanted for.
+#[derive(Clone, Debug)]
+pub enum Naming {
+    File(PathBuf),
+    Folder(PathBuf),
+    Rename(PathBuf),
 }
 
 pub struct PathField {
