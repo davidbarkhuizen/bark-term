@@ -136,7 +136,7 @@ Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YA
 |---|---|
 | FIND-1 | Find bar (`Ctrl+F`) with results highlighted while typing |
 | FIND-2 | Next and previous match (`F3`, `F2`), with a match count |
-| FIND-3 | Options for case (`Alt+C`), whole word (`Alt+W`) and regular expression (`Alt+R`); a pattern matches within a single line |
+| FIND-3 | Options for case (`Alt+C`), whole word (`Alt+W`) and regular expression (`Alt+X`); a pattern matches within a single line |
 | FIND-4 | Replace one (`Ctrl+R`, then `Enter`) or all (`Alt+A`); Replace All is one undo step |
 | FIND-5 | Capture groups in regular-expression replacements |
 | FIND-6 | An invalid expression shows an error in the find bar |
@@ -145,12 +145,12 @@ Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YA
 
 | ID | Requirement |
 |---|---|
-| PROJ-1 | Search all project files (`F7`), with the options in FIND-3 |
+| PROJ-1 | Search all project files (`Alt+F`), with the options in FIND-3 |
 | PROJ-2 | Show results as they arrive, grouped by file; selecting one opens that line |
 | PROJ-3 | Cancel a running search; a new search replaces the old one |
 | PROJ-4 | Search hidden files, but never a `.git` file or folder; skip binary files and files ignored by Git |
 | PROJ-5 | Search the unsaved contents of open buffers, not the version on disk; report files that are not valid UTF-8 as possibly incomplete |
-| PROJ-6 | Preview replacements, including capture groups (FIND-5), and exclude individual matches or files |
+| PROJ-6 | Replace in all project files (`Alt+R`): preview replacements, including capture groups (FIND-5), and exclude individual matches or files |
 
 **Replacing across files is the riskiest operation in v0.1**, so it follows these rules:
 
@@ -233,7 +233,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 | KEY-2 | Every action is in the command palette, so none depends on a shortcut that a terminal might intercept |
 | KEY-3 | The mouse can place the cursor, select text, scroll, switch tabs and use the tree; every mouse action has a keyboard equivalent |
 
-Many terminals cannot distinguish `Ctrl+Shift+P` from `Ctrl+P`, treat `Ctrl+H` as Backspace and `Ctrl+M` as Enter, or keep some shortcuts for themselves. This is why some defaults differ from Sublime Text. For example, kitty uses `Ctrl+Shift+Left` and `Ctrl+Shift+Right` for its own tabs, so selecting by word has a second shortcut (EDIT-11).
+Many terminals cannot distinguish `Ctrl+Shift+P` from `Ctrl+P`, treat `Ctrl+H` as Backspace and `Ctrl+M` as Enter, or keep some shortcuts for themselves. This is why some defaults differ from Sublime Text. Finding and replacing use `Ctrl` for the file and `Alt` for the project, because Ptyxis cannot tell `Ctrl+Shift+R` from `Ctrl+R` and keeps `Ctrl+Shift+F` for itself. For example, kitty uses `Ctrl+Shift+Left` and `Ctrl+Shift+Right` for its own tabs, so selecting by word has a second shortcut (EDIT-11).
 
 Holding `Shift` usually bypasses the editor's mouse handling and uses the terminal's own selection.
 

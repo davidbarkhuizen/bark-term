@@ -607,7 +607,7 @@ fn finds_while_typing_and_steps_through() {
 fn patterns_are_checked_and_shown() {
     let mut run = start(&[("a", "a1 b22\n")], &["a"]);
     run.press("ctrl+f");
-    run.press("alt+r");
+    run.press("alt+x");
     run.typed("[a-z](\\d+");
     let summary = run.app.find_summary();
     assert!(
@@ -626,7 +626,7 @@ fn patterns_are_checked_and_shown() {
 fn replaces_one_or_all_with_groups() {
     let mut run = start(&[("a", "a1 b2\r\nc3 c3\r\n")], &["a"]);
     run.press("ctrl+r");
-    run.press("alt+r");
+    run.press("alt+x");
     run.typed("(\\w)(\\d)$");
     run.summary("1 of 2");
     run.event(Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
@@ -833,7 +833,7 @@ fn deleting_forever_asks_again_and_keeps_open_text() {
 #[test]
 fn searches_the_project_and_opens_results() {
     let mut run = project(&[("a.txt", "one\n\tneedle\n"), ("b.txt", "needle needle")]);
-    run.press("f7");
+    run.press("alt+f");
     run.typed("needle");
     run.press("enter");
     run.searched();
@@ -872,7 +872,7 @@ fn replaces_in_open_buffers_and_files() {
     run.typed("one ");
     run.app.run_command(Command::ReplaceInProject);
     run.typed("(o)ne");
-    run.press("alt+r");
+    run.press("alt+x");
     run.event(Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
     run.typed("${1}1");
     run.press("enter");
@@ -1169,7 +1169,7 @@ fn quitting_waits_until_every_file_is_replaced() {
     run.app.replace_in_project();
     // The report must not be lost either.
     run.press("ctrl+w");
-    run.press("f7");
+    run.press("alt+f");
     run.press("enter");
     assert_eq!(run.app.notice, "still replacing");
     run.press("esc");
@@ -1184,13 +1184,13 @@ fn quitting_waits_until_every_file_is_replaced() {
 #[test]
 fn a_search_can_be_stopped_or_replaced_by_another() {
     let mut run = project(&[("a.txt", "one two")]);
-    run.press("f7");
+    run.press("alt+f");
     run.typed("one");
     run.press("enter");
     run.app.run_command(Command::StopSearch);
     assert!(run.app.results.as_ref().unwrap().finished);
     let old = run.app.results.as_ref().unwrap().number;
-    run.press("f7");
+    run.press("alt+f");
     run.typed("two");
     run.press("enter");
     run.searched();
@@ -1205,7 +1205,7 @@ fn a_search_can_be_stopped_or_replaced_by_another() {
 fn empty_matches_do_not_hold_up_a_search() {
     let mut run = start(&[("a", "ab\ncd\n")], &["a"]);
     run.press("ctrl+f");
-    run.press("alt+r");
+    run.press("alt+x");
     run.typed("^");
     run.until("search", |app| !app.find_summary().contains("searching"));
     let mut seen = HashSet::new();
@@ -1265,7 +1265,7 @@ fn the_mouse_uses_the_tree_and_the_results() {
     run.tree_shows(&["sub", "  a.txt"]);
     click(&mut run, 5, 2);
     run.until("open", |app| app.documents[0].path.is_some());
-    run.press("f7");
+    run.press("alt+f");
     run.typed("one");
     run.press("enter");
     run.searched();
@@ -1293,4 +1293,25 @@ fn each_theme_colours_the_screen() {
         ));
     }
     assert_eq!(seen.len(), 3);
+}
+
+#[test]
+fn the_find_bar_changes_between_file_and_project() {
+    let mut run = project(&[("a.txt", "one")]);
+    let bar = |run: &Run| match &run.app.prompt {
+        Some(Prompt::Find(bar)) => (bar.in_project, bar.replacement.is_some()),
+        _ => panic!("no find bar"),
+    };
+    run.press("ctrl+f");
+    run.typed("one");
+    for (key, expected) in [
+        ("alt+f", (true, false)),
+        ("alt+r", (true, true)),
+        ("ctrl+r", (false, true)),
+        ("ctrl+f", (false, false)),
+    ] {
+        run.press(key);
+        assert_eq!(bar(&run), expected, "{key}");
+        assert_eq!(run.app.find.pattern, "one");
+    }
 }

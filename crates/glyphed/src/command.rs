@@ -209,19 +209,19 @@ pub const COMMANDS: &[Entry] = &[
         C::ToggleRegex,
         "toggle-regex",
         "Find: Regular Expression On or Off",
-        &["alt+r"],
+        &["alt+x"],
     ),
     entry(
         C::FindInProject,
         "find-in-project",
         "Find in Project",
-        &["f7"],
+        &["alt+f"],
     ),
     entry(
         C::ReplaceInProject,
         "replace-in-project",
         "Replace in Project",
-        &[],
+        &["alt+r"],
     ),
     entry(C::StopSearch, "stop-search", "Stop Project Search", &[]),
     entry(

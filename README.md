@@ -26,9 +26,9 @@ It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux,
 | `Alt+Up`, `Alt+Down` | Add a cursor above or below |
 | `Esc` | Close a prompt, or return to one cursor |
 | `Ctrl+G` | Go to a line, or `line:column` |
-| `Ctrl+F`, `Ctrl+R` | Find, replace. `F3` and `F2` go to the next and previous match, and `Alt+A` replaces all |
-| `Alt+C`, `Alt+W`, `Alt+R` | Find with matching case, whole words, or a regular expression |
-| `F7` | Find in the project. **Replace in Project** is in the palette |
+| `Ctrl+F`, `Ctrl+R` | Find, replace in this file. `F3` and `F2` go to the next and previous match, and `Alt+A` replaces all |
+| `Alt+C`, `Alt+W`, `Alt+X` | Find with matching case, whole words, or a regular expression |
+| `Alt+F`, `Alt+R` | Find, replace in the whole project |
 | `F6` | Show or hide the project tree |
 | `F8` | Show or hide the Markdown preview |
 | `F9` | Move between the text, the tree, the preview and the search results |

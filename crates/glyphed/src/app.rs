@@ -1578,7 +1578,10 @@ impl App {
                     self.run_command(command);
                     return;
                 }
-                Command::Find | Command::Replace | Command::FindInProject => {
+                Command::Find
+                | Command::Replace
+                | Command::FindInProject
+                | Command::ReplaceInProject => {
                     self.prompt = None;
                     self.run_command(command);
                     return;
