@@ -202,7 +202,7 @@ impl Buffer {
     }
 
     /// The next edit starts a new undo step.
-    fn end_step(&mut self) {
+    pub fn end_step(&mut self) {
         if let Some(last) = self.undo.last_mut() {
             last.step = Step::Other;
         }

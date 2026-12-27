@@ -10,7 +10,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 
 /// How long `Esc` may be the start of something longer. The requirement is
 /// 50 ms (SSH-2); the rest allows for delays in this program.
-const AFTER_ESCAPE: Duration = Duration::from_millis(60);
+const AFTER_ESCAPE: Duration = Duration::from_millis(80);
 
 /// How long to wait for the rest of anything else, which cannot be a key press
 /// by itself.

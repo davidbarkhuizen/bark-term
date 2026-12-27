@@ -1,0 +1,417 @@
+//! Work that can wait for a disk, on two threads: one for files, and one for
+//! recovery copies, so that a slow save cannot delay those.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+
+use glyphed_core::{Format, Rope};
+use glyphed_project::{Copy, Details, Fingerprint, LoadError, Loaded, SaveError, Store};
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+
+/// Identifies an open document, whatever its tab or path.
+pub type Id = u64;
+
+pub enum Job {
+    Open {
+        request: u64,
+        path: PathBuf,
+        /// Files that are open already.
+        open: Vec<PathBuf>,
+        accept_binary: bool,
+        /// Text to begin with if there is no file.
+        template: Option<String>,
+    },
+    Reload {
+        id: Id,
+        path: PathBuf,
+        /// The buffer's contents when this was asked for.
+        contents: u64,
+    },
+    Save(Save),
+    Check {
+        id: Id,
+        path: PathBuf,
+        known: Fingerprint,
+    },
+    Complete {
+        typed: String,
+        path: PathBuf,
+    },
+    FindCopies,
+    Claim {
+        id: Option<Id>,
+        copy: Copy,
+    },
+    DeleteCopy(Copy),
+    /// Report changes to these files, and no others.
+    Watch(HashSet<PathBuf>),
+}
+
+pub struct Save {
+    pub id: Id,
+    pub contents: u64,
+    pub path: PathBuf,
+    pub text: Rope,
+    pub bom: bool,
+    pub expected: Fingerprint,
+    /// For Save As: the path is as typed, and other open files are refused.
+    pub others: Option<Vec<PathBuf>>,
+    /// The document's own file, which Save As may choose again.
+    pub own: Option<(PathBuf, Fingerprint)>,
+}
+
+pub enum Done {
+    Opened {
+        request: u64,
+        path: PathBuf,
+        result: Opened,
+    },
+    Reloaded {
+        id: Id,
+        contents: u64,
+        result: Result<(Loaded, Format), LoadError>,
+    },
+    Saved {
+        id: Id,
+        contents: u64,
+        path: PathBuf,
+        result: Result<Fingerprint, SaveError>,
+        save_as: bool,
+    },
+    Checked {
+        id: Id,
+        known: Fingerprint,
+        found: Fingerprint,
+    },
+    Completed {
+        typed: String,
+        names: Vec<String>,
+    },
+    Copies(Vec<Copy>),
+    Claimed {
+        id: Option<Id>,
+        copy: Copy,
+        result: io::Result<(PathBuf, Rope)>,
+    },
+    /// These files may have changed.
+    Changed(Vec<PathBuf>),
+}
+
+pub enum Opened {
+    Already,
+    Binary,
+    Failed(String),
+    Loaded {
+        loaded: Box<Loaded>,
+        format: Format,
+        copies: Vec<Copy>,
+        /// The text is a template, not a file.
+        template: bool,
+    },
+}
+
+pub fn start_disk(
+    store: Option<Store>,
+    report: impl Fn(Done) + Clone + Send + 'static,
+) -> Sender<Job> {
+    let (sender, jobs) = channel();
+    thread::spawn(move || {
+        let mut watch = Watch::new(report.clone());
+        while let Ok(job) = jobs.recv() {
+            if let Job::Watch(files) = job {
+                // They may have changed since they were loaded.
+                report(Done::Changed(watch.set(files)));
+            } else if let Some(done) = work(job, store.as_ref()) {
+                report(done);
+            }
+        }
+    });
+    sender
+}
+
+fn work(job: Job, store: Option<&Store>) -> Option<Done> {
+    Some(match job {
+        Job::Open {
+            request,
+            path,
+            open,
+            accept_binary,
+            template,
+        } => {
+            let (path, result) = match glyphed_project::resolve(&path) {
+                Ok(real) if open.contains(&real) => (real, Opened::Already),
+                Ok(real) => {
+                    let result = open_file(&real, accept_binary, template, store);
+                    (real, result)
+                }
+                Err(error) => (path, Opened::Failed(error.to_string())),
+            };
+            Done::Opened {
+                request,
+                path,
+                result,
+            }
+        }
+        Job::Reload { id, path, contents } => Done::Reloaded {
+            id,
+            contents,
+            result: glyphed_project::load(&path).map(|loaded| {
+                let format = Format::of(&loaded.text);
+                (loaded, format)
+            }),
+        },
+        Job::Save(save) => run_save(save, store),
+        Job::Check { id, path, known } => Done::Checked {
+            id,
+            known,
+            // If it cannot be read, saving will say so.
+            found: Fingerprint::of(&path, &known).ok()?,
+        },
+        Job::Complete { typed, path } => Done::Completed {
+            typed,
+            names: names(&path),
+        },
+        Job::FindCopies => Done::Copies(store.map(Store::abandoned).unwrap_or_default()),
+        Job::Claim { id, copy } => Done::Claimed {
+            id,
+            result: match store {
+                Some(store) => store.claim(&copy),
+                None => Err(io::Error::other("no folder for recovery copies")),
+            },
+            copy,
+        },
+        Job::DeleteCopy(copy) => {
+            if let Some(store) = store
+                && let Ok((file, _)) = store.claim(&copy)
+            {
+                store.remove(&file);
+            }
+            return None;
+        }
+        Job::Watch(_) => return None,
+    })
+}
+
+fn open_file(
+    path: &Path,
+    accept_binary: bool,
+    template: Option<String>,
+    store: Option<&Store>,
+) -> Opened {
+    if path.is_dir() {
+        return Opened::Failed("is a folder".into());
+    }
+    let mut loaded = match glyphed_project::load(path) {
+        Ok(loaded) => loaded,
+        Err(error) => return Opened::Failed(error.to_string()),
+    };
+    if loaded.binary && !accept_binary {
+        return Opened::Binary;
+    }
+    let mut from_template = false;
+    if let Some(text) = template
+        && loaded.print == Fingerprint::Absent
+    {
+        // Saving would otherwise fail. If this does too, saving will say why.
+        let _ = path.parent().map(fs::create_dir_all);
+        loaded.text = Rope::from_str(&text);
+        from_template = true;
+    }
+    let copies = store.map(Store::abandoned).unwrap_or_default();
+    let here = |copy: &Copy| copy.details.path.as_deref() == Some(path);
+    Opened::Loaded {
+        format: Format::of(&loaded.text),
+        loaded: Box::new(loaded),
+        copies: copies.into_iter().filter(here).collect(),
+        template: from_template,
+    }
+}
+
+fn run_save(mut save: Save, store: Option<&Store>) -> Done {
+    let save_as = save.others.is_some();
+    let result = (|| {
+        if let Some(others) = &save.others {
+            save.path = glyphed_project::resolve(&save.path)?;
+            if others.contains(&save.path) {
+                return Err(io::Error::other("already open in another tab").into());
+            }
+            if let Some((path, print)) = &save.own
+                && *path == save.path
+            {
+                save.expected = *print;
+            }
+        }
+        let saved = glyphed_project::save(&save.path, &save.text, save.bom, &save.expected, store)?;
+        Ok(saved.print)
+    })();
+    Done::Saved {
+        id: save.id,
+        contents: save.contents,
+        path: save.path,
+        result,
+        save_as,
+    }
+}
+
+/// The names in a folder that begin like the last part of a path. Folders end
+/// with a slash.
+fn names(path: &Path) -> Vec<String> {
+    let text = path.to_string_lossy();
+    let (folder, start) = text.rsplit_once('/').unwrap_or((".", &text));
+    let folder = if folder.is_empty() { "/" } else { folder };
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            // A name that is not UTF-8 cannot be typed.
+            let mut name = entry.file_name().into_string().ok()?;
+            let hidden = name.starts_with('.') && !start.starts_with('.');
+            if hidden || !name.starts_with(start) {
+                return None;
+            }
+            if entry.path().is_dir() {
+                name.push('/');
+            }
+            Some(name)
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// Watches the folders of open files. Watching a file itself would lose it
+/// when another program replaces it.
+struct Watch {
+    files: Arc<Mutex<HashSet<PathBuf>>>,
+    folders: HashSet<PathBuf>,
+    watcher: Option<RecommendedWatcher>,
+}
+
+impl Watch {
+    fn new(report: impl Fn(Done) + Send + 'static) -> Self {
+        let files = Arc::new(Mutex::new(HashSet::new()));
+        let wanted = Arc::clone(&files);
+        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            let Ok(event) = event else { return };
+            if matches!(event.kind, EventKind::Access(_)) {
+                return;
+            }
+            let wanted: &HashSet<PathBuf> = &wanted.lock().unwrap_or_else(PoisonError::into_inner);
+            // Events were lost, so any file may have changed.
+            let all = event.need_rescan();
+            let changed = wanted.iter().filter(|p| all || event.paths.contains(p));
+            let changed: Vec<_> = changed.cloned().collect();
+            if !changed.is_empty() {
+                report(Done::Changed(changed));
+            }
+        });
+        Self {
+            files,
+            folders: HashSet::new(),
+            // Without it, changes are noticed on changing tabs and on saving.
+            watcher: watcher.ok(),
+        }
+    }
+
+    /// Returns the files in folders that were not watched until now.
+    fn set(&mut self, files: HashSet<PathBuf>) -> Vec<PathBuf> {
+        let parents = files.iter().filter_map(|f| Some(f.parent()?.to_owned()));
+        let folders: HashSet<PathBuf> = parents.collect();
+        let is_new = |file: &&PathBuf| file.parent().is_some_and(|f| !self.folders.contains(f));
+        let new = files.iter().filter(is_new).cloned().collect();
+        *self.files.lock().unwrap_or_else(PoisonError::into_inner) = files;
+        let Some(watcher) = &mut self.watcher else {
+            return new;
+        };
+        for folder in self.folders.difference(&folders) {
+            let _ = watcher.unwatch(folder);
+        }
+        for folder in folders.difference(&self.folders) {
+            let _ = watcher.watch(folder, RecursiveMode::NonRecursive);
+        }
+        self.folders = folders;
+        new
+    }
+}
+
+pub enum Keep {
+    /// Replaces the document's copy.
+    Text {
+        id: Id,
+        details: Details,
+        text: Rope,
+    },
+    /// This claimed copy now belongs to the document.
+    Adopt { id: Id, file: PathBuf },
+    /// The document no longer needs a copy.
+    Remove { id: Id },
+    /// Answers when everything before it is done.
+    Finish(Sender<()>),
+}
+
+impl Keep {
+    fn id(&self) -> Option<Id> {
+        match self {
+            Self::Text { id, .. } | Self::Adopt { id, .. } | Self::Remove { id } => Some(*id),
+            Self::Finish(_) => None,
+        }
+    }
+}
+
+pub fn start_keeper(store: Store, failed: impl Fn(io::Error) + Send + 'static) -> Sender<Keep> {
+    let (sender, jobs) = channel();
+    thread::spawn(move || keep(&store, &jobs, failed));
+    sender
+}
+
+fn keep(store: &Store, jobs: &Receiver<Keep>, failed: impl Fn(io::Error)) {
+    let mut files: HashMap<Id, PathBuf> = HashMap::new();
+    while let Ok(first) = jobs.recv() {
+        let batch: Vec<Keep> = std::iter::once(first).chain(jobs.try_iter()).collect();
+        // Skip copies that a later one replaces, to catch up after a slow one.
+        let outdated: Vec<bool> = (0..batch.len())
+            .map(|i| {
+                matches!(batch[i], Keep::Text { .. })
+                    && batch[i + 1..].iter().any(|k| k.id() == batch[i].id())
+            })
+            .collect();
+        for (job, outdated) in batch.into_iter().zip(outdated) {
+            if outdated {
+                continue;
+            }
+            match job {
+                Keep::Text { id, details, text } => {
+                    match store.keep_text(&id.to_string(), &details, &text) {
+                        Ok(file) => {
+                            let old = files.insert(id, file.clone());
+                            if let Some(old) = old.filter(|old| *old != file) {
+                                store.remove(&old);
+                            }
+                        }
+                        Err(error) => failed(error),
+                    }
+                }
+                Keep::Adopt { id, file } => {
+                    if let Some(old) = files.insert(id, file) {
+                        store.remove(&old);
+                    }
+                }
+                Keep::Remove { id } => {
+                    if let Some(old) = files.remove(&id) {
+                        store.remove(&old);
+                    }
+                }
+                Keep::Finish(done) => {
+                    let _ = done.send(());
+                }
+            }
+        }
+    }
+}

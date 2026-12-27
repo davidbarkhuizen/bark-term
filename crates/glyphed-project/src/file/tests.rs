@@ -23,7 +23,13 @@ impl Place {
     }
 
     fn save(&self, path: &Path, text: &str, expected: &Fingerprint) -> Result<Saved, SaveError> {
-        save(path, &Rope::from_str(text), false, expected, &self.store)
+        save(
+            path,
+            &Rope::from_str(text),
+            false,
+            expected,
+            Some(&self.store),
+        )
     }
 
     fn copies(&self) -> usize {
@@ -55,7 +61,7 @@ fn edit(place: &Place, path: &Path) -> Result<Saved, SaveError> {
     let loaded = load(path).unwrap();
     let mut text = loaded.text;
     text.insert(text.len_chars(), "!");
-    save(path, &text, loaded.bom, &loaded.print, &place.store)
+    save(path, &text, loaded.bom, &loaded.print, Some(&place.store))
 }
 
 #[test]
@@ -74,7 +80,14 @@ fn bytes_survive_loading_and_saving() {
         let loaded = load(&path).unwrap();
         assert!(!loaded.lossy);
         assert_eq!(loaded.print, print(&path));
-        let saved = save(&path, &loaded.text, loaded.bom, &loaded.print, &place.store).unwrap();
+        let saved = save(
+            &path,
+            &loaded.text,
+            loaded.bom,
+            &loaded.print,
+            Some(&place.store),
+        )
+        .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), contents);
         assert_eq!(saved.print, print(&path));
     }
@@ -272,7 +285,7 @@ fn a_failed_rename_save_changes_nothing() {
             &text,
             false,
             &print(&path),
-            &place.store,
+            Some(&place.store),
             &mut failing(steps),
         );
         assert!(matches!(result, Err(SaveError::Io(_))), "{steps:?}");
@@ -299,7 +312,7 @@ fn a_failed_save_in_place_never_loses_the_old_contents() {
             &text,
             false,
             &print(&path),
-            &place.store,
+            Some(&place.store),
             &mut failing(steps),
         );
         match result {

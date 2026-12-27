@@ -249,7 +249,7 @@ pub fn save(
     text: &Rope,
     bom: bool,
     expected: &Fingerprint,
-    store: &Store,
+    store: Option<&Store>,
 ) -> Result<Saved, SaveError> {
     save_with(path, text, bom, expected, store, &mut |_| Ok(()))
 }
@@ -275,7 +275,7 @@ fn save_with(
     text: &Rope,
     bom: bool,
     expected: &Fingerprint,
-    store: &Store,
+    store: Option<&Store>,
     fail: Fail,
 ) -> Result<Saved, SaveError> {
     let check = || match Fingerprint::of(path, expected)? {
@@ -398,9 +398,12 @@ fn save_in_place(
     text: &Rope,
     bom: bool,
     expected: &Fingerprint,
-    store: &Store,
+    store: Option<&Store>,
     fail: Fail,
 ) -> Result<Saved, SaveError> {
+    let Some(store) = store else {
+        return Err(io::Error::other("no folder for recovery copies").into());
+    };
     let details = |contents| Details {
         path: Some(path.to_owned()),
         contents,

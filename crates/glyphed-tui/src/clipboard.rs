@@ -49,6 +49,17 @@ impl Clipboard {
         }
     }
 
+    /// Not connected to the desktop.
+    pub fn internal() -> Self {
+        let (requests, _) = channel();
+        let (_, finished) = channel();
+        Self {
+            pieces: Vec::new(),
+            requests,
+            finished,
+        }
+    }
+
     pub fn copy(&mut self, pieces: Vec<String>) {
         let _ = self.requests.send(Request::Copy(pieces.join("\n")));
         self.pieces = pieces;
