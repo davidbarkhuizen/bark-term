@@ -1,6 +1,6 @@
 # M0 prototype: results
 
-Status: automated checks and the GNOME check done; other terminals and SSH still to do.
+Status: automated checks done, and GNOME checked locally and over SSH; other terminals and tmux still to do.
 
 Reference machine: AMD Ryzen 7 3700U, 5.2 GiB of memory available to Linux, NVMe disk, kernel 7.0, Rust 1.101. Measured on 2026-12-27 with `tools/measure.py`, using files already in the disk cache. Times stop when the program writes its output, so they leave out the terminal's own delay.
 
@@ -50,7 +50,7 @@ This breaks EDIT-9. M1 will redraw the whole line when it changes and contains s
 
 ## Still to check in real terminals
 
-The checker passes in a simulated terminal, with all 58 default shortcuts recognised. All 58 also work in GNOME's terminal. Others may keep some for themselves, so run this in kitty, Alacritty and tmux, and once over SSH:
+The checker passes in a simulated terminal, with all 58 default shortcuts recognised. All 58 also work in GNOME's terminal. Others may keep some for themselves, so run this in kitty, Alacritty and tmux. The SSH run had no network delay, so it does not cover the split shortcuts in finding 2:
 
 ```
 cargo run --release -- --check
@@ -64,7 +64,7 @@ It asks for each shortcut in turn, then checks the mouse, pasting, character wid
 | kitty | | | | | |
 | Alacritty | | | | | |
 | tmux | | | | | |
-| Over SSH | | | | | |
+| GNOME (VTE 0.84), over SSH to the same machine | 58 of 58 | Works | Works; line ends arrive as CR | 6 of 8 agree | Not copied, as expected: VTE ignores OSC 52 |
 | Over SSH, in tmux | | | | | |
 
 M0 is done when this table is filled in and any failing shortcuts have been replaced.
