@@ -88,8 +88,17 @@ impl Store {
         })
     }
 
+    /// Like `keep_text`, but never replaces another copy.
+    pub(crate) fn keep_new_text(&self, details: &Details, text: &Rope) -> io::Result<PathBuf> {
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.keep_text(&format!("in-place-{number}"), details, text)
+    }
+
     pub(crate) fn keep_file(&self, details: &Details, old: &mut File) -> io::Result<PathBuf> {
-        self.keep("previous", details, |file| io::copy(old, file).map(drop))
+        // One left by an earlier failure must not be replaced.
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("previous-{number}");
+        self.keep(&name, details, |file| io::copy(old, file).map(drop))
     }
 
     fn keep(

@@ -16,3 +16,10 @@ unsafe_code = "forbid"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Tests spend most of their time in these.
+[profile.dev.package]
+ropey = { opt-level = 2 }
+str_indices = { opt-level = 2 }
+unicode-segmentation = { opt-level = 2 }
+unicode-width = { opt-level = 2 }

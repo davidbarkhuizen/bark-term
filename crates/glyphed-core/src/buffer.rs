@@ -353,6 +353,7 @@ impl Buffer {
     }
 
     fn edit(&mut self, edits: Vec<(Range<usize>, String)>, step: Step, after: After) {
+        let places: Vec<Range<usize>> = edits.iter().map(|(range, _)| range.clone()).collect();
         let changes: Vec<Change> = edits
             .into_iter()
             .filter(|(range, text)| !range.is_empty() || !text.is_empty())
@@ -372,7 +373,15 @@ impl Buffer {
         self.contents = self.last_contents;
         self.cursors = match after {
             After::Collapse => {
-                let all: Vec<_> = inverse.iter().map(|c| Selection::at(c.end)).collect();
+                // A cursor with nothing to change stays where it was.
+                let end = |place: &Range<usize>| {
+                    let key = (place.start, place.end);
+                    match changes.binary_search_by_key(&key, |c| (c.start, c.end)) {
+                        Ok(i) => inverse[i].end,
+                        Err(_) => carry(place.end, &changes, &inverse),
+                    }
+                };
+                let all: Vec<_> = places.iter().map(|p| Selection::at(end(p))).collect();
                 let primary = before.primary.min(all.len() - 1);
                 merge(all, primary)
             }
@@ -658,8 +667,15 @@ impl Buffer {
             Motion::LineEnd => self.line_end(rope.char_to_line(pos)),
             Motion::FileStart => 0,
             Motion::FileEnd => rope.len_chars(),
-            Motion::WordRight => pos + skip_word(rope.chars_at(pos)),
-            Motion::WordLeft => pos - skip_word(rope.chars_at(pos).reversed()),
+            // Neither may stop inside a joined emoji.
+            Motion::WordRight => self.boundary(pos + skip_word(rope.chars_at(pos))),
+            Motion::WordLeft => {
+                let to = pos - skip_word(rope.chars_at(pos).reversed());
+                match self.boundary(to) {
+                    late if late > to => late - self.previous_width(late),
+                    exact => exact,
+                }
+            }
         }
     }
 
@@ -674,6 +690,24 @@ impl Buffer {
             }
         }
         end
+    }
+
+    /// The nearest boundary between characters at or after `pos`.
+    pub fn boundary(&self, pos: usize) -> usize {
+        let len = self.rope.len_chars();
+        if pos >= len {
+            return len;
+        }
+        let from = pos.saturating_sub(GRAPHEME_WINDOW);
+        let end = (pos + GRAPHEME_WINDOW).min(len);
+        let mut at = from;
+        for g in window(self.rope.slice(from..end)).graphemes(true) {
+            if at >= pos {
+                break;
+            }
+            at += g.chars().count();
+        }
+        at
     }
 
     fn next_width(&self, pos: usize) -> usize {
@@ -938,5 +972,40 @@ mod tests {
             assert_eq!(b.undo(), old != new);
             assert_eq!(b.rope().to_string(), old);
         }
+    }
+
+    #[test]
+    fn a_cursor_with_nothing_to_delete_stays() {
+        let mut b = buffer("a\nb\nc");
+        cursors(&mut b, &[0, 3, 5]);
+        b.delete(Motion::Left);
+        assert_eq!(b.rope().to_string(), "a\n\n");
+        let heads: Vec<_> = b.selections().iter().map(|s| s.head).collect();
+        assert_eq!(heads, [0, 2, 3]);
+    }
+
+    #[test]
+    fn character_boundaries_do_not_split_joined_emoji() {
+        let b = buffer("ab👩‍👩‍👧c");
+        assert_eq!(b.boundary(1), 1);
+        assert_eq!(b.boundary(2), 2);
+        for inside in 3..=7 {
+            assert_eq!(b.boundary(inside), 7);
+        }
+        assert_eq!(b.boundary(99), 8);
+    }
+
+    #[test]
+    fn words_never_end_inside_a_character() {
+        let mut b = buffer("a 👩‍👩‍👧👩‍👩‍👧 e\u{301}x\u{301} 🇿🇦b");
+        for motion in [Motion::WordRight, Motion::WordLeft] {
+            let mut last = usize::MAX;
+            while b.primary().head != last {
+                last = b.primary().head;
+                assert_eq!(b.boundary(last), last, "{motion:?}");
+                b.move_all(motion, false);
+            }
+        }
+        assert_eq!(b.primary().head, 0);
     }
 }

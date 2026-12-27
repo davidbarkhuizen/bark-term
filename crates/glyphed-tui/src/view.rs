@@ -1,242 +1,493 @@
 use std::ops::Range;
 
 use glyphed_core::Buffer;
-use glyphed_syntax::{Highlights, Kind};
-use ratatui::Frame;
+use glyphed_syntax::Highlights;
+use ratatui::buffer::Buffer as Screen;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-const TAB: usize = 4;
+use crate::Theme;
+
 /// Beyond this, a line is scrolled by characters without measuring it all.
 const LONG_LINE: usize = 10_000;
 
+/// Wrapped lines start a new row at least this often, in characters. Rows can
+/// then be found without measuring a long line from its start.
+const SEGMENT: usize = 4_096;
+
 /// Which part of the text is on screen.
-#[derive(Default)]
 pub struct View {
-    pub top: usize,
-    /// Characters skipped at the start of every line.
-    pub left: usize,
+    /// The line at the top, and where in it the first row starts.
+    top: usize,
+    top_offset: usize,
+    /// Characters skipped at the start of every line, without soft wrap.
+    left: usize,
     text: Rect,
+    /// The area with the line numbers.
+    area: Rect,
+    pub wrap: bool,
+    pub tab: usize,
+    numbers: bool,
+}
+
+/// One row of text on screen, in characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Row {
+    line: usize,
+    start: usize,
+    end: usize,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            top: 0,
+            top_offset: 0,
+            left: 0,
+            text: Rect::ZERO,
+            area: Rect::ZERO,
+            wrap: false,
+            tab: 4,
+            numbers: true,
+        }
+    }
 }
 
 impl View {
+    /// A view of a single line, without its number.
+    pub fn single_line() -> Self {
+        Self {
+            numbers: false,
+            ..Self::default()
+        }
+    }
+
     pub fn height(&self) -> usize {
         self.text.height.max(1).into()
+    }
+
+    fn width(&self) -> usize {
+        usize::from(self.text.width).max(1)
+    }
+
+    pub fn contains(&self, x: u16, y: u16) -> bool {
+        self.area.contains((x, y).into())
     }
 
     /// Lays the screen out, then scrolls so that the cursor is visible.
     pub fn follow(&mut self, buffer: &Buffer, area: Rect, follow: bool) {
         let digits = buffer.rope().len_lines().to_string().len() as u16;
-        let gutter = (digits + 2).min(area.width);
+        let gutter = if self.numbers { digits + 2 } else { 0 };
+        let gutter = gutter.min(area.width);
+        self.area = area;
         self.text = Rect {
             x: area.x + gutter,
             width: area.width - gutter,
-            height: area.height.saturating_sub(1),
             ..area
         };
-        if !follow {
-            return;
-        }
         let rope = buffer.rope();
-        let head = buffer.primary().head;
-        let line = rope.char_to_line(head);
-        self.top = self.top.clamp(line.saturating_sub(self.height() - 1), line);
-        let column = head - rope.line_to_char(line);
+        let line = self.top.min(rope.len_lines() - 1);
+        let top = (rope.line_to_char(line) + self.top_offset).min(buffer.line_end(line));
+        let mut top = self.row_at(buffer, top);
+        if follow {
+            let head = buffer.primary().head;
+            let row = self.row_at(buffer, head);
+            if row.start < top.start {
+                top = row;
+            } else if !self.rows(buffer, top).any(|r| r.start == row.start) {
+                top = self.back(buffer, row, self.height() - 1);
+            }
+            if !self.wrap {
+                self.follow_sideways(buffer, row.start, head);
+            }
+        }
+        if self.wrap {
+            self.left = 0;
+        }
+        self.set_top(buffer, top);
+    }
+
+    fn set_top(&mut self, buffer: &Buffer, top: Row) {
+        self.top = top.line;
+        self.top_offset = top.start - buffer.rope().line_to_char(top.line);
+    }
+
+    fn follow_sideways(&mut self, buffer: &Buffer, start: usize, head: usize) {
+        let column = head - start;
         if column < self.left {
             self.left = column;
         }
-        let start = rope.line_to_char(line);
         // A character is at most two columns wide, except a tab.
-        let width = usize::from(self.text.width).max(1);
+        let width = self.width();
         while self.left < column {
             let from = self.left.max(column.saturating_sub(width));
-            let text = rope.slice(start + from..head).to_string();
-            if from == self.left && columns(&text) < width {
+            let text = buffer.rope().slice(start + from..head).to_string();
+            if from == self.left && self.columns(&text) < width {
                 break;
             }
             self.left = (from + (column - from).div_ceil(4)).min(column);
         }
     }
 
-    pub fn scroll(&mut self, buffer: &Buffer, lines: isize) {
-        let last = buffer.rope().len_lines() - 1;
-        self.top = self.top.saturating_add_signed(lines).min(last);
+    pub fn scroll(&mut self, buffer: &Buffer, rows: isize) {
+        let mut top = self.top_row(buffer);
+        if rows < 0 {
+            top = self.back(buffer, top, rows.unsigned_abs());
+        } else {
+            for _ in 0..rows {
+                top = self.next(buffer, top).unwrap_or(top);
+            }
+        }
+        self.set_top(buffer, top);
+    }
+
+    // ---- rows ----
+
+    fn top_row(&self, buffer: &Buffer) -> Row {
+        let line = self.top.min(buffer.rope().len_lines() - 1);
+        let start = buffer.rope().line_to_char(line) + self.top_offset;
+        self.row_at(buffer, start.min(buffer.line_end(line)))
+    }
+
+    /// The rows on screen when `top` is the first.
+    fn rows<'a>(&'a self, buffer: &'a Buffer, top: Row) -> impl Iterator<Item = Row> + 'a {
+        std::iter::successors(Some(top), |&row| self.next(buffer, row)).take(self.height())
+    }
+
+    fn row_at(&self, buffer: &Buffer, pos: usize) -> Row {
+        let rope = buffer.rope();
+        let line = rope.char_to_line(pos);
+        let start = rope.line_to_char(line);
+        let end = buffer.line_end(line);
+        if !self.wrap {
+            return Row { line, start, end };
+        }
+        let mut row = self.row_from(buffer, line, segment(buffer, start, pos));
+        while row.end <= pos && row.end < end {
+            row = self.row_from(buffer, line, row.end);
+        }
+        row
+    }
+
+    /// The wrapped row that starts at `start`.
+    fn row_from(&self, buffer: &Buffer, line: usize, start: usize) -> Row {
+        let rope = buffer.rope();
+        let line_start = rope.line_to_char(line);
+        let line_end = buffer.line_end(line);
+        // Leave a column for a cursor at the end of a line.
+        let width = self.width().saturating_sub(1).max(1);
+        // Combining marks take no columns, so read more than fits.
+        let most = start + 4 * width + 8;
+        let mut next = line_start + ((start - line_start) / SEGMENT + 1) * SEGMENT;
+        if next <= most {
+            next = buffer.boundary(next);
+            if next == start {
+                // The segment started late, to keep a character whole.
+                next += SEGMENT;
+            }
+        }
+        let limit = next.min(line_end);
+        let read = most.min(limit);
+        let text = rope.slice(start..read).to_string();
+        let (mut column, mut at, mut space) = (0, start, None);
+        for g in text.graphemes(true) {
+            column += self.shown(g, column).width();
+            if column > width && at > start {
+                let end = space.unwrap_or(at);
+                return Row { line, start, end };
+            }
+            at += g.chars().count();
+            if g.chars().all(char::is_whitespace) {
+                space = Some(at);
+            }
+        }
+        if at < limit {
+            // Do not end the row inside a character.
+            at = buffer.boundary(at);
+        }
+        Row {
+            line,
+            start,
+            end: at,
+        }
+    }
+
+    fn next(&self, buffer: &Buffer, row: Row) -> Option<Row> {
+        if row.end < buffer.line_end(row.line) {
+            return Some(self.row_from(buffer, row.line, row.end));
+        }
+        let line = row.line + 1;
+        (line < buffer.rope().len_lines())
+            .then(|| self.row_at(buffer, buffer.rope().line_to_char(line)))
+    }
+
+    /// The row some way before another, or the first row.
+    fn back(&self, buffer: &Buffer, mut row: Row, mut count: usize) -> Row {
+        let rope = buffer.rope();
+        if !self.wrap {
+            let line = row.line.saturating_sub(count);
+            return self.row_at(buffer, rope.line_to_char(line));
+        }
+        while count > 0 {
+            let line_start = rope.line_to_char(row.line);
+            if row.start == line_start {
+                if row.line == 0 {
+                    break;
+                }
+                row = self.row_at(buffer, buffer.line_end(row.line - 1));
+                count -= 1;
+                continue;
+            }
+            // Find the rows before this one in the same segment, all at once.
+            let mut before = Vec::new();
+            let mut at = self.row_at(buffer, segment(buffer, line_start, row.start - 1));
+            while at.start < row.start {
+                before.push(at);
+                at = self.row_from(buffer, at.line, at.end);
+            }
+            let steps = count.min(before.len());
+            row = before[before.len() - steps];
+            count -= steps;
+        }
+        row
+    }
+
+    // ---- moving up and down ----
+
+    /// The column that a cursor should keep as it moves up or down.
+    pub fn column(&self, buffer: &Buffer, pos: usize) -> usize {
+        let row = self.row_at(buffer, pos);
+        if pos - row.start > LONG_LINE {
+            return pos - row.start;
+        }
+        self.columns(&buffer.rope().slice(row.start..pos).to_string())
+    }
+
+    /// Where a cursor goes when it moves by some rows, keeping its column.
+    pub fn vertical(&self, buffer: &Buffer, pos: usize, rows: isize, column: usize) -> usize {
+        let from = self.row_at(buffer, pos);
+        let to = if rows < 0 {
+            self.back(buffer, from, rows.unsigned_abs())
+        } else if self.wrap {
+            (0..rows).fold(from, |row, _| self.next(buffer, row).unwrap_or(row))
+        } else {
+            let last = buffer.rope().len_lines() - 1;
+            let line = from.line.saturating_add_signed(rows).min(last);
+            self.row_at(buffer, buffer.rope().line_to_char(line))
+        };
+        if to == from {
+            return pos;
+        }
+        if column > LONG_LINE {
+            return buffer.boundary(to.start + column).min(to.end);
+        }
+        self.at_column(buffer, to, to.start, column)
+    }
+
+    /// The position in a row at some column, counted from `start`.
+    fn at_column(&self, buffer: &Buffer, row: Row, start: usize, target: usize) -> usize {
+        let limit = start.saturating_add(4 * target + 8).min(row.end);
+        let text = buffer.rope().slice(start..limit).to_string();
+        // The end of a wrapped row belongs to the next one.
+        let wrapped = row.end < buffer.line_end(row.line);
+        let (mut column, mut position) = (0, start);
+        for g in text.graphemes(true) {
+            column += self.shown(g, column).width();
+            let next = position + g.chars().count();
+            if column > target || wrapped && next >= row.end {
+                break;
+            }
+            position = next;
+        }
+        position
+    }
+
+    /// The text position under a place on the screen.
+    pub fn position(&self, buffer: &Buffer, x: u16, y: u16) -> usize {
+        let down = usize::from(y.saturating_sub(self.text.y));
+        let top = self.top_row(buffer);
+        let row = self.rows(buffer, top).take(down + 1).last().unwrap_or(top);
+        let start = (row.start + self.left).min(row.end);
+        let column = usize::from(x.saturating_sub(self.text.x));
+        self.at_column(buffer, row, start, column)
     }
 
     /// The bytes on screen, which are all that need colours.
     pub fn visible_bytes(&self, buffer: &Buffer) -> Range<usize> {
         let rope = buffer.rope();
-        let first = self.top.min(rope.len_lines() - 1);
-        let last = (first + self.height() - 1).min(rope.len_lines() - 1);
-        if first == last || rope.line(first).len_chars() > LONG_LINE {
-            let start = (rope.line_to_char(first) + self.left).min(rope.len_chars());
-            let end = (start + 2 * usize::from(self.text.width)).min(rope.len_chars());
+        let first = self.top_row(buffer);
+        let last = self.rows(buffer, first).last().unwrap_or(first);
+        if self.wrap {
+            return rope.char_to_byte(first.start)..rope.char_to_byte(last.end);
+        }
+        if first == last || first.end - first.start > LONG_LINE {
+            let start = (first.start + self.left).min(rope.len_chars());
+            let end = (start + 2 * self.width()).min(rope.len_chars());
             let end = if first == last {
                 end
             } else {
-                end.max(rope.line_to_char(last))
+                end.max(last.start)
             };
             return rope.char_to_byte(start)..rope.char_to_byte(end);
         }
-        rope.line_to_byte(first)..rope.line_to_byte(last + 1)
+        rope.char_to_byte(first.start)..rope.line_to_byte(last.line + 1)
     }
 
-    /// The text position under a place on the screen.
-    pub fn position(&self, buffer: &Buffer, x: u16, y: u16) -> usize {
+    // ---- drawing ----
+
+    /// Draws the text, and returns where the cursor goes if it is on screen.
+    pub fn draw(
+        &self,
+        screen: &mut Screen,
+        buffer: &Buffer,
+        colours: &Highlights,
+        theme: &Theme,
+    ) -> Option<(u16, u16)> {
         let rope = buffer.rope();
-        let row = usize::from(y.saturating_sub(self.text.y)).min(self.height() - 1);
-        let line = (self.top + row).min(rope.len_lines() - 1);
-        let end = buffer.line_end(line);
-        let start = (rope.line_to_char(line) + self.left).min(end);
-        let limit = (start + 4 * usize::from(self.text.width)).min(end);
+        screen.set_style(self.area, theme.text);
+        let current = rope.char_to_line(buffer.primary().head);
+        let gutter = usize::from(self.text.x - self.area.x);
+        let mut cursor = None;
+        let rows = self.rows(buffer, self.top_row(buffer));
+        for (row, y) in rows.zip(self.text.y..self.text.bottom()) {
+            if self.numbers && row.line == current {
+                let area = Rect {
+                    y,
+                    height: 1,
+                    ..self.text
+                };
+                screen.set_style(area, theme.current_line);
+            }
+            if self.numbers && row.start == rope.line_to_char(row.line) {
+                let number = format!("{:>w$} ", row.line + 1, w = gutter.saturating_sub(1));
+                let style = if row.line == current {
+                    theme.current_number
+                } else {
+                    theme.dim
+                };
+                screen.set_stringn(self.area.x, y, number, gutter, style);
+            }
+            if let Some(at) = self.draw_row(screen, buffer, colours, theme, row, y) {
+                cursor = Some(at);
+            }
+        }
+        cursor
+    }
+
+    fn draw_row(
+        &self,
+        screen: &mut Screen,
+        buffer: &Buffer,
+        colours: &Highlights,
+        theme: &Theme,
+        row: Row,
+        y: u16,
+    ) -> Option<(u16, u16)> {
+        let rope = buffer.rope();
+        let width = usize::from(self.text.width);
+        let start = (row.start + self.left).min(row.end);
+        // Combining marks take no columns, so read more than fits.
+        let limit = (start + 4 * width + 8).min(row.end);
         let text = rope.slice(start..limit).to_string();
+        let first_byte = rope.char_to_byte(start);
+        let mut styles = vec![Style::new(); text.len()];
+        for (span, kind) in &colours.spans {
+            let from = span.start.saturating_sub(first_byte).min(text.len());
+            let to = span.end.saturating_sub(first_byte).min(text.len());
+            if from < to {
+                styles[from..to].fill(theme.kind(*kind));
+            }
+        }
+        // Selections are in order, so most can be passed over quickly.
+        let all = buffer.selections();
+        let from = all.partition_point(|s| s.range().end < start);
+        let here = all[from..].iter().take_while(|s| s.range().start <= limit);
+        for s in here.clone() {
+            let range = s.range();
+            let from = range.start.clamp(start, limit);
+            let to = range.end.clamp(start, limit);
+            for style in &mut styles
+                [rope.char_to_byte(from) - first_byte..rope.char_to_byte(to) - first_byte]
+            {
+                *style = style.patch(theme.selection);
+            }
+        }
+
         let (mut column, mut position) = (0, start);
-        let target = usize::from(x.saturating_sub(self.text.x));
-        for g in text.graphemes(true) {
-            column += shown(g, column).width();
-            if column > target {
+        let mut stops = Vec::new();
+        for (byte, g) in text.grapheme_indices(true) {
+            if column >= width {
                 break;
             }
+            stops.push((position, column));
+            let symbol = self.shown(g, column);
+            let x = self.text.x + column as u16;
+            screen.set_stringn(x, y, &symbol, width - column, styles[byte]);
+            column += symbol.width();
             position += g.chars().count();
         }
-        position
-    }
-
-    pub fn draw(&self, frame: &mut Frame, buffer: &Buffer, colours: &Highlights, status: &str) {
-        let rope = buffer.rope();
-        let area = frame.area();
-        let screen = frame.buffer_mut();
-        let current = rope.char_to_line(buffer.primary().head);
+        // A wrapped row's end is the start of the next.
+        if position == buffer.line_end(row.line) && column < width {
+            stops.push((position, column));
+            // Show that a selection includes the end of the line.
+            let covers = |s: &glyphed_core::Selection| s.range().contains(&position);
+            let at = (self.text.x + column as u16, y);
+            if here.clone().any(covers)
+                && let Some(cell) = screen.cell_mut(at)
+            {
+                cell.set_style(theme.selection);
+            }
+        }
+        // Mark cursors last, so that text does not cover them.
         let mut cursor = None;
-        for row in 0..self.text.height {
-            let line = self.top + usize::from(row);
-            if line >= rope.len_lines() {
-                break;
-            }
-            let y = self.text.y + row;
-            let gutter = usize::from(self.text.x - area.x);
-            let number = format!("{:>w$} ", line + 1, w = gutter.saturating_sub(1));
-            let style = if line == current {
-                Style::new().bold()
-            } else {
-                Style::new().dark_gray()
+        for s in here {
+            let Ok(stop) = stops.binary_search_by_key(&s.head, |stop| stop.0) else {
+                continue;
             };
-            screen.set_stringn(area.x, y, number, gutter, style);
-            if line == current {
-                screen.set_style(self.text_row(y), Style::new().bg(Color::Indexed(236)));
-            }
-
-            let end = buffer.line_end(line);
-            let start = (rope.line_to_char(line) + self.left).min(end);
-            // Combining marks take no columns, so read more than fits.
-            let limit = (start + 4 * usize::from(self.text.width) + 8).min(end);
-            let text = rope.slice(start..limit).to_string();
-            let mut styles = self.styles(colours, rope.char_to_byte(start), text.len());
-            for (s, style) in self.selected(buffer, start, limit) {
-                let from = rope.char_to_byte(s.start) - rope.char_to_byte(start);
-                let to = rope.char_to_byte(s.end) - rope.char_to_byte(start);
-                for cell in &mut styles[from..to] {
-                    *cell = cell.patch(style);
-                }
-            }
-
-            let width = usize::from(self.text.width);
-            let (mut column, mut position) = (0, start);
-            let mut stops = Vec::new();
-            for (byte, g) in text.grapheme_indices(true) {
-                if column >= width {
-                    break;
-                }
-                stops.push((position, column));
-                let symbol = shown(g, column);
-                let x = self.text.x + column as u16;
-                screen.set_stringn(x, y, &symbol, width - column, styles[byte]);
-                column += symbol.width();
-                position += g.chars().count();
-            }
-            if position == end && column < width {
-                stops.push((position, column));
-            }
-            // Mark cursors last, so that text does not cover them.
-            for s in buffer.selections() {
-                let Ok(stop) = stops.binary_search_by_key(&s.head, |stop| stop.0) else {
-                    continue;
-                };
-                let at = (self.text.x + stops[stop].1 as u16, y);
-                if *s == buffer.primary() {
-                    cursor = Some(at);
-                } else if let Some(cell) = screen.cell_mut(at) {
-                    cell.modifier.insert(Modifier::REVERSED);
-                }
+            let at = (self.text.x + stops[stop].1 as u16, y);
+            if *s == buffer.primary() {
+                cursor = Some(at);
+            } else if let Some(cell) = screen.cell_mut(at) {
+                cell.modifier.toggle(Modifier::REVERSED);
             }
         }
-        let y = area.bottom().saturating_sub(1);
-        let status = format!("{status:<w$}", w = usize::from(area.width));
-        let style = Style::new().add_modifier(Modifier::REVERSED);
-        screen.set_stringn(area.x, y, status, area.width.into(), style);
-        if let Some(at) = cursor {
-            frame.set_cursor_position(at);
-        }
+        cursor
     }
 
-    fn text_row(&self, y: u16) -> Rect {
-        Rect {
-            y,
-            height: 1,
-            ..self.text
+    /// How one character appears at a column.
+    fn shown(&self, grapheme: &str, column: usize) -> String {
+        if grapheme == "\t" {
+            return " ".repeat(self.tab - column % self.tab);
         }
+        shown(grapheme)
     }
 
-    /// The style of each byte of a line's visible text.
-    fn styles(&self, colours: &Highlights, start: usize, len: usize) -> Vec<Style> {
-        let mut styles = vec![Style::new(); len];
-        for (span, kind) in &colours.spans {
-            let from = span.start.saturating_sub(start).min(len);
-            let to = span.end.saturating_sub(start).min(len);
-            if from < to {
-                styles[from..to].fill(style(*kind));
-            }
-        }
-        styles
-    }
-
-    fn selected(
-        &self,
-        buffer: &Buffer,
-        start: usize,
-        end: usize,
-    ) -> impl Iterator<Item = (Range<usize>, Style)> {
-        let clip = move |r: Range<usize>| r.start.clamp(start, end)..r.end.clamp(start, end);
-        let selected = Style::new().bg(Color::Indexed(24));
-        let ranges = buffer.selections().iter().map(move |s| clip(s.range()));
-        ranges.filter(|r| !r.is_empty()).map(move |r| (r, selected))
+    fn columns(&self, text: &str) -> usize {
+        text.graphemes(true)
+            .fold(0, |c, g| c + self.shown(g, c).width())
     }
 }
 
-fn style(kind: Kind) -> Style {
-    let style = Style::new();
-    match kind {
-        Kind::Comment => style.dark_gray().italic(),
-        Kind::Constant => style.light_magenta(),
-        Kind::Emphasis => style.italic(),
-        Kind::Function => style.light_blue(),
-        Kind::Heading => style.light_blue().bold(),
-        Kind::Keyword => style.magenta(),
-        Kind::Link => style.light_blue().underlined(),
-        Kind::Property => style.cyan(),
-        Kind::String => style.green(),
-        Kind::Strong => style.bold(),
-        Kind::Type => style.yellow(),
+/// The start of the segment of a line that holds a position.
+fn segment(buffer: &Buffer, line_start: usize, pos: usize) -> usize {
+    let start = |number: usize| match number {
+        0 => line_start,
+        n => buffer.boundary(line_start + n * SEGMENT),
+    };
+    let number = (pos - line_start) / SEGMENT;
+    let found = start(number);
+    // It starts late if that keeps a character whole.
+    if found > pos {
+        start(number - 1)
+    } else {
+        found
     }
 }
 
 /// How one character appears. Never contains a control character.
-pub fn shown(grapheme: &str, column: usize) -> String {
-    if grapheme == "\t" {
-        return " ".repeat(TAB - column % TAB);
-    }
+fn shown(grapheme: &str) -> String {
     if grapheme.width() > 0 && !grapheme.contains(char::is_control) {
         return grapheme.to_owned();
     }
@@ -251,76 +502,10 @@ pub fn shown(grapheme: &str, column: usize) -> String {
         .collect()
 }
 
-fn columns(text: &str) -> usize {
-    text.graphemes(true).fold(0, |c, g| c + shown(g, c).width())
+/// Text from outside, such as a file name, made safe to show.
+pub fn printable(text: &str) -> String {
+    text.graphemes(true).map(shown).collect()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use glyphed_core::{Motion, Rope, Selection};
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
-    fn draw(buffer: &Buffer, view: &mut View) -> Terminal<TestBackend> {
-        let mut terminal = Terminal::new(TestBackend::new(24, 4)).unwrap();
-        view.follow(buffer, Rect::new(0, 0, 24, 4), true);
-        terminal
-            .draw(|f| view.draw(f, buffer, &Highlights::default(), "status"))
-            .unwrap();
-        terminal
-    }
-
-    #[test]
-    fn shows_controls_tabs_and_wide_characters() {
-        let buffer = Buffer::new(Rope::from_str("a\x1b[31mb\tc\u{85}\n日本 👩‍👩‍👧x\r\n"));
-        let terminal = draw(&buffer, &mut View::default());
-        let rows: Vec<String> = text(&terminal);
-        assert_eq!(rows[0].trim_end(), " 1 a␛[31mb c·");
-        assert!(rows[1].starts_with(" 2 日 本  👩‍👩‍👧 x"), "{:?}", rows[1]);
-        assert_eq!(rows[3].trim_end(), "status");
-    }
-
-    fn text(terminal: &Terminal<TestBackend>) -> Vec<String> {
-        let buffer = terminal.backend().buffer();
-        let row = |y| {
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect()
-        };
-        (0..buffer.area.height).map(row).collect()
-    }
-
-    #[test]
-    fn cursor_stays_visible_and_clicks_find_it() {
-        let long = "日本\tabc".repeat(5_000);
-        let mut buffer = Buffer::new(Rope::from_str(&format!("{long}\nshort\n{long}")));
-        let mut view = View::default();
-        for motion in [
-            Motion::LineEnd,
-            Motion::Left,
-            Motion::LineStart,
-            Motion::Right,
-            Motion::Down(2),
-            Motion::LineEnd,
-            Motion::WordLeft,
-            Motion::Up(1),
-            Motion::FileEnd,
-        ] {
-            buffer.move_all(motion, false);
-            let mut terminal = draw(&buffer, &mut view);
-            let at = terminal.get_cursor_position().unwrap();
-            assert!(at.x >= 3 && at.y < 3, "{motion:?} {at:?}");
-            assert_eq!(view.position(&buffer, at.x, at.y), buffer.primary().head);
-        }
-    }
-
-    #[test]
-    fn other_cursors_are_marked() {
-        let mut buffer = Buffer::new(Rope::from_str("ab\ncd"));
-        buffer.set_selections(vec![Selection::at(1), Selection::at(4)]);
-        let terminal = draw(&buffer, &mut View::default());
-        let cell = &terminal.backend().buffer()[(4, 0)];
-        assert!(cell.modifier.contains(Modifier::REVERSED));
-    }
-}
+mod tests;

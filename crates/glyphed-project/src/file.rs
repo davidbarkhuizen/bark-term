@@ -412,7 +412,7 @@ fn save_in_place(
     let previous = store.keep_file(&details(Contents::Previous), &mut old)?;
     let result = (|| {
         fail(Step::KeepText)?;
-        store.keep_text("in-place", &details(Contents::Text), text)
+        store.keep_new_text(&details(Contents::Text), text)
     })();
     let new_text = match result {
         Ok(copy) => copy,
