@@ -1,6 +1,7 @@
 //! The running editor: turns input and finished background work into changes.
 
 mod find;
+mod preview;
 mod project;
 mod tree;
 
@@ -22,7 +23,7 @@ use glyphed_tui::crossterm::event::{
 };
 use glyphed_tui::ratatui::Frame;
 use glyphed_tui::{
-    Clipboard, ClipboardReply, Event, Field, Input, Session, printable, send_to_terminal,
+    Clipboard, ClipboardReply, Event, Field, Input, Session, Sheet, printable, send_to_terminal,
 };
 
 use crate::command::{Command, Key, Keymap, Movement};
@@ -32,6 +33,7 @@ use crate::document::Document;
 use crate::draw::{Places, Scene, draw};
 use crate::prompt::{Action, FindBar, Item, List, PathField, Prompt, parse_line};
 use find::{Edits, Find, Key as FindKey};
+pub use preview::{Preview, split};
 pub use project::{Results, Row};
 pub use tree::Tree;
 
@@ -57,6 +59,9 @@ pub enum Message {
     Found(FindKey, Vec<Range<usize>>),
     Edits(Edits),
     Search(u64, SearchEvent),
+    Preview(Id, Sheet),
+    /// An address that could not be opened.
+    NoBrowser(String),
 }
 
 /// Where key presses go, unless a prompt is open.
@@ -64,6 +69,7 @@ pub enum Message {
 pub enum Focus {
     Editor,
     Tree,
+    Preview,
     Results,
 }
 
@@ -212,6 +218,7 @@ impl App {
             }
             session.0.draw(|frame| self.draw(frame))?;
             self.ask_for_colours();
+            self.ask_for_preview();
             // Waits without using the processor, then handles all that is ready.
             if let Some(first) = self.next(messages)? {
                 self.handle(first);
@@ -479,6 +486,10 @@ impl App {
             }
             Message::Done(done) => self.done(done),
             Message::Found(key, ranges) => self.found(key, ranges),
+            Message::Preview(id, sheet) => self.previewed(id, sheet),
+            Message::NoBrowser(address) => {
+                self.notice = format!("no browser here for {}", printable(&address));
+            }
             Message::Search(number, event) => self.search_event(number, event),
             Message::Edits(edits) if edits.project.is_some() => self.project_edits(edits),
             Message::Edits(edits) => {
@@ -494,6 +505,9 @@ impl App {
         }
         self.refresh_matches();
         self.open_next();
+        if self.focus == Focus::Preview && self.document().preview.is_none() {
+            self.focus = Focus::Editor;
+        }
         self.release();
     }
 
@@ -1139,9 +1153,23 @@ impl App {
         self.dragging = drag;
     }
 
-    /// Uses a click or a scroll in the tree or the results.
+    /// Uses a click or a scroll outside the text.
     fn mouse_in_panel(&mut self, mouse: MouseEvent) -> bool {
         let at = (mouse.column, mouse.row).into();
+        if let Some(area) = self.places.preview
+            && area.contains(at)
+            && !self.dragging
+        {
+            match (mouse.kind, &mut self.document().preview) {
+                (MouseEventKind::Down(MouseButton::Left), _) => {
+                    self.click_in_preview(mouse.column, mouse.row);
+                }
+                (MouseEventKind::ScrollUp, Some(preview)) => preview.scroll(-3),
+                (MouseEventKind::ScrollDown, Some(preview)) => preview.scroll(3),
+                _ => {}
+            }
+            return true;
+        }
         let (focus, area) = if self.places.tree.contains(at) {
             (Focus::Tree, self.places.tree)
         } else if self.places.results.contains(at) {
@@ -1183,14 +1211,16 @@ impl App {
     fn next_panel(&mut self) {
         let tree = self.tree.as_ref().is_some_and(|tree| tree.visible);
         let results = self.results.is_some();
+        let preview = self.document().preview.is_some();
         self.focus = match self.focus {
             Focus::Editor if tree => Focus::Tree,
-            Focus::Editor | Focus::Tree if results => Focus::Results,
+            Focus::Editor | Focus::Tree if preview => Focus::Preview,
+            Focus::Editor | Focus::Tree | Focus::Preview if results => Focus::Results,
             _ => Focus::Editor,
         };
     }
 
-    /// A key was pressed in the tree or the results.
+    /// A key was pressed outside the text.
     fn panel_key(&mut self, command: Option<Command>, typed: Option<char>) {
         let used = match (self.focus, command) {
             (_, Some(Command::Cancel)) => {
@@ -1198,6 +1228,7 @@ impl App {
                 true
             }
             (Focus::Tree, Some(command)) => self.tree_key(command),
+            (Focus::Preview, Some(command)) => self.preview_key(command),
             (Focus::Results, Some(command)) => self.results_key(command),
             (Focus::Results, None) if typed == Some(' ') => {
                 self.toggle_result();
@@ -1254,6 +1285,10 @@ impl App {
     }
 
     pub fn run_command(&mut self, command: Command) {
+        // These need the source, which the preview may be covering.
+        if self.focus == Focus::Preview && command.needs_text() {
+            self.focus = Focus::Editor;
+        }
         let current = self.current;
         match command {
             Command::New => {
@@ -1327,6 +1362,7 @@ impl App {
             Command::StopSearch => self.stop_search(),
             Command::CloseResults => self.close_results(),
             Command::NextPanel => self.next_panel(),
+            Command::TogglePreview => self.toggle_preview(),
             Command::ToggleTree => self.toggle_tree(),
             Command::RefreshTree => self.refresh_tree(),
             Command::TreeNewFile | Command::TreeNewFolder | Command::TreeRename => {

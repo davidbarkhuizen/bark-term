@@ -1,0 +1,542 @@
+//! Lays out a Markdown page in rows, on a thread of its own.
+
+use std::iter;
+use std::sync::mpsc::{Sender, channel};
+use std::thread;
+
+use glyphed_core::Rope;
+use glyphed_syntax::Kind;
+use glyphed_syntax::markdown::{Align, Block, BlockKind, Item, Page, Span, Text, parse};
+use ratatui::buffer::Buffer as Screen;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+use crate::Theme;
+use crate::view::shown;
+
+/// Indentation stops when it would leave less room than this.
+const NARROWEST: usize = 10;
+
+pub struct PageRequest {
+    pub version: u64,
+    pub rope: Rope,
+    pub width: u16,
+    pub theme: Theme,
+}
+
+/// A page laid out for one width.
+#[derive(Debug, Default)]
+pub struct Sheet {
+    /// The version of the text that it shows.
+    pub version: u64,
+    pub width: u16,
+    rows: Vec<Row>,
+    /// The addresses that links go to.
+    pub links: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Row {
+    /// The line of the source that it comes from.
+    line: usize,
+    pieces: Vec<Piece>,
+}
+
+#[derive(Clone, Debug)]
+struct Piece {
+    text: String,
+    style: Style,
+    link: Option<usize>,
+}
+
+/// Starts a thread that lays out the latest request. It ends when the sender
+/// is dropped.
+pub fn start_preview(respond: impl Fn(Sheet) + Send + 'static) -> Sender<PageRequest> {
+    let (sender, requests) = channel::<PageRequest>();
+    thread::spawn(move || {
+        let mut parsed: Option<(u64, Page)> = None;
+        while let Ok(first) = requests.recv() {
+            // Typing may have made several. Only the last one matters.
+            let request = requests.try_iter().last().unwrap_or(first);
+            if parsed.as_ref().is_none_or(|(v, _)| *v != request.version) {
+                parsed = Some((request.version, parse(&request.rope.to_string())));
+            }
+            if let Some((version, page)) = &parsed {
+                respond(Sheet::new(page, *version, request.width, &request.theme));
+            }
+        }
+    });
+    sender
+}
+
+impl Sheet {
+    pub fn new(page: &Page, version: u64, width: u16, theme: &Theme) -> Self {
+        Self {
+            version,
+            width,
+            rows: blocks(&page.blocks, width.into(), true, theme),
+            links: page.links.clone(),
+        }
+    }
+
+    pub fn height(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The first row of the block that a line of the source is in.
+    pub fn row_of(&self, line: usize) -> usize {
+        let after = self.rows.partition_point(|row| row.line <= line);
+        let Some(last) = after.checked_sub(1) else {
+            return 0;
+        };
+        let start = self.rows[last].line;
+        self.rows.partition_point(|row| row.line < start)
+    }
+
+    /// The first row that shows a link.
+    pub fn row_of_link(&self, link: usize) -> Option<usize> {
+        let shows = |row: &Row| row.pieces.iter().any(|p| p.link == Some(link));
+        self.rows.iter().position(shows)
+    }
+
+    /// The next link to choose, which starts in the rows on screen if none
+    /// there is chosen.
+    pub fn next_link(
+        &self,
+        chosen: Option<usize>,
+        back: bool,
+        top: usize,
+        height: usize,
+    ) -> Option<usize> {
+        let end = (top + height).min(self.rows.len());
+        let links = |rows: &[Row]| -> Vec<usize> {
+            let pieces = rows.iter().flat_map(|row| &row.pieces);
+            pieces.filter_map(|piece| piece.link).collect()
+        };
+        let all = |rows: &[Row]| -> Option<usize> {
+            let links = links(rows);
+            if back {
+                links.last().copied()
+            } else {
+                links.first().copied()
+            }
+        };
+        let visible = self.rows.get(top..end).unwrap_or_default();
+        if let Some(chosen) = chosen.filter(|c| links(visible).contains(c)) {
+            let mut every = links(&self.rows);
+            every.dedup();
+            let at = every.iter().position(|link| *link == chosen)?;
+            let next = if back { at.checked_sub(1)? } else { at + 1 };
+            return every.get(next).copied();
+        }
+        let rest = if back {
+            &self.rows[..end]
+        } else {
+            self.rows.get(top..).unwrap_or_default()
+        };
+        all(rest)
+    }
+
+    pub fn link_at(&self, row: usize, column: usize) -> Option<usize> {
+        let mut end = 0;
+        let piece = self.rows.get(row)?.pieces.iter().find(|piece| {
+            end += piece.text.width();
+            column < end
+        });
+        piece?.link
+    }
+
+    pub fn draw(
+        &self,
+        screen: &mut Screen,
+        area: Rect,
+        top: usize,
+        chosen: Option<usize>,
+        theme: &Theme,
+    ) {
+        let blank = " ".repeat(area.width.into());
+        let mut rows = self.rows.iter().skip(top);
+        for y in area.top()..area.bottom() {
+            screen.set_string(area.x, y, &blank, theme.text);
+            let mut x = area.x;
+            for piece in rows.next().iter().flat_map(|row| &row.pieces) {
+                let style = if piece.link.is_some() && piece.link == chosen {
+                    piece.style.patch(theme.chosen)
+                } else {
+                    piece.style
+                };
+                let left = usize::from(area.right() - x);
+                (x, _) = screen.set_stringn(x, y, &piece.text, left, style);
+            }
+        }
+    }
+}
+
+fn piece(text: impl Into<String>, style: Style) -> Piece {
+    Piece {
+        text: text.into(),
+        style,
+        link: None,
+    }
+}
+
+fn blocks(all: &[Block], width: usize, spaced: bool, theme: &Theme) -> Vec<Row> {
+    let mut rows: Vec<Row> = Vec::new();
+    for (i, block) in all.iter().enumerate() {
+        let list = matches!(block.kind, BlockKind::List { .. });
+        if let Some(last) = rows.last()
+            && i > 0
+            && (spaced || !list)
+        {
+            let line = last.line;
+            rows.push(Row {
+                line,
+                pieces: Vec::new(),
+            });
+        }
+        rows.append(&mut block_rows(block, width, theme));
+    }
+    rows
+}
+
+fn block_rows(block: &Block, width: usize, theme: &Theme) -> Vec<Row> {
+    let line = block.line;
+    let row = |pieces| Row { line, pieces };
+    match &block.kind {
+        BlockKind::Heading(level, text) => {
+            let pieces = wrap(text, width, heading(*level, theme), theme);
+            pieces.into_iter().map(row).collect()
+        }
+        BlockKind::Paragraph(text) => {
+            let pieces = wrap(text, width, theme.text, theme);
+            pieces.into_iter().map(row).collect()
+        }
+        BlockKind::Quote(inside) => {
+            let bar = piece("│ ", theme.dim);
+            let mut rows = indented(width, 2, |width| blocks(inside, width, true, theme));
+            if width >= NARROWEST + 2 {
+                for row in &mut rows {
+                    row.pieces.insert(0, bar.clone());
+                }
+            }
+            rows
+        }
+        BlockKind::List { start, items } => list(*start, items, line, width, theme),
+        BlockKind::Code(code) => code_rows(code, line, width, theme),
+        BlockKind::Table { columns, rows } => table(columns, rows, width, theme)
+            .into_iter()
+            .map(row)
+            .collect(),
+        BlockKind::Rule => vec![row(vec![piece("─".repeat(width), theme.dim)])],
+        BlockKind::Placeholder(label) => {
+            let text = vec![Span {
+                text: label.clone(),
+                look: Default::default(),
+            }];
+            let pieces = wrap(&text, width, theme.dim, theme);
+            pieces.into_iter().map(row).collect()
+        }
+    }
+}
+
+/// Lays out in the width left after a margin, or in all of it if that is tiny.
+fn indented(width: usize, margin: usize, rows: impl Fn(usize) -> Vec<Row>) -> Vec<Row> {
+    if width >= NARROWEST + margin {
+        rows(width - margin)
+    } else {
+        rows(width)
+    }
+}
+
+fn list(start: Option<u64>, items: &[Item], line: usize, width: usize, theme: &Theme) -> Vec<Row> {
+    let mut all = Vec::new();
+    // Numbers line up on the right.
+    let last = start.map(|n| n.saturating_add(items.len().saturating_sub(1) as u64));
+    let digits = last.map_or(0, |n| n.to_string().len());
+    for (i, item) in items.iter().enumerate() {
+        let mut mark = match (start, item.task) {
+            (Some(n), _) => format!("{:>digits$}. ", n.saturating_add(i as u64)),
+            (None, None) => "• ".into(),
+            (None, Some(_)) => String::new(),
+        };
+        mark += match item.task {
+            Some(true) => "[x] ",
+            Some(false) => "[ ] ",
+            None => "",
+        };
+        let margin = mark.width();
+        let mut rows = indented(width, margin, |w| blocks(&item.blocks, w, false, theme));
+        if rows.is_empty() {
+            let line = all.last().map_or(line, |row: &Row| row.line);
+            rows.push(Row {
+                line,
+                pieces: Vec::new(),
+            });
+        }
+        let fits = width >= NARROWEST + margin;
+        for (i, row) in rows.iter_mut().enumerate() {
+            if i == 0 {
+                row.pieces.insert(0, piece(mark.clone(), theme.text));
+            } else if fits && !row.pieces.is_empty() {
+                row.pieces.insert(0, piece(" ".repeat(margin), theme.text));
+            }
+        }
+        all.append(&mut rows);
+    }
+    all
+}
+
+fn code_rows(code: &str, line: usize, width: usize, theme: &Theme) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for (i, text) in code.lines().enumerate() {
+        let mut row = String::new();
+        let mut used = 0;
+        let mut push = |row: &mut String, used: &mut usize| {
+            row.extend(iter::repeat_n(' ', width.saturating_sub(*used)));
+            rows.push(Row {
+                line: line + 1 + i,
+                pieces: vec![piece(std::mem::take(row), theme.code)],
+            });
+            *used = 0;
+        };
+        for grapheme in text.graphemes(true) {
+            let shown = match grapheme {
+                "\t" => " ".repeat(4 - used % 4),
+                _ => shown(grapheme),
+            };
+            let columns = shown.width();
+            if used > 0 && used + columns > width {
+                push(&mut row, &mut used);
+            }
+            row += &shown;
+            used += columns;
+        }
+        push(&mut row, &mut used);
+    }
+    rows
+}
+
+fn heading(level: u8, theme: &Theme) -> Style {
+    let colour = theme.text.patch(theme.kind(Kind::Heading));
+    match level {
+        1 => colour.add_modifier(Modifier::UNDERLINED),
+        2 => colour,
+        3 => colour.remove_modifier(Modifier::BOLD),
+        4 => theme
+            .text
+            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+        5 => theme.text.add_modifier(Modifier::BOLD),
+        _ => theme.text.add_modifier(Modifier::UNDERLINED),
+    }
+}
+
+fn span_style(span: &Span, base: Style, theme: &Theme) -> Style {
+    let look = span.look;
+    let mut style = base;
+    if look.italic {
+        style = style.patch(theme.kind(Kind::Emphasis));
+    }
+    if look.bold {
+        style = style.patch(theme.kind(Kind::Strong));
+    }
+    if look.struck {
+        style = style.patch(theme.dim).add_modifier(Modifier::CROSSED_OUT);
+    }
+    if look.code {
+        style = style.patch(theme.code);
+    }
+    if look.placeholder {
+        style = style.patch(theme.dim);
+    }
+    if look.link.is_some() {
+        style = style.patch(theme.kind(Kind::Link));
+    }
+    style
+}
+
+/// One character of a row that is being filled.
+struct Cell {
+    text: String,
+    columns: usize,
+    style: Style,
+    link: Option<usize>,
+}
+
+/// Breaks text into rows, between words where possible.
+fn wrap(text: &Text, width: usize, base: Style, theme: &Theme) -> Vec<Vec<Piece>> {
+    let width = width.max(1);
+    let mut rows = Vec::new();
+    let mut row: Vec<Cell> = Vec::new();
+    let mut used = 0;
+    // Whether the row continues the one before.
+    let mut continues = false;
+    for span in text {
+        let style = span_style(span, base, theme);
+        if span.text == "\n" {
+            rows.push(join(std::mem::take(&mut row)));
+            (used, continues) = (0, false);
+            continue;
+        }
+        for grapheme in span.text.graphemes(true) {
+            let text = shown(grapheme);
+            let columns = text.width();
+            let space = text == " ";
+            if space && row.is_empty() && continues {
+                continue;
+            }
+            if used + columns > width && !row.is_empty() {
+                continues = true;
+                let word = row.iter().rposition(|cell| cell.text == " ");
+                let rest = match word {
+                    _ if space => Vec::new(),
+                    Some(at) => row.split_off(at + 1),
+                    None => Vec::new(),
+                };
+                while row.last().is_some_and(|cell| cell.text == " ") {
+                    row.pop();
+                }
+                if !row.is_empty() {
+                    rows.push(join(row));
+                }
+                row = rest;
+                used = row.iter().map(|cell| cell.columns).sum();
+                if space {
+                    continue;
+                }
+            }
+            used += columns;
+            row.push(Cell {
+                text,
+                columns,
+                style,
+                link: span.look.link,
+            });
+        }
+    }
+    if !row.is_empty() {
+        rows.push(join(row));
+    }
+    rows
+}
+
+fn join(cells: Vec<Cell>) -> Vec<Piece> {
+    let mut pieces: Vec<Piece> = Vec::new();
+    for cell in cells {
+        match pieces.last_mut() {
+            Some(last) if last.style == cell.style && last.link == cell.link => {
+                last.text += &cell.text;
+            }
+            _ => pieces.push(Piece {
+                text: cell.text,
+                style: cell.style,
+                link: cell.link,
+            }),
+        }
+    }
+    pieces
+}
+
+fn columns_of(row: &[Piece]) -> usize {
+    row.iter().map(|piece| piece.text.width()).sum()
+}
+
+fn table(columns: &[Align], rows: &[Vec<Text>], width: usize, theme: &Theme) -> Vec<Vec<Piece>> {
+    let head = theme.text.add_modifier(Modifier::BOLD);
+    let style = |row: usize| if row == 0 { head } else { theme.text };
+    let count = columns.len();
+    let room = width.saturating_sub(3 * count + 1);
+    if room < 3 * count {
+        // Too many columns to stand beside each other.
+        let mut all = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            if i > 0 {
+                all.push(vec![piece("─".repeat(width), theme.dim)]);
+            }
+            for cell in row {
+                all.append(&mut wrap(cell, width, style(i), theme));
+            }
+        }
+        return all;
+    }
+
+    let mut widths = vec![1; count];
+    for (i, row) in rows.iter().enumerate() {
+        for (cell, widest) in row.iter().zip(&mut widths) {
+            let lines = wrap(cell, usize::MAX, style(i), theme);
+            let longest = lines.iter().map(|line| columns_of(line)).max();
+            *widest = longest.unwrap_or(0).max(*widest);
+        }
+    }
+    fit(&mut widths, room);
+
+    let border = |left: &str, middle: &str, right: &str| {
+        let lines: Vec<_> = widths.iter().map(|w| "─".repeat(w + 2)).collect();
+        vec![piece(
+            format!("{left}{}{right}", lines.join(middle)),
+            theme.dim,
+        )]
+    };
+    let laid_out: Vec<Vec<_>> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let cells = row.iter().zip(&widths);
+            cells.map(|(c, w)| wrap(c, *w, style(i), theme)).collect()
+        })
+        .collect();
+    let height = |row: &Vec<Vec<Vec<Piece>>>| row.iter().map(Vec::len).max().unwrap_or(0).max(1);
+    // Lines between all rows, if it would not be clear where one ends.
+    let separate = laid_out.iter().skip(1).any(|row| height(row) > 1);
+    let mut all = vec![border("┌", "┬", "┐")];
+    for (i, mut row) in laid_out.into_iter().enumerate() {
+        if i == 1 || (i > 1 && separate) {
+            all.push(border("├", "┼", "┤"));
+        }
+        for y in 0..height(&row) {
+            let mut line = vec![piece("│", theme.dim)];
+            for (column, width) in widths.iter().enumerate() {
+                let cell = row.get_mut(column).and_then(|cell| cell.get_mut(y));
+                let mut cell = cell.map(std::mem::take).unwrap_or_default();
+                let space = width.saturating_sub(columns_of(&cell));
+                let before = match columns[column] {
+                    Align::Left => 0,
+                    Align::Centre => space / 2,
+                    Align::Right => space,
+                };
+                line.push(piece(" ".repeat(before + 1), theme.text));
+                line.append(&mut cell);
+                line.push(piece(" ".repeat(space - before + 1), theme.text));
+                line.push(piece("│", theme.dim));
+            }
+            all.push(line);
+        }
+    }
+    all.push(border("└", "┴", "┘"));
+    all
+}
+
+/// Narrows the widest columns until all of them fit.
+fn fit(widths: &mut [usize], room: usize) {
+    if widths.iter().sum::<usize>() <= room {
+        return;
+    }
+    let mut sorted = widths.to_vec();
+    sorted.sort_unstable();
+    let mut left = room;
+    let mut most = 1;
+    for (i, width) in sorted.iter().enumerate() {
+        most = left / (sorted.len() - i);
+        if *width > most {
+            break;
+        }
+        left -= width;
+    }
+    for width in widths {
+        *width = (*width).min(most.max(1));
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -955,3 +955,154 @@ fn text_that_changed_after_the_search_is_not_replaced() {
     let lines = run.app.results.as_ref().unwrap().outcome.clone().unwrap();
     assert!(lines[0].contains("2 skipped, 0 failed"), "{lines:?}");
 }
+
+// ---- the Markdown preview ----
+
+impl Run {
+    /// What is on a screen of some width, once the preview is up to date.
+    #[track_caller]
+    fn wide(&mut self, width: u16) -> Vec<String> {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
+            terminal.draw(|frame| self.app.draw(frame)).unwrap();
+            self.app.ask_for_preview();
+            let document = &self.app.documents[self.app.current];
+            let version = document.buffer.version();
+            let current = document.preview.as_ref().is_none_or(|p| {
+                p.area.width == 0 || (p.sheet.version, p.sheet.width) == (version, p.area.width)
+            });
+            if current {
+                terminal.draw(|frame| self.app.draw(frame)).unwrap();
+                let screen = terminal.backend().buffer();
+                let row = |y| {
+                    (0..width)
+                        .map(|x| screen[(x, y)].symbol())
+                        .collect::<String>()
+                };
+                return (0..12).map(|y| row(y).trim_end().to_owned()).collect();
+            }
+            assert!(Instant::now() < end, "no preview");
+            if let Ok(message) = self.messages.recv_timeout(Duration::from_millis(5)) {
+                self.app.handle(message);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_preview_beside_the_source_follows_edits() {
+    let mut run = start(&[("a.md", "# Title\n\n- item\n")], &["a.md"]);
+    run.wide(100);
+    run.press("f8");
+    let screen = run.wide(100);
+    assert!(
+        screen[1].contains("# Title") && screen[1].ends_with("│ Title"),
+        "{screen:?}"
+    );
+    assert!(screen[3].contains("- item") && screen[3].ends_with("│ • item"));
+    assert_eq!(run.app.focus, Focus::Editor);
+    run.typed("New ");
+    assert!(run.wide(100)[1].ends_with("│ New # Title"));
+    run.press("f8");
+    assert!(run.wide(100)[1].ends_with("New # Title"));
+    assert!(run.app.documents[0].preview.is_none());
+}
+
+#[test]
+fn a_preview_in_a_narrow_window_replaces_the_source() {
+    let mut run = start(&[("a.md", "# Title\n\nfind me\n")], &["a.md"]);
+    run.wide(60);
+    run.press("f8");
+    assert_eq!(run.wide(60)[1], "Title");
+    // Keys do not change text that is out of sight.
+    run.typed("xyz");
+    run.press("backspace");
+    assert_eq!(run.text(), "# Title\n\nfind me\n");
+    run.press("esc");
+    assert!(run.wide(60)[1].contains("# Title"));
+    run.press("f8");
+    assert_eq!(run.wide(60)[1], "Title");
+    // Finding brings the source back.
+    run.press("ctrl+f");
+    assert_eq!(run.app.focus, Focus::Editor);
+    run.press("esc");
+    run.press("f9");
+    assert_eq!(run.wide(60)[1], "Title");
+    run.press("f8");
+    assert!(run.wide(60)[1].contains("# Title"));
+    assert_eq!(run.app.focus, Focus::Editor);
+}
+
+#[test]
+fn a_preview_scrolls_with_the_source_and_by_itself() {
+    let text: String = (0..60).map(|n| format!("para {n}\n\n")).collect();
+    let mut run = start(&[("a.md", &text)], &["a.md"]);
+    run.wide(100);
+    run.press("f8");
+    run.wide(100);
+    run.press("ctrl+end");
+    let screen = run.wide(100);
+    assert!(
+        screen.iter().any(|row| row.ends_with("│ para 59")),
+        "{screen:?}"
+    );
+    run.press("f9");
+    run.press("home");
+    assert!(run.wide(100)[1].ends_with("│ para 0"));
+    run.press("pagedown");
+    run.press("down");
+    let screen = run.wide(100);
+    assert!(screen[1].ends_with("│ para 5"), "{screen:?}");
+}
+
+#[test]
+fn links_open_files_beside_the_document() {
+    let mut run = start(
+        &[
+            ("a.md", "x [one](b%20c.md#part) [two](ftp://d)\n"),
+            ("b c.md", "other"),
+        ],
+        &["a.md"],
+    );
+    run.wide(100);
+    run.press("f8");
+    run.wide(100);
+    run.press("f9");
+    run.press("tab");
+    run.press("tab");
+    assert_eq!(run.wide(100)[11], " link: ftp://d");
+    run.press("enter");
+    assert_eq!(run.app.notice, "cannot open ftp://d");
+    run.press("shift+tab");
+    assert_eq!(run.wide(100)[11], " link: b%20c.md#part");
+    run.press("enter");
+    run.until("open", |app| app.documents.len() == 2);
+    assert_eq!(
+        (run.text().as_str(), run.app.focus),
+        ("other", Focus::Editor)
+    );
+    // The new document has no preview of its own.
+    assert!(!run.wide(100)[1].contains('│'));
+
+    // A click does the same.
+    run.press("alt+left");
+    run.app.show(0);
+    let screen = run.wide(100);
+    let place = screen[1].split("│ ").next().unwrap().chars().count() as u16;
+    run.event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: place + 2 + 2,
+        row: 1,
+        modifiers: KeyModifiers::NONE,
+    }));
+    run.until("shown", |app| app.current == 1);
+}
+
+#[test]
+fn a_large_text_has_no_preview() {
+    let mut run = start(&[("a.md", &"text ".repeat(2_100_000))], &["a.md"]);
+    run.press("f8");
+    assert!(run.app.notice.contains("over 10 MB"));
+    assert!(run.app.documents[0].preview.is_none());
+}

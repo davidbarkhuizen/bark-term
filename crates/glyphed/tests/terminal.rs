@@ -75,6 +75,15 @@ impl Editor {
             .stdin(Stdio::from(open()))
             .stdout(Stdio::from(open()))
             .stderr(Stdio::from(open()));
+        if variable == Some("DISPLAY") {
+            // As on a desktop, but with nothing real in reach.
+            let path = std::env::var("PATH").unwrap();
+            command
+                .env("PATH", format!("{}/bin:{path}", folder.display()))
+                .env_remove("WAYLAND_DISPLAY")
+                .env_remove("SSH_CONNECTION")
+                .env_remove("SSH_TTY");
+        }
         if let Some(variable) = variable {
             command.env(variable, "1");
         }
@@ -401,4 +410,48 @@ fn deleting_in_the_tree_uses_the_trash() {
     assert!(!folder.path().join("project/a.txt").exists());
     let trashed = folder.path().join(".local/share/Trash/files/a.txt");
     assert_eq!(fs::read_to_string(trashed).unwrap(), "text");
+}
+
+#[test]
+fn web_links_open_in_the_browser_or_show_their_address() {
+    let folder = folder(&[]);
+    fs::write(
+        folder.path().join("a.md"),
+        "[link](https://example.org/x?a=b)",
+    )
+    .unwrap();
+    fs::create_dir(folder.path().join("bin")).unwrap();
+    let browser = folder.path().join("bin/xdg-open");
+    let opened = folder.path().join("opened");
+    let script = format!("#!/bin/sh\nprintf %s \"$1\" > '{}'\n", opened.display());
+    fs::write(&browser, script).unwrap();
+    fs::set_permissions(
+        &browser,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+
+    let follow = |variable| {
+        let mut editor = Editor::start_with(folder.path(), &["a.md"], variable);
+        editor.shows("[link]");
+        editor.send(b"\x1b[19~");
+        editor.shows("│ link");
+        editor
+    };
+    let mut editor = follow(Some("DISPLAY"));
+    editor.send(b"\x1b[20~\t\r");
+    let end = Instant::now() + Duration::from_secs(5);
+    while fs::read_to_string(&opened).unwrap_or_default().is_empty() {
+        assert!(Instant::now() < end, "no browser was started");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let address = fs::read_to_string(&opened).unwrap();
+    assert_eq!(address, "https://example.org/x?a=b");
+    drop(editor);
+
+    fs::remove_file(&opened).unwrap();
+    let mut editor = follow(None);
+    editor.send(b"\x1b[20~\t\r");
+    editor.shows("no browser here for https://example.org/x?a=b");
+    assert!(!opened.exists());
 }
