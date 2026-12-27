@@ -1,4 +1,4 @@
-# text-editor: v0.1 specification
+# glyphed: v0.1 specification
 
 | | |
 |---|---|
@@ -9,11 +9,11 @@
 
 ## 1. Summary
 
-text-editor is a small, fast text editor for the Linux terminal, written in Rust. It brings the feel of Sublime Text to the console: modeless editing, tabs, a project tree, strong search, multiple cursors, and settings kept in plain text files. It also previews Markdown, using placeholders for anything a terminal cannot show.
+glyphed is a small, fast text editor for the Linux terminal, written in Rust. It brings the feel of Sublime Text to the console: modeless editing, tabs, a project tree, strong search, multiple cursors, and settings kept in plain text files. It also previews Markdown, using placeholders for anything a terminal cannot show.
 
-v0.1 delivers file handling, editing, find and replace (in a file and across a project), the project tree, syntax highlighting, and Markdown preview. Linting follows in v0.2 and language servers in v0.3. v0.1 includes only the groundwork they need.
+v0.1 delivers file handling, editing, find and replace (in a file and across a project), the project tree, syntax highlighting, and Markdown preview. Language servers follow in v0.2, and v0.1 includes only the groundwork they need.
 
-Remaining questions are in [section 12](#12-decisions-and-open-questions).
+The owner's decisions are recorded in [section 11](#11-decisions).
 
 ## 2. Analysis of the brief
 
@@ -26,8 +26,8 @@ Remaining questions are in [section 12](#12-decisions-and-open-questions).
 | Find, and find and replace, in file and project folder | Sections 4.3 and 4.4 | v0.1 |
 | Project tree panel | Section 4.5 | v0.1 |
 | Markdown rendering | Drawn in the terminal, with placeholders for unsupported content (section 4.6) | v0.1 |
-| Code linting plugins, "ideally" | Run existing linters as external programs (section 7) | v0.2 |
-| Discuss language-server integration | Discussed in section 8; recommended | v0.3 |
+| Code linting plugins, "ideally" | Dropped by the owner | None |
+| Discuss language-server integration | Discussed in section 7; recommended | v0.2 |
 
 **Running in a terminal** makes the editor simpler, quicker to start and usable over SSH. In return, it gives up:
 
@@ -47,7 +47,8 @@ Remaining questions are in [section 12](#12-decisions-and-open-questions).
 - macOS, Windows, and a graphical version
 - The bare Linux console (without a terminal emulator)
 - Images in the terminal, even where a terminal supports them
-- Linting and language servers (planned: v0.2 and v0.3)
+- Language servers (planned: v0.2)
+- Linter integration (not planned)
 - Third-party plugins that run inside the editor
 - Git integration, debugger, integrated terminal
 - Vim emulation
@@ -197,7 +198,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 
 ### 4.7 Configuration
 
-Settings, key bindings and colour themes are TOML files under `~/.config/text-editor/`. They are edited in the editor itself and applied on save. An invalid file produces an error message, and the last valid settings stay in use. v0.1 includes one light and one dark theme.
+Settings, key bindings and colour themes are TOML files under `~/.config/glyphed/`. They are edited in the editor itself and applied on save. An invalid file produces an error message, and the last valid settings stay in use. v0.1 includes one light and one dark theme.
 
 ### 4.8 Keyboard and mouse
 
@@ -240,18 +241,18 @@ A Cargo workspace separates editing logic from the interface:
 
 | Crate | Responsibility |
 |---|---|
-| `editor-core` | Buffers, selections, edits, undo, in-file search. No interface or file access |
-| `editor-project` | File loading and saving, file tree, watching, project search |
-| `editor-syntax` | Highlighting and the parsed Markdown model |
-| `editor-tui` | Terminal input, drawing, panels, preview |
-| `text-editor` | The program: configuration, commands and wiring |
+| `glyphed-core` | Buffers, selections, edits, undo, in-file search. No interface or file access |
+| `glyphed-project` | File loading and saving, file tree, watching, project search |
+| `glyphed-syntax` | Highlighting and the parsed Markdown model |
+| `glyphed-tui` | Terminal input, drawing, panels, preview |
+| `glyphed` | The program: configuration, commands and wiring |
 
 The separation also leaves room for a graphical version later, without rewriting the core.
 
 Four rules hold the design together:
 
 1. **The interface thread never waits** for disk, search, parsing or another process. Background work reports back by message.
-2. **Every action is a named command.** Shortcuts, the palette and later plugins all use the same list.
+2. **Every action is a named command.** Shortcuts and the palette use the same list.
 3. **Every edit is a transaction against a numbered buffer version.** Undo, highlighting, multiple cursors and language servers all rely on this.
 4. **Background results carry the version they were computed from,** so stale results can be discarded or adjusted.
 
@@ -288,26 +289,7 @@ The minimum Rust version is set at M0; the ripgrep libraries already require 1.9
 
 In-file and project search should share one regular-expression syntax. The Rust `regex` family guarantees linear-time matching but has no look-around or backreferences, which Sublime Text users may miss. We accept that limit for v0.1.
 
-## 7. Linting (v0.2)
-
-**Recommendation: treat a linter as an external program described by a configuration file.** Most linters already run from the command line, so this supports many of them without a plugin system. For example (the format is illustrative):
-
-```toml
-[linter.ruff]
-languages = ["python"]
-command = ["ruff", "check", "--output-format=json", "--stdin-filename", "{file}", "-"]
-input = "stdin"
-parser = "ruff-json"
-run_on = "save"
-```
-
-Built-in parsers would cover a few common JSON formats, with a regular-expression parser for `file:line:column: message` output. Results become diagnostics: a position, severity, message and source, shown as underlined text, gutter marks and a problems list. Language servers will feed the same model.
-
-**Security.** Linters execute code, and some load configuration or plugins from the project. Project-supplied commands therefore stay disabled until the user trusts that folder. Commands run directly rather than through a shell, with a time limit.
-
-Plugins that run inside the editor are deferred. If they are needed later, WebAssembly is the leading candidate, because it can be sandboxed and is not tied to one language.
-
-## 8. Language servers (discussion)
+## 7. Language servers (discussion)
 
 The Language Server Protocol (LSP) lets an editor obtain completion, diagnostics, go to definition, hover text and renaming from a separate program, such as `rust-analyzer`.
 
@@ -320,7 +302,9 @@ The Language Server Protocol (LSP) lets an editor obtain completion, diagnostics
 - Servers vary in how they interpret the protocol.
 - LSP positions default to UTF-16 units, while our text is UTF-8, so conversion must be exact.
 
-**Recommendation: adopt LSP in v0.3 as an optional feature.** Servers start only for languages the user enables, are never downloaded automatically, and follow the folder trust rule in section 7. Editing never waits for a server.
+**Recommendation: adopt LSP in v0.2 as an optional feature.** Servers start only for languages the user enables, and are never downloaded automatically. Editing never waits for a server.
+
+**Security.** Some servers run code from the project they analyse; `rust-analyzer`, for example, runs build scripts. Servers therefore stay off in each project folder until the user trusts it.
 
 | Stage | Features |
 |---|---|
@@ -328,11 +312,11 @@ The Language Server Protocol (LSP) lets an editor obtain completion, diagnostics
 | Second | Completion, find references, document symbols |
 | Third | Rename, formatting, code actions |
 
-Linters come first because they are simpler and prove the diagnostics model. They also remain useful afterwards, as not every linter has a server.
+Diagnostics are the errors and warnings that a server reports. The editor would display them, but would not run separate linters.
 
-v0.1 prepares for this through versioned edits and tested UTF-8 to UTF-16 conversion in `editor-core`. It contains no LSP code.
+v0.1 prepares for this through versioned edits and tested UTF-8 to UTF-16 conversion in `glyphed-core`. It contains no LSP code.
 
-## 9. Testing
+## 8. Testing
 
 - **Core:** unit tests, plus property tests that apply random edits and check that undo restores the original text.
 - **Files:** tests for failed saves, permissions, symbolic links, encodings and line endings. FILE-6 is tested by forcing failures at each step.
@@ -342,7 +326,7 @@ v0.1 prepares for this through versioned edits and tested UTF-8 to UTF-16 conver
 - **Performance:** automated benchmarks for the section 5 targets, tracked over time.
 - **CI:** formatting, `clippy`, tests and a dependency licence and vulnerability check on every pull request.
 
-## 10. Milestones
+## 9. Milestones
 
 | Milestone | Outcome | Done when |
 |---|---|---|
@@ -359,7 +343,7 @@ v0.1 prepares for this through versioned edits and tested UTF-8 to UTF-16 conver
 3. No known defect can lose or corrupt user data.
 4. The editor has been used for its own development for two weeks.
 
-## 11. Risks
+## 10. Risks
 
 | Risk | Effect | Response |
 |---|---|---|
@@ -370,22 +354,15 @@ v0.1 prepares for this through versioned edits and tested UTF-8 to UTF-16 conver
 | The preview shows too little of image-heavy documents | Preview is less useful | Informative placeholders; open images externally |
 | Scope grows towards a full IDE | v0.1 never ships | Section 3 exclusions; new features go to later versions |
 
-## 12. Decisions and open questions
-
-**Decided by the owner**
+## 11. Decisions
 
 | Decision | Choice |
 |---|---|
+| Name | glyphed |
 | Interface | Terminal application, not graphical |
 | Unsupported Markdown | Shown as placeholders |
+| Linter integration | Dropped |
 | Platform | Linux only |
 | Licence | MIT |
 
-**Open**
-
-| # | Question | Assumed in this draft |
-|---|---|---|
-| 1 | Can linting wait for v0.2? | Yes |
-| 2 | Is `text-editor` the final name? It is hard to search for and likely to clash with other packages | Working title |
-
-Neither question blocks M0.
+There are no open questions.

@@ -1,4 +1,4 @@
-# text-editor
+# glyphed
 
 A lightweight, fast, Sublime-style text editor for the Linux terminal, written in Rust.
 
