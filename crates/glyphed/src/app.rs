@@ -1043,6 +1043,9 @@ impl App {
             // Ending now could cut a write short.
             return;
         }
+        if self.flow.as_ref().is_some_and(|f| f.then == Then::Quit) && self.is_replacing() {
+            return;
+        }
         let Some(flow) = self.flow.take() else { return };
         match flow.then {
             Then::Nothing => {}

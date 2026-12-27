@@ -1106,3 +1106,191 @@ fn a_large_text_has_no_preview() {
     assert!(run.app.notice.contains("over 10 MB"));
     assert!(run.app.documents[0].preview.is_none());
 }
+
+// ---- replacing in a project while other things happen ----
+
+impl Run {
+    /// Searches the project for "one", to replace it with "two".
+    #[track_caller]
+    fn ready_to_replace(&mut self) {
+        self.app.run_command(Command::ReplaceInProject);
+        self.typed("one");
+        self.event(Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
+        self.typed("two");
+        self.press("enter");
+        self.searched();
+    }
+
+    #[track_caller]
+    fn outcome(&mut self) -> Vec<String> {
+        self.until("report", |app| {
+            let results = app.results.as_ref();
+            results.is_some_and(|r| r.outcome.is_some())
+        });
+        self.app.results.as_ref().unwrap().outcome.clone().unwrap()
+    }
+}
+
+#[test]
+fn a_file_opened_after_the_search_is_replaced_in_its_tab() {
+    let mut run = project(&[("a.txt", "one")]);
+    run.ready_to_replace();
+    run.press("enter");
+    run.until("open", |app| app.documents[0].path.is_some());
+    run.app.replace_in_project();
+    let lines = run.outcome();
+    assert!(lines[1].ends_with("not saved yet"), "{lines:?}");
+    assert_eq!(
+        (run.text().as_str(), &*run.file("project/a.txt")),
+        ("two", "one")
+    );
+}
+
+#[test]
+fn a_file_opened_and_edited_after_the_search_is_skipped() {
+    let mut run = project(&[("a.txt", "one")]);
+    run.ready_to_replace();
+    run.press("enter");
+    run.until("open", |app| app.documents[0].path.is_some());
+    run.typed("x");
+    let text = run.text();
+    run.app.replace_in_project();
+    let lines = run.outcome();
+    assert!(lines[1].contains("changed since the search"), "{lines:?}");
+    assert_eq!((run.text(), &*run.file("project/a.txt")), (text, "one"));
+}
+
+#[test]
+fn quitting_waits_until_every_file_is_replaced() {
+    let names: Vec<_> = (0..50).map(|n| format!("{n}.txt")).collect();
+    let files: Vec<_> = names.iter().map(|name| (&**name, "one")).collect();
+    let mut run = project(&files);
+    run.ready_to_replace();
+    run.app.replace_in_project();
+    // The report must not be lost either.
+    run.press("ctrl+w");
+    run.press("f7");
+    run.press("enter");
+    assert_eq!(run.app.notice, "still replacing");
+    run.press("esc");
+    run.press("ctrl+q");
+    assert!(!run.app.quit);
+    run.until("quit", |app| app.quit);
+    for name in &names {
+        assert_eq!(run.file(&format!("project/{name}")), "two");
+    }
+}
+
+#[test]
+fn a_search_can_be_stopped_or_replaced_by_another() {
+    let mut run = project(&[("a.txt", "one two")]);
+    run.press("f7");
+    run.typed("one");
+    run.press("enter");
+    run.app.run_command(Command::StopSearch);
+    assert!(run.app.results.as_ref().unwrap().finished);
+    let old = run.app.results.as_ref().unwrap().number;
+    run.press("f7");
+    run.typed("two");
+    run.press("enter");
+    run.searched();
+    let results = run.app.results.as_ref().unwrap();
+    assert_eq!((results.matches(), &*results.pattern), (1, "two"));
+    assert!(results.number != old);
+}
+
+// ---- the rest ----
+
+#[test]
+fn empty_matches_do_not_hold_up_a_search() {
+    let mut run = start(&[("a", "ab\ncd\n")], &["a"]);
+    run.press("ctrl+f");
+    run.press("alt+r");
+    run.typed("^");
+    run.until("search", |app| !app.find_summary().contains("searching"));
+    let mut seen = HashSet::new();
+    for _ in 0..4 {
+        run.press("f3");
+        seen.insert(run.head());
+    }
+    // Either all are visited, or none are matches.
+    assert!(
+        seen.len() >= 2 || run.app.find_summary().contains("0 found"),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn save_all_saves_every_modified_buffer() {
+    let mut run = start(&[("a", "a"), ("b", "b")], &["a", "b"]);
+    for _ in 0..2 {
+        run.typed("x");
+        run.press("alt+left");
+    }
+    run.app.run_command(Command::SaveAll);
+    run.until("save", |app| app.documents.iter().all(|d| !d.modified()));
+    assert_eq!((run.file("a"), run.file("b")), ("xa".into(), "xb".into()));
+}
+
+#[test]
+fn long_lines_wrap_or_scroll_sideways() {
+    let mut run = start(&[("a", &("word ".repeat(30) + "\nnext\n"))], &["a"]);
+    let wrapped = run.screen();
+    run.app.run_command(Command::ToggleWrap);
+    let single = run.screen();
+    let next = |screen: &[String]| screen.iter().position(|row| row.contains("next"));
+    let (one, other) = (next(&wrapped).unwrap(), next(&single).unwrap());
+    assert_eq!((one.min(other), one.max(other) > 2), (2, true));
+    run.app.wrap = false;
+    run.press("end");
+    let screen = run.screen();
+    assert!(
+        !screen[1].contains("1 word word word word word word word word word word word word word")
+    );
+}
+
+#[test]
+fn the_mouse_uses_the_tree_and_the_results() {
+    let mut run = project(&[("sub/a.txt", "one\none")]);
+    let click = |run: &mut Run, column, row| {
+        run.screen();
+        run.event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }));
+    };
+    click(&mut run, 3, 1);
+    run.tree_shows(&["sub", "  a.txt"]);
+    click(&mut run, 5, 2);
+    run.until("open", |app| app.documents[0].path.is_some());
+    run.press("f7");
+    run.typed("one");
+    run.press("enter");
+    run.searched();
+    let screen = run.screen();
+    let row = screen
+        .iter()
+        .position(|row| row.contains("2: one"))
+        .unwrap();
+    click(&mut run, 40, row as u16);
+    run.until("arrive", |app| app.focus == Focus::Editor);
+    assert_eq!((run.selected().as_str(), run.head()), ("one", 7));
+}
+
+#[test]
+fn each_theme_colours_the_screen() {
+    let mut run = start(&[("a.rs", "fn x() {}\n")], &["a.rs"]);
+    let mut seen = HashSet::new();
+    for name in ["terminal", "light", "dark"] {
+        run.app.settings.theme = glyphed_tui::Theme::named(name).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(40, 5)).unwrap();
+        terminal.draw(|frame| run.app.draw(frame)).unwrap();
+        seen.insert(format!(
+            "{:?}",
+            terminal.backend().buffer()[(10, 2)].style()
+        ));
+    }
+    assert_eq!(seen.len(), 3);
+}

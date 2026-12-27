@@ -1,0 +1,89 @@
+# Checks for v0.1
+
+How each requirement in the [specification](spec-v0.1.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbered list at the end.
+
+## Requirements
+
+| Requirement | Tests | By hand |
+|---|---|---|
+| FILE-1, FILE-3 | `an_untitled_buffer_asks_where_and_confirms_replacing`, `opens_edits_and_saves` | |
+| FILE-2 | `a_new_file_is_created_on_save`, `paths_complete_with_tab`, `unusual_files_are_recognised`, `the_tree_opens_folders_and_files` | |
+| FILE-4 | `an_untitled_buffer_asks_where_and_confirms_replacing` | |
+| FILE-5, FILE-12 | `closing_and_quitting_ask_about_each_modified_buffer` | |
+| FILE-6 | `a_failed_save_keeps_the_buffer_modified`, `a_failed_rename_save_changes_nothing`, `a_failed_save_in_place_never_loses_the_old_contents`, `a_read_only_file_is_not_replaced`, `permissions_links_and_attributes_are_kept`, `hard_links_stay_together` | |
+| FILE-7 | `changes_by_other_programs_are_noticed`, `a_deleted_file_keeps_its_buffer`, `changes_by_others_are_noticed` | |
+| FILE-8 | `bytes_survive_loading_and_saving`, `line_endings_are_kept_and_matched` | |
+| FILE-9 | `text_survives_being_killed_and_is_offered_again`, `two_editors_do_not_lose_each_others_text`, `abandoned_copies_are_offered_when_their_file_opens`, `copies_are_private_and_come_back_whole` | |
+| FILE-10 | `edits_saves_resizes_and_quits` | 1 |
+| FILE-11 | `signals_restore_the_terminal_and_keep_the_text`, `a_crash_restores_the_terminal_and_keeps_the_text` | |
+| FILE-13 | `files_and_folders_are_created_and_renamed_with_their_tabs`, `deleting_forever_asks_again_and_keeps_open_text`, `paths_resolve_before_the_file_exists` | |
+| FILE-14 | `save_all_saves_every_modified_buffer`, `closing_and_quitting_ask_about_each_modified_buffer` | |
+| EDIT-1 | `opens_edits_and_saves`, `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs` | |
+| EDIT-2 | `random_edits_undo_to_the_original`, `words_and_runs_of_deleting_are_undo_steps` | |
+| EDIT-3 | `copy_and_paste_with_several_cursors`, `copy_takes_the_line_and_paste_gives_each_cursor_its_piece` | 2 |
+| EDIT-4 | `next_match_selects_the_word_then_adds_matches`, `cursors_added_past_a_short_line_keep_the_column`, `typing_is_one_undo_step_at_every_cursor` | |
+| EDIT-5, EDIT-13 | `closing_and_quitting_ask_about_each_modified_buffer`, `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs` | |
+| EDIT-6 | `long_lines_wrap_or_scroll_sideways`, `rows_cover_a_wrapped_text_once_in_both_directions` | 3 |
+| EDIT-7 | `finds_the_indentation`, `new_lines_keep_the_indentation_and_line_ending`, `tab_fills_to_the_next_stop_or_indents_lines` | |
+| EDIT-8 | `edits_give_the_same_result_as_starting_again`, `any_text_is_safe_and_spans_fit`, and one test for each language | 3 |
+| EDIT-9 | `moves_over_whole_characters_and_line_endings`, `character_boundaries_do_not_split_joined_emoji`, `rows_with_uncertain_widths_are_drawn_again_in_full` | 4 |
+| EDIT-10 | `the_palette_runs_commands`, `line_numbers` | |
+| EDIT-11 | `moves_over_whole_characters_and_line_endings`, `moving_past_a_short_line_keeps_the_column` | |
+| EDIT-12 | `cursor_stays_visible_and_clicks_find_it`, `long_lines_wrap_or_scroll_sideways` | |
+| EDIT-14 | `searches_the_project_and_opens_results`, `a_preview_in_a_narrow_window_replaces_the_source` | |
+| EDIT-15 | `opens_edits_and_saves` | |
+| EDIT-16 | `shows_controls_tabs_and_wide_characters`, `hostile_names_are_shown_safely`, `control_characters_are_not_sent` | |
+| EDIT-17 | | 4 |
+| FIND-1, FIND-2, FIND-3 | `finds_while_typing_and_steps_through`, `matches_do_not_span_lines` | |
+| FIND-4, FIND-5 | `replaces_one_or_all_with_groups`, `a_great_many_replacements_are_one_quick_step` | |
+| FIND-6 | `patterns_are_checked_and_shown` | |
+| PROJ-1, PROJ-2 | `searches_the_project_and_opens_results` | |
+| PROJ-3 | `a_search_can_be_stopped_or_replaced_by_another`, `a_cancelled_search_reports_nothing` | |
+| PROJ-4 | `searches_what_git_would_track` | |
+| PROJ-5 | `open_buffers_are_searched_instead_of_their_files` | |
+| PROJ-6 | `replaces_in_open_buffers_and_files` | |
+| Replacing across files | `replaces_safely_and_reports`, `text_that_changed_after_the_search_is_not_replaced`, `a_file_opened_after_the_search_is_replaced_in_its_tab`, `a_file_opened_and_edited_after_the_search_is_skipped`, `quitting_waits_until_every_file_is_replaced` | |
+| TREE-1, TREE-2, TREE-6 | `the_tree_opens_folders_and_files` | |
+| TREE-3 | `the_tree_opens_folders_and_files`, `the_mouse_uses_the_tree_and_the_results` | |
+| TREE-4 | `files_and_folders_are_created_and_renamed_with_their_tabs`, `nothing_is_ever_replaced`, `deleting_in_the_tree_uses_the_trash`, `lists_folders_first_and_recognises_loops` | |
+| TREE-5 | `the_tree_opens_folders_and_files` | 5 |
+| MD-1, MD-3 | `a_preview_beside_the_source_follows_edits`, `a_preview_in_a_narrow_window_replaces_the_source`, `a_preview_scrolls_with_the_source_and_by_itself` | |
+| MD-2, MD-5 | `the_page_looks_as_stored`, `styles`, `commonmark_examples` | |
+| MD-4 | `links_open_files_beside_the_document`, `web_links_open_in_the_browser_or_show_their_address` | 6 |
+| CONF-1, CONF-2 | `settings_and_keys_apply_when_saved`, `mistakes_are_explained` | |
+| CONF-3 | `each_theme_colours_the_screen` | 3 |
+| KEY-1 | `everything_at_once` | 7 |
+| KEY-2 | `names_and_default_keys_are_unique` | |
+| KEY-3 | `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs`, `the_mouse_uses_the_tree_and_the_results` | |
+| SSH-1 | | 8 |
+| SSH-2 | `shortcuts_in_pieces_never_type_text`, `whole_and_split_input_mean_the_same` | |
+| SSH-3 | `losing_the_terminal_keeps_the_text` | |
+
+## Quality targets
+
+Measured on 27 December 2026 with `tools/measure.py`, on the reference machine described in [the M0 results](m0-results.md).
+
+| Measure | Target | Result |
+|---|---|---|
+| Start to an editable screen | 50 ms | 8 ms |
+| Key press to screen update, 95th percentile, 10 MB file | 16 ms | 1.7 ms |
+| Open a 10 MB file | 200 ms | 64 ms |
+| Memory with one small file | 50 MB | 7 MB |
+| Memory just after opening a 100 MB file | under 300 MB | 122 MB, with a peak of 222 MB |
+| Typing in a 10 MB line | exempt | 1.0 ms, 95th percentile |
+| Search a project of 10,000 files, 95 MB | 500 ms | about 30 ms |
+| Processor use when idle | about 0% | 0.0% |
+| Program size | 10 MB | 6.0 MB |
+
+## Checks by hand
+
+Do these in Ptyxis, and again in tmux.
+
+1. Run `EDITOR=glyphed git commit` in a repository, write a message, save and quit. The commit has the message.
+2. Copy text, quit, and paste it into another program. Copy in another program, and paste into glyphed.
+3. Open a source file with each `theme` setting. The text is easy to read, and the current line and selection stand out (the `terminal` theme marks only the line number).
+4. Open a file with emoji and Chinese text and move through it. The cursor stays on the characters. Then run **Redraw Screen** from the palette. Nothing changes.
+5. Open a project, create a file in it from another terminal, and run **Project Tree: Refresh**. The file is listed once.
+6. In the Markdown preview, open a web link. It opens in the browser.
+7. Run `glyphed --check` and press every key that it lists.
+8. Over SSH, repeat checks 4 and 7, and open a web link. Its address is shown.
