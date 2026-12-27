@@ -23,6 +23,7 @@ The owner's decisions are recorded in [section 10](#10-decisions).
 | Create, load, edit, save, save as | Section 4.1, including protection against data loss |
 | Text-mode based | Runs in a terminal |
 | Like Sublime Text, not Vim | Modeless editing, familiar shortcuts, multiple cursors, command palette |
+| Sublime as a reference | One reference among several small, fast editors, not a model to copy |
 | Find, and find and replace, in file and project folder | Sections 4.3 and 4.4 |
 | Project tree panel | Section 4.5 |
 | Markdown rendering | Drawn in the terminal, with placeholders for unsupported content (section 4.6) |
@@ -38,7 +39,7 @@ The owner's decisions are recorded in [section 10](#10-decisions).
 
 **Platforms.** v0.1 supports Linux only.
 
-**Terminals.** The editor must be fully usable in any terminal that supports UTF-8, 256 colours and xterm-style key and mouse input, including inside tmux and over SSH. It uses 24-bit colour where the terminal offers it. The minimum size is 80 columns by 24 rows; in a smaller window it asks the user to enlarge it. The test terminals are GNOME Terminal, kitty, Alacritty and tmux.
+**Terminals.** v0.1 supports Ptyxis, the default terminal in Ubuntu, with or without tmux, locally and over SSH. Other terminals that offer UTF-8, 256 colours and xterm-style key and mouse input will probably work, but are not tested. It uses 24-bit colour where the terminal offers it. The minimum size is 80 columns by 24 rows; in a smaller window it asks the user to enlarge it. "The test terminals" below means Ptyxis and tmux.
 
 **Out of scope:**
 
@@ -125,7 +126,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 | EDIT-16 | Show control characters as visible symbols, and never send them to the terminal; this applies to file names, search results and the preview too |
 | EDIT-17 | A command that redraws the whole screen |
 
-**Clipboard.** Copying always sets the editor's internal clipboard. In a local session it also sets the desktop clipboard, and the copied text stays available after the editor exits where the desktop supports it. Over SSH it sends the text with the OSC 52 terminal sequence. Terminals do not confirm this, and GNOME Terminal and tmux's default settings ignore it, so the status bar says "copy sent to terminal" without claiming success. The documentation explains the tmux setting. To paste from the desktop over SSH, use the terminal's own paste command.
+**Clipboard.** Copying always sets the editor's internal clipboard. In a local session it also sets the desktop clipboard, and the copied text stays available after the editor exits where the desktop supports it. Over SSH it sends the text with the OSC 52 terminal sequence. Terminals do not confirm this, and Ptyxis and tmux's default settings ignore it, so the status bar says "copy sent to terminal" without claiming success. The documentation explains the tmux setting. To paste from the desktop over SSH, use the terminal's own paste command.
 
 Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YAML, HTML, CSS, shell and Markdown. Other files open as plain text.
 
@@ -236,6 +237,16 @@ Many terminals cannot distinguish `Ctrl+Shift+P` from `Ctrl+P`, treat `Ctrl+H` a
 
 Holding `Shift` usually bypasses the editor's mouse handling and uses the terminal's own selection.
 
+### 4.9 Working over SSH
+
+glyphed can run on a remote machine, inside an SSH session, with or without tmux.
+
+| ID | Requirement |
+|---|---|
+| SSH-1 | Every requirement in section 4 works over SSH and needs no desktop on the remote machine. Copying to the local desktop and opening web links depend on the user's terminal, as described in the Clipboard paragraph and MD-4 |
+| SSH-2 | A shortcut whose bytes arrive up to 50 ms apart is still recognised, and never types stray text. `Esc` alone takes effect after that wait |
+| SSH-3 | If the connection is lost, unsaved text is kept as a recovery copy (FILE-9) and the program exits |
+
 ## 5. Quality targets
 
 These are starting targets, not measurements. Milestone M0 records the reference machine and confirms or revises them.
@@ -250,11 +261,11 @@ These are starting targets, not measurements. Milestone M0 records the reference
 | Longest supported line | 10 MB on a single line, editable but exempt from the key press target |
 | Complete project search, 10,000 source files totalling 100 MB, already in the disk cache | under 500 ms |
 | CPU use when idle | about 0%; redraw only on change |
-| Release binary | under 25 MB, mostly highlighting grammars |
+| Release binary | under 10 MB |
 
 The terminal adds its own delay, which the editor cannot control. Only changed cells are sent, which keeps the editor responsive over SSH.
 
-Highlighting and Markdown preview may switch off for files over 10 MB or with very long lines, with a status bar message. Typing must still meet the key press target, except in lines longer than a limit set in M0. Files over the supported size are refused with a message.
+Highlighting works at every supported file size, but lines over 100 KB are left uncoloured and the status bar says so. Markdown preview may switch off for files over 10 MB, with a status bar message. Typing must still meet the key press target, except in lines longer than a limit set in M0. Files over the supported size are refused with a message.
 
 The first screen never waits for the terminal to answer a query, such as which features it supports. Some terminals do not reply, and `crossterm` can wait up to 2 seconds.
 
@@ -287,17 +298,27 @@ Text is stored in a rope, a tree structure that keeps edits fast at any file siz
 
 ### 6.2 Interface toolkit
 
-**Recommendation:** `ratatui` for layout and drawing, with `crossterm` for terminal input and output. `ratatui` is widely used, sends only changed cells, and supplies basic building blocks such as lists, tables and scrollbars. `crossterm` supports mouse input and bracketed paste.
+**Recommendation:** `ratatui` for layout and drawing, with `crossterm` for terminal output and modes, and our own input parser (see below). `ratatui` is widely used, sends only changed cells, and supplies basic building blocks such as lists, tables and scrollbars. `crossterm` switches on mouse reporting and bracketed paste.
 
 We write the editing area, tree, input fields and Markdown preview ourselves. Existing text-area widgets are not designed for multiple cursors, large files or incremental highlighting.
 
 **Alternative considered:** using `crossterm` alone gives more control over drawing, but means rebuilding layout and change tracking. It is the fallback if `ratatui` misses the latency target in M0.
 
-**Known problem: `Shift+F3`.** Several terminals, including GNOME Terminal, send a sequence that `crossterm` 0.29 mistakes for a cursor-position report. No default shortcut uses `F3` with a modifier key.
+**Known problem: `Shift+F3`.** Several terminals, including Ptyxis, send a sequence that `crossterm` 0.29 mistakes for a cursor-position report. No default shortcut uses `F3` with a modifier key.
 
-**Known problem: `Alt` shortcuts over slow connections.** Terminals send `Alt+S` as `Esc` followed by `s`. If the two arrive separately, `crossterm` 0.29 reports an `Esc` key press and then a typed "s". M0 tests this. If it happens in practice, we parse terminal input ourselves and wait briefly after `Esc`.
+**Known problem: `Alt` shortcuts over slow connections.** Terminals send `Alt+S` as `Esc` followed by `s`. If the two arrive separately, `crossterm` 0.29 reports an `Esc` key press and then a typed "s", which breaks SSH-2. M0 reproduced this.
 
-### 6.3 Candidate dependencies
+**Decision:** glyphed parses terminal input itself, which solves both problems. `crossterm` is still used for output and for switching terminal modes.
+
+### 6.3 Highlighting
+
+glyphed highlights with its own scanner, which reads one line at a time. All it carries from one line to the next is a small state, such as "inside a block comment", and it saves that state every 64 lines. To colour the screen it starts from the nearest saved state. After an edit it rescans only until the state matches what was saved before. Scintilla, Lite XL and micro work in a similar way.
+
+M0 first tried `tree-sitter`, which builds a syntax tree of the whole file. That took about 40 times the file's size in memory, for detail that v0.1 does not use. `syntect` needs little memory but was too slow ([measurements](m0-results.md)).
+
+The cost is that glyphed maintains its own language rules, and colours do not depend on the deeper structure of the code.
+
+### 6.4 Candidate dependencies
 
 Versions are the latest stable releases on crates.io on 2026-12-27, except where noted.
 
@@ -305,9 +326,8 @@ Versions are the latest stable releases on crates.io on 2026-12-27, except where
 |---|---|---|---|
 | Text storage | `ropey` | 1.6.1 | 2.0 is in beta; stay on 1.x. Turn off its default `unicode_lines` and `cr_lines` features, so lines are counted as ripgrep and compilers count them |
 | Layout and drawing | `ratatui` | 0.30.2 | |
-| Terminal input and output | `crossterm` | 0.29.0 | `ratatui` 0.30 accepts 0.28 or 0.29 |
+| Terminal output and modes | `crossterm` | 0.29.0 | `ratatui` 0.30 accepts 0.28 or 0.29 |
 | Character boundaries and widths | `unicode-segmentation`, `unicode-width` | 1.14.0, 0.2.3 | |
-| Highlighting | `tree-sitter` | 0.27.3 | Updates incrementally after each edit |
 | Markdown | `pulldown-cmark` | 0.13.6 |  |
 | Search | `grep-searcher`, `grep-regex`, `ignore` | 0.1.18, 0.1.15, 0.4.35 | The libraries behind ripgrep; `grep-regex` also serves in-file search |
 | File watching | `notify` | 9.0.1 | |
@@ -330,6 +350,7 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 - **Project replace:** tests that files changed after a search and files that are not UTF-8 are skipped, and that failures are reported.
 - **Markdown:** the CommonMark examples checked against the parsed model, plus stored screen snapshots covering every supported element and every placeholder.
 - **Terminal:** screen snapshots at several sizes; automated runs in a pseudo-terminal that check start-up, resizing and terminal restoration after a crash; a manual shortcut check in each test terminal.
+- **SSH:** automated runs that deliver every shortcut with its bytes 50 ms apart and that hang up during editing (SSH-2, SSH-3); a manual run of the M0 checks over a real SSH connection.
 - **Performance:** automated benchmarks for the section 5 targets, tracked over time.
 - **CI:** formatting, `clippy`, tests and a dependency licence and vulnerability check on every pull request.
 
@@ -338,7 +359,7 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 | Milestone | Outcome | Done when |
 |---|---|---|
 | M0 Prototype | Showing and editing a 10 MB file in the terminal | Toolkit and default shortcuts confirmed in the test terminals; section 5 targets confirmed or revised |
-| M1 Editor | Files, recovery copies, editing, tabs, undo, settings | We can use it to edit its own source |
+| M1 Editor | Terminal input, files, recovery copies, editing, tabs, undo, settings | We can use it to edit its own source |
 | M2 Search and project | In-file find and replace, tree, project search and replace | Sections 4.3 to 4.5 pass |
 | M3 Highlighting and Markdown | Syntax highlighting and preview | EDIT-8 and section 4.6 pass, including every placeholder |
 | M4 Release | Performance work, packaging | Acceptance criteria met |
@@ -352,7 +373,7 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 - copying over SSH, with and without tmux
 - cursor position with wide characters and emoji
 - in-file search speed on a 100 MB file, and editing a 10 MB single-line file
-- size of the program with all the highlighting grammars included
+- size of the program with highlighting for all languages
 
 ### Acceptance criteria for v0.1
 
@@ -381,9 +402,11 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 | Unsupported Markdown | Shown as placeholders |
 | Multiple cursors | Included in v0.1 |
 | Syntax highlighting | Included in v0.1 |
+| Working over SSH | Required |
 | Text encoding | UTF-8 only |
 | Language servers and linter integration | Not included |
 | Platform | Linux only |
+| Terminals | Ptyxis and tmux |
 | Licence | MIT |
 
 There are no open questions.
