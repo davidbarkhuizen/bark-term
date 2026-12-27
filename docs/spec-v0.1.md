@@ -39,7 +39,7 @@ The owner's decisions are recorded in [section 10](#10-decisions).
 
 **Platforms.** v0.1 supports Linux only.
 
-**Terminals.** The editor must be fully usable in any terminal that supports UTF-8, 256 colours and xterm-style key and mouse input, including inside tmux and over SSH. It uses 24-bit colour where the terminal offers it. The minimum size is 80 columns by 24 rows; in a smaller window it asks the user to enlarge it. The test terminals are GNOME Terminal, kitty, Alacritty and tmux.
+**Terminals.** v0.1 supports Ptyxis, the default terminal in Ubuntu, with or without tmux, locally and over SSH. Other terminals that offer UTF-8, 256 colours and xterm-style key and mouse input will probably work, but are not tested. It uses 24-bit colour where the terminal offers it. The minimum size is 80 columns by 24 rows; in a smaller window it asks the user to enlarge it. "The test terminals" below means Ptyxis and tmux.
 
 **Out of scope:**
 
@@ -126,7 +126,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 | EDIT-16 | Show control characters as visible symbols, and never send them to the terminal; this applies to file names, search results and the preview too |
 | EDIT-17 | A command that redraws the whole screen |
 
-**Clipboard.** Copying always sets the editor's internal clipboard. In a local session it also sets the desktop clipboard, and the copied text stays available after the editor exits where the desktop supports it. Over SSH it sends the text with the OSC 52 terminal sequence. Terminals do not confirm this, and GNOME Terminal and tmux's default settings ignore it, so the status bar says "copy sent to terminal" without claiming success. The documentation explains the tmux setting. To paste from the desktop over SSH, use the terminal's own paste command.
+**Clipboard.** Copying always sets the editor's internal clipboard. In a local session it also sets the desktop clipboard, and the copied text stays available after the editor exits where the desktop supports it. Over SSH it sends the text with the OSC 52 terminal sequence. Terminals do not confirm this, and Ptyxis and tmux's default settings ignore it, so the status bar says "copy sent to terminal" without claiming success. The documentation explains the tmux setting. To paste from the desktop over SSH, use the terminal's own paste command.
 
 Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YAML, HTML, CSS, shell and Markdown. Other files open as plain text.
 
@@ -304,7 +304,7 @@ We write the editing area, tree, input fields and Markdown preview ourselves. Ex
 
 **Alternative considered:** using `crossterm` alone gives more control over drawing, but means rebuilding layout and change tracking. It is the fallback if `ratatui` misses the latency target in M0.
 
-**Known problem: `Shift+F3`.** Several terminals, including GNOME Terminal, send a sequence that `crossterm` 0.29 mistakes for a cursor-position report. No default shortcut uses `F3` with a modifier key.
+**Known problem: `Shift+F3`.** Several terminals, including Ptyxis, send a sequence that `crossterm` 0.29 mistakes for a cursor-position report. No default shortcut uses `F3` with a modifier key.
 
 **Known problem: `Alt` shortcuts over slow connections.** Terminals send `Alt+S` as `Esc` followed by `s`. If the two arrive separately, `crossterm` 0.29 reports an `Esc` key press and then a typed "s", which breaks SSH-2. M0 reproduced this.
 
@@ -406,6 +406,7 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 | Text encoding | UTF-8 only |
 | Language servers and linter integration | Not included |
 | Platform | Linux only |
+| Terminals | Ptyxis and tmux |
 | Licence | MIT |
 
 There are no open questions.

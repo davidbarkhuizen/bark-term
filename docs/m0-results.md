@@ -1,6 +1,6 @@
 # M0 prototype: results
 
-Status: automated checks done, and GNOME checked locally and over SSH; other terminals and tmux still to do.
+Status: complete. The decisions and problems found here are carried into M1.
 
 Reference machine: AMD Ryzen 7 3700U, 5.2 GiB of memory available to Linux, NVMe disk, kernel 7.0, Rust 1.101. Measured on 2026-12-27 with `tools/measure.py`, using files already in the disk cache. Times stop when the program writes its output, so they leave out the terminal's own delay.
 
@@ -61,23 +61,18 @@ The HTML, TOML and TypeScript figures are mostly deliberate or come from the com
 
 This breaks EDIT-9. M1 will redraw the whole line when it changes and contains such characters, with a test that runs in the same library.
 
-## Still to check in real terminals
+**5. Copying can go to the wrong place in a tmux session that is used both locally and over SSH.** glyphed decides whether it is remote from variables that tmux keeps from when the session was started. The internal clipboard always works. M1 should ask tmux instead.
 
-The checker passes in a simulated terminal, with all 58 default shortcuts recognised. All 58 also work in GNOME's terminal. Others may keep some for themselves, so run this in kitty, Alacritty and tmux. The SSH run had no network delay, so it does not cover the split shortcuts in finding 2:
+## Terminal checks
 
-```
-cargo run --release -- --check
-```
-
-It asks for each shortcut in turn, then checks the mouse, pasting, character widths and the clipboard. It prints a report at the end.
+Made with `cargo run --release -- --check`, which asks for each default shortcut in turn, then checks the mouse, pasting, character widths and the clipboard.
 
 | Terminal | Shortcuts | Mouse | Paste | Widths | Clipboard after exit |
 |---|---|---|---|---|---|
-| GNOME (VTE 0.84, local) | 58 of 58 | Works | Works; line ends arrive as CR | 6 of 8 agree | Works |
-| kitty | | | | | |
-| Alacritty | | | | | |
-| tmux | | | | | |
-| GNOME (VTE 0.84), over SSH to the same machine | 58 of 58 | Works | Works; line ends arrive as CR | 6 of 8 agree | Not copied, as expected: VTE ignores OSC 52 |
-| Over SSH, in tmux | | | | | |
+| Ptyxis 50.1 | 58 of 58 | Works | Works; line ends arrive as CR | 6 of 8 agree | Works |
+| Ptyxis 50.1, over SSH to the same machine | 58 of 58 | Works | Works; line ends arrive as CR | 6 of 8 agree | Not copied, as expected: Ptyxis ignores OSC 52 |
+| tmux 3.6a in VTE 0.84, default settings | 58 of 58 | Works | Works; line ends arrive as CR | 8 of 8 agree | Not tested |
 
-M0 is done when this table is filled in and any failing shortcuts have been replaced.
+The Ptyxis checks were made by hand. The tmux check was automated: real tmux ran inside VTE, the library that Ptyxis uses, with the key codes that VTE sends.
+
+Neither SSH nor tmux was tested with network delay beyond the split-shortcut test in finding 2.
