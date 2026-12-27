@@ -65,13 +65,13 @@ Shortcuts shown are defaults and can be changed. Section 4.8 explains how they w
 | ID | Requirement |
 |---|---|
 | FILE-1 | Create an untitled buffer (`Ctrl+N`) |
-| FILE-2 | Open a file by path prompt with completion (`Ctrl+O`), command line, or project tree. On the command line, a folder opens as a project, and a path that does not exist opens an empty buffer that is created on save |
+| FILE-2 | Open a file by path prompt with completion (`Ctrl+O`), command line, or project tree; only regular files can be opened. On the command line, a folder opens as a project, and a path that does not exist opens an empty buffer that is created on save |
 | FILE-3 | Save (`Ctrl+S`); an untitled buffer goes to Save As |
 | FILE-4 | Save As (`Alt+S`), by path prompt, confirming before replacing an existing file; a path already open in another tab is refused |
 | FILE-5 | Ask to save, discard or cancel when closing a modified buffer |
 | FILE-6 | A failed save keeps the buffer modified, shows the error, and never loses the file's previous contents (see Saving) |
-| FILE-7 | Detect changes made by other programs: reload if the buffer is unmodified, otherwise ask. A reload is one undoable edit. If the file was deleted, keep the buffer and mark it modified. Check again just before saving, because file watching can miss changes |
-| FILE-8 | Preserve encoding, byte-order mark, line endings and final newline unless the user changes them |
+| FILE-7 | Detect changes made by other programs: reload if the buffer is unmodified, otherwise offer reload, overwrite or cancel. A reload is one undoable edit. If the file was deleted, keep the buffer and mark it modified. Check again just before saving, because file watching can miss changes |
+| FILE-8 | Preserve the byte-order mark, line endings and final newline unless the user changes them |
 | FILE-9 | Keep recovery copies of modified buffers, and offer them after a crash, a closed terminal or a lost connection |
 | FILE-10 | Work as `$EDITOR`: open the given file, and exit when the user quits |
 | FILE-11 | Restore the terminal to its normal state on normal exit, panic, `SIGHUP`, `SIGTERM` and `SIGINT` |
@@ -79,29 +79,27 @@ Shortcuts shown are defaults and can be changed. Section 4.8 explains how they w
 | FILE-13 | One buffer per file, identified by its resolved path: opening a file again goes to its existing tab, and renaming or deleting it in the tree updates that tab without losing unsaved text |
 | FILE-14 | Save All, also offered when quitting with several modified buffers |
 
-**Saving.** Write to a temporary file in the same folder, flush it to disk, then rename it over the original. Follow symbolic links to the real file, and keep its permissions.
+**Saving.** Write to a temporary file in the same folder, flush it to disk, then rename it over the original. Flush the folder too, so the rename survives a power cut. Follow symbolic links to the real file, and keep its permissions. New files get the user's default permissions.
 
-A rename breaks hard links and can lose ownership or extended attributes. Where these cannot be preserved, or the folder is not writable, write in place instead. An in-place write first copies the file's previous contents to the recovery folder and flushes them to disk; if that copy fails, nothing is written. If the write then fails, the previous contents are restored, or the user is told where the copy is.
+If the user has no write permission on an existing file, the save fails with a message, even where a rename would succeed. A buffer is marked unmodified only if it has not changed since the save began.
 
-**Detecting changes.** Each buffer records a fingerprint of its file when it is loaded or saved: size, modification time, inode and a content hash. The file has changed if the size, time or inode differ and the hash confirms it.
+A rename breaks hard links and can lose ownership or extended attributes. Where these cannot be preserved, or the folder is not writable, write in place instead. An in-place write first copies both the file's previous contents and the buffer to the recovery folder and flushes them to disk; if either copy fails, nothing is written. If the write then fails, the previous contents are restored, or the user is told where the copy is.
+
+**Detecting changes.** Each buffer records a fingerprint of its file when it is loaded or saved: size, modification time, inode and a content hash. The file has changed if the size, time or inode differ and the hash confirms it. A file that does not exist is recorded as absent; if it exists when the buffer is saved, it counts as changed.
 
 **Recovery copies.** These rules define FILE-9:
 
-- Unsaved text is copied within 2 seconds of the last edit, at least every 10 seconds during continuous typing, and on `SIGHUP` and `SIGTERM`.
+- Unsaved text is copied within 2 seconds of the last edit, at least every 10 seconds during continuous typing, before an in-place write, and on `SIGHUP`, `SIGTERM` and `SIGINT`. After a panic, a copy is attempted.
 - Copies are stored under `$XDG_STATE_HOME/glyphed` (by default `~/.local/state/glyphed`), readable only by the user.
-- Each copy records the process that owns it and the file's fingerprint. A copy is offered only when that process is no longer running.
+- Each copy records the file's fingerprint and the process that owns it: process ID, start time and boot ID. A copy is offered only when that process is no longer running.
+- A copy is offered when its file is opened. Other copies are announced in the status bar at start-up and opened from the command palette, so they never delay `$EDITOR` use.
+- The previous contents kept by an interrupted in-place write are offered in the same way.
 - A copy is restored as a modified buffer, never straight to disk. If the file has changed since, the user is told.
-- A copy is removed only after a successful save or an explicit discard.
+- A copy is removed only after an explicit discard, or a successful save of the same buffer version that has been flushed to disk.
 
-**Encoding.** UTF-8, with or without a byte-order mark, is the default. No other encoding is guessed:
+**Encoding.** The editor reads and writes UTF-8, with or without a byte-order mark. A file that is not valid UTF-8 opens read-only, with a message. The user can accept that the invalid bytes will be lost and edit it anyway. Files that look binary are not opened without confirmation.
 
-- UTF-16 is recognised by its byte-order mark and opens read-only. Save As can write it as UTF-8.
-- A file that is not valid UTF-8 opens read-only, with a message. The user can choose "Reopen with encoding", or accept that the invalid bytes will be lost and edit it anyway.
-- "Reopen with encoding" reads the file again and applies FILE-5 first. "Save with encoding" converts on save. The two are separate commands.
-- If the text contains characters that the chosen encoding cannot represent, the save stops and offers UTF-8.
-- Files that look binary are not opened as text without confirmation.
-
-**Line endings.** A line ends at LF or CRLF only. Existing endings are kept line by line, so an edit never rewrites the rest of a mixed file. New lines use the file's most common ending.
+**Line endings.** A line ends at LF or CRLF only. Existing endings are kept line by line, so an edit never rewrites the rest of a mixed file. New lines use the file's most common ending, or LF in a new file. In pasted text, CR, LF and CRLF all become that ending, because some terminals change line endings when pasting.
 
 "File CRUD" in the brief lists create, load, edit and save, but not delete. Deleting is handled in the project tree (TREE-4).
 
@@ -111,23 +109,23 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 |---|---|
 | EDIT-1 | Modeless insertion, deletion and selection by keyboard and mouse |
 | EDIT-2 | Undo and redo, grouped into sensible steps, kept after saving; both restore the cursors and selections (`Ctrl+Z`, `Ctrl+Y`) |
-| EDIT-3 | Cut, copy and paste through the system clipboard (`Ctrl+X`, `Ctrl+C`, `Ctrl+V`); a paste is one undo step |
-| EDIT-4 | Multiple cursors: `Ctrl+D` for the next match, `Alt+Up` and `Alt+Down` to add one above or below. Typing, deleting, moving, selecting and the clipboard act at every cursor; each such edit is one undo step; cursors that meet are merged; `Esc` returns to one cursor. Copy joins the selections with newlines. If the text was copied from the same number of cursors, paste gives each cursor its own piece; otherwise every cursor gets all of it |
+| EDIT-3 | Cut, copy and paste through the system clipboard (`Ctrl+X`, `Ctrl+C`, `Ctrl+V`); with nothing selected, cut and copy take the whole line; a paste is one undo step |
+| EDIT-4 | Multiple cursors: `Ctrl+D` selects the word at the cursor, then adds the next match; `Alt+Up` and `Alt+Down` add one above or below. Typing, deleting, moving, selecting and the clipboard act at every cursor; each such edit is one undo step; cursors that meet are merged; `Esc` returns to one cursor. Copy joins the selections with newlines. If the text was copied from the same number of cursors, paste gives each cursor its own piece; otherwise every cursor gets all of it |
 | EDIT-5 | Tabs for open files, with a marker for modified ones |
 | EDIT-6 | Line numbers, current-line highlight, soft wrap that can be turned on or off |
 | EDIT-7 | Automatic indentation; tabs or spaces, detected per file |
 | EDIT-8 | Syntax highlighting that never blocks typing |
-| EDIT-9 | Unicode-correct cursor movement, and correct column widths for wide characters and emoji |
+| EDIT-9 | Unicode-correct cursor movement, and support for wide characters and emoji; widths follow `unicode-width`, and a terminal that disagrees must not corrupt the rest of the line |
 | EDIT-10 | Command palette (`Ctrl+P`), and go to line (`Ctrl+G`) |
 | EDIT-11 | Move by character, word, line and page, and to the start or end of the line or file; the same keys with `Shift` select, and `Alt+Shift+Left` and `Alt+Shift+Right` also select by word; Select All (`Ctrl+A`) |
 | EDIT-12 | Scroll to keep the cursor visible, including sideways when soft wrap is off |
 | EDIT-13 | Switch tabs from the keyboard (`Alt+Left`, `Alt+Right`) |
 | EDIT-14 | Move between editor, tree, preview and search results (`F9`); `Esc` does the first that applies: close a prompt or bar, return to the editor, return to one cursor |
-| EDIT-15 | Status bar with file name, modified marker, line and column, encoding, and messages |
+| EDIT-15 | Status bar with file name, modified marker, line and column, and messages |
 | EDIT-16 | Show control characters as visible symbols, and never send them to the terminal; this applies to file names, search results and the preview too |
 | EDIT-17 | A command that redraws the whole screen |
 
-**Clipboard.** Copying always sets the editor's internal clipboard. In a local session it also sets the desktop clipboard, and the copied text must remain available after the editor exits. Over SSH it sends the text with the OSC 52 terminal sequence. Terminals do not confirm this, and GNOME Terminal and tmux's default settings ignore it, so the status bar says "copy sent to terminal" without claiming success. The documentation explains the tmux setting. To paste from the desktop over SSH, use the terminal's own paste command.
+**Clipboard.** Copying always sets the editor's internal clipboard. In a local session it also sets the desktop clipboard, and the copied text stays available after the editor exits where the desktop supports it. Over SSH it sends the text with the OSC 52 terminal sequence. Terminals do not confirm this, and GNOME Terminal and tmux's default settings ignore it, so the status bar says "copy sent to terminal" without claiming success. The documentation explains the tmux setting. To paste from the desktop over SSH, use the terminal's own paste command.
 
 Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YAML, HTML, CSS, shell and Markdown. Other files open as plain text.
 
@@ -136,7 +134,7 @@ Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YA
 | ID | Requirement |
 |---|---|
 | FIND-1 | Find bar (`Ctrl+F`) with results highlighted while typing |
-| FIND-2 | Next and previous match (`F3`, `Shift+F3`), with a match count |
+| FIND-2 | Next and previous match (`F3`, `F2`), with a match count |
 | FIND-3 | Options for case, whole word and regular expression; a pattern matches within a single line |
 | FIND-4 | Replace one or all (`Ctrl+R`); Replace All is one undo step |
 | FIND-5 | Capture groups in regular-expression replacements |
@@ -149,9 +147,9 @@ Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YA
 | PROJ-1 | Search all project files (`F7`), with the options in FIND-3 |
 | PROJ-2 | Show results as they arrive, grouped by file; selecting one opens that line |
 | PROJ-3 | Cancel a running search; a new search replaces the old one |
-| PROJ-4 | Skip binary files and files ignored by Git |
-| PROJ-5 | Search the unsaved contents of open buffers, not the version on disk; report files that are not UTF-8 or UTF-16 as possibly incomplete |
-| PROJ-6 | Preview replacements, and exclude individual matches or files |
+| PROJ-4 | Search hidden files, but never a `.git` file or folder; skip binary files and files ignored by Git |
+| PROJ-5 | Search the unsaved contents of open buffers, not the version on disk; report files that are not valid UTF-8 as possibly incomplete |
+| PROJ-6 | Preview replacements, including capture groups (FIND-5), and exclude individual matches or files |
 
 **Replacing across files is the riskiest operation in v0.1**, so it follows these rules:
 
@@ -160,7 +158,7 @@ Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YA
 - Other files are saved using the method in section 4.1.
 - Each unopened file is loaded again in the normal way and its matches are found afresh. Search positions are never applied to raw bytes.
 - A file whose fingerprint changed after the search is skipped and reported. It is checked again immediately before the rename. For open buffers, the buffer version is checked instead.
-- Files that are not valid UTF-8 are never changed. They are skipped and reported.
+- Read-only files and buffers, and unopened files that are not valid UTF-8, are skipped and reported.
 - The final report lists the files that were changed, skipped or failed.
 
 There is no single undo across unopened files in v0.1, and the confirmation says so.
@@ -176,7 +174,7 @@ There is no single undo across unopened files in v0.1, and the confirmation says
 | TREE-5 | Reflect changes made outside the editor, automatically where the filesystem reports them, and through a refresh command |
 | TREE-6 | Toggle the panel (`F6`) |
 
-Create and rename use an operation that fails if the target exists, rather than checking first.
+Create and rename use an operation that fails if the target exists, rather than checking first. If the filesystem cannot do this for a rename, the rename is refused with a message.
 
 If the trash is unavailable, permanent deletion needs a separate confirmation. The tree shows all files, including hidden and ignored ones. It must not loop on symbolic links that point back to a parent folder. v0.1 supports one project folder per window.
 
@@ -222,9 +220,9 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 
 | ID | Requirement |
 |---|---|
-| CONF-1 | Settings, key bindings and colour themes are TOML files under `~/.config/glyphed/`, edited in the editor itself and applied on save |
+| CONF-1 | Settings and key bindings are TOML files under `~/.config/glyphed/`, edited in the editor itself and applied on save |
 | CONF-2 | An invalid file produces an error message, and the last valid settings stay in use |
-| CONF-3 | One light and one dark theme are included |
+| CONF-3 | A setting chooses between a built-in light theme, a built-in dark theme and the terminal's own colours |
 
 ### 4.8 Keyboard and mouse
 
@@ -248,21 +246,21 @@ These are starting targets, not measurements. Milestone M0 records the reference
 | Key press to screen update written to the terminal, 95th percentile, in a highlighted 10 MB file with one cursor | under 16 ms |
 | Open a 10 MB file | under 200 ms |
 | Memory with one small file open | under 50 MB |
-| Largest supported file | 100 MB, using under 3 times the file's size in memory |
-| Longest supported line | 10 MB on a single line, still editable |
+| Largest supported file | 100 MB, using under 3 times the file's size in memory just after opening |
+| Longest supported line | 10 MB on a single line, editable but exempt from the key press target |
 | Complete project search, 10,000 source files totalling 100 MB, already in the disk cache | under 500 ms |
 | CPU use when idle | about 0%; redraw only on change |
 | Release binary | under 25 MB, mostly highlighting grammars |
 
 The terminal adds its own delay, which the editor cannot control. Only changed cells are sent, which keeps the editor responsive over SSH.
 
-Highlighting and Markdown preview may switch off for files over 10 MB or with very long lines, with a status bar message. Typing must still meet the key press target. Files over the supported size are refused with a message.
+Highlighting and Markdown preview may switch off for files over 10 MB or with very long lines, with a status bar message. Typing must still meet the key press target, except in lines longer than a limit set in M0. Files over the supported size are refused with a message.
 
 The first screen never waits for the terminal to answer a query, such as which features it supports. Some terminals do not reply, and `crossterm` can wait up to 2 seconds.
 
 **Safety and privacy.** Our own crates forbid `unsafe` code, except in small, documented modules where a platform requires it. The editor collects no telemetry and makes no network requests.
 
-**Accessibility.** All v0.1 functions work from the keyboard. Themes can use the terminal's own colours, and colour is never the only signal. Text size is set in the terminal. Full-screen terminal programs work poorly with screen readers, and v0.1 does not solve this.
+**Accessibility.** All v0.1 functions work from the keyboard. Colour is never the only signal. Text size is set in the terminal. Full-screen terminal programs work poorly with screen readers, and v0.1 does not solve this.
 
 ## 6. Architecture
 
@@ -295,6 +293,8 @@ We write the editing area, tree, input fields and Markdown preview ourselves. Ex
 
 **Alternative considered:** using `crossterm` alone gives more control over drawing, but means rebuilding layout and change tracking. It is the fallback if `ratatui` misses the latency target in M0.
 
+**Known problem: `Shift+F3`.** Several terminals, including GNOME Terminal, send a sequence that `crossterm` 0.29 mistakes for a cursor-position report. No default shortcut uses `F3` with a modifier key.
+
 **Known problem: `Alt` shortcuts over slow connections.** Terminals send `Alt+S` as `Esc` followed by `s`. If the two arrive separately, `crossterm` 0.29 reports an `Esc` key press and then a typed "s". M0 tests this. If it happens in practice, we parse terminal input ourselves and wait briefly after `Esc`.
 
 ### 6.3 Candidate dependencies
@@ -313,7 +313,7 @@ Versions are the latest stable releases on crates.io on 2026-12-27, except where
 | File watching | `notify` | 9.0.1 | |
 | System trash | `trash` | 5.4.2 | For TREE-4 |
 | Desktop clipboard | `arboard` | 3.7.0 | Local sessions only, with the `wayland-data-control` feature; OSC 52 is written directly |
-| Encodings | `encoding_rs` | 0.8.44 | Reports invalid input; cannot write UTF-16 |
+| Renaming without replacing | `rustix` | 1.1.7 | For TREE-4; the standard library's rename overwrites |
 | Temporary files | `tempfile` | 3.27.0 | |
 
 The minimum Rust version is set at M0; the ripgrep libraries already require 1.96.
@@ -325,7 +325,7 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 ## 7. Testing
 
 - **Core:** unit tests, plus property tests that apply random edits and check that undo restores the original text.
-- **Files:** tests for failed saves, permissions, symbolic links, encodings and line endings. FILE-6 is tested by forcing failures at each step, for both ways of saving. Round-trip tests check that files with mixed line endings or invalid bytes are never changed silently.
+- **Files:** tests for failed saves, permissions, symbolic links, invalid UTF-8 and line endings. FILE-6 is tested by forcing failures at each step, for both ways of saving. Round-trip tests check that files with mixed line endings or invalid bytes are never changed silently, and that read-only files are never replaced.
 - **Recovery:** tests that kill the editor while typing, run two editors at once, and restore over a file that has changed.
 - **Project replace:** tests that files changed after a search and files that are not UTF-8 are skipped, and that failures are reported.
 - **Markdown:** the CommonMark examples checked against the parsed model, plus stored screen snapshots covering every supported element and every placeholder.
@@ -348,6 +348,7 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 - every default shortcut in section 4
 - `Alt` shortcuts whose bytes arrive separately
 - copying, quitting, then pasting into another program, on GNOME with Wayland
+- pasting several lines with the terminal's own paste command
 - copying over SSH, with and without tmux
 - cursor position with wide characters and emoji
 - in-file search speed on a 100 MB file, and editing a 10 MB single-line file
@@ -379,6 +380,8 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 | Interface | Terminal application, not graphical |
 | Unsupported Markdown | Shown as placeholders |
 | Multiple cursors | Included in v0.1 |
+| Syntax highlighting | Included in v0.1 |
+| Text encoding | UTF-8 only |
 | Language servers and linter integration | Not included |
 | Platform | Linux only |
 | Licence | MIT |
