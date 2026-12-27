@@ -51,6 +51,51 @@ pub enum Command {
     Redraw,
     Settings,
     Keys,
+    Find,
+    Replace,
+    FindNext,
+    FindPrevious,
+    ReplaceAll,
+    ToggleCase,
+    ToggleWord,
+    ToggleRegex,
+    FindInProject,
+    ReplaceInProject,
+    StopSearch,
+    CloseResults,
+    NextPanel,
+    ToggleTree,
+    RefreshTree,
+    TreeNewFile,
+    TreeNewFolder,
+    TreeRename,
+    TreeDelete,
+}
+
+impl Command {
+    /// Acts on the text at the cursors.
+    pub fn is_for_text(self) -> bool {
+        matches!(
+            self,
+            Self::Undo
+                | Self::Redo
+                | Self::Cut
+                | Self::Copy
+                | Self::Paste
+                | Self::SelectAll
+                | Self::SelectNext
+                | Self::CursorAbove
+                | Self::CursorBelow
+                | Self::Cancel
+                | Self::Newline
+                | Self::Indent
+                | Self::Outdent
+                | Self::DeleteLeft
+                | Self::DeleteRight
+                | Self::Move(_)
+                | Self::Select(_)
+        )
+    }
 }
 
 pub struct Entry {
@@ -126,6 +171,70 @@ pub const COMMANDS: &[Entry] = &[
     entry(C::DeleteLeft, "delete-left", "Delete Left", &["backspace"]),
     entry(C::DeleteRight, "delete-right", "Delete Right", &["delete"]),
     entry(C::GoToLine, "go-to-line", "Go to Line", &["ctrl+g"]),
+    entry(C::Find, "find", "Find", &["ctrl+f"]),
+    entry(C::Replace, "replace", "Replace", &["ctrl+r"]),
+    entry(C::FindNext, "find-next", "Find Next", &["f3"]),
+    entry(C::FindPrevious, "find-previous", "Find Previous", &["f2"]),
+    entry(C::ReplaceAll, "replace-all", "Replace All", &["alt+a"]),
+    entry(
+        C::ToggleCase,
+        "toggle-case",
+        "Find: Match Case On or Off",
+        &["alt+c"],
+    ),
+    entry(
+        C::ToggleWord,
+        "toggle-word",
+        "Find: Whole Word On or Off",
+        &["alt+w"],
+    ),
+    entry(
+        C::ToggleRegex,
+        "toggle-regex",
+        "Find: Regular Expression On or Off",
+        &["alt+r"],
+    ),
+    entry(
+        C::FindInProject,
+        "find-in-project",
+        "Find in Project",
+        &["f7"],
+    ),
+    entry(
+        C::ReplaceInProject,
+        "replace-in-project",
+        "Replace in Project",
+        &[],
+    ),
+    entry(C::StopSearch, "stop-search", "Stop Project Search", &[]),
+    entry(
+        C::CloseResults,
+        "close-results",
+        "Close Project Search Results",
+        &[],
+    ),
+    entry(C::NextPanel, "next-panel", "Move to Next Panel", &["f9"]),
+    entry(
+        C::ToggleTree,
+        "toggle-tree",
+        "Show or Hide Project Tree",
+        &["f6"],
+    ),
+    entry(C::RefreshTree, "refresh-tree", "Project Tree: Refresh", &[]),
+    entry(
+        C::TreeNewFile,
+        "tree-new-file",
+        "Project Tree: New File",
+        &[],
+    ),
+    entry(
+        C::TreeNewFolder,
+        "tree-new-folder",
+        "Project Tree: New Folder",
+        &[],
+    ),
+    entry(C::TreeRename, "tree-rename", "Project Tree: Rename", &[]),
+    entry(C::TreeDelete, "tree-delete", "Project Tree: Delete", &[]),
     entry(C::Palette, "palette", "Command Palette", &["ctrl+p"]),
     entry(C::NextTab, "next-tab", "Next Tab", &["alt+right"]),
     entry(

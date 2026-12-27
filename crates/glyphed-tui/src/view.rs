@@ -338,11 +338,13 @@ impl View {
     // ---- drawing ----
 
     /// Draws the text, and returns where the cursor goes if it is on screen.
+    /// `found` holds the byte ranges of search matches, in order.
     pub fn draw(
         &self,
         screen: &mut Screen,
         buffer: &Buffer,
         colours: &Highlights,
+        found: &[Range<usize>],
         theme: &Theme,
     ) -> Option<(u16, u16)> {
         let rope = buffer.rope();
@@ -369,18 +371,20 @@ impl View {
                 };
                 screen.set_stringn(self.area.x, y, number, gutter, style);
             }
-            if let Some(at) = self.draw_row(screen, buffer, colours, theme, row, y) {
+            if let Some(at) = self.draw_row(screen, buffer, colours, found, theme, row, y) {
                 cursor = Some(at);
             }
         }
         cursor
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_row(
         &self,
         screen: &mut Screen,
         buffer: &Buffer,
         colours: &Highlights,
+        found: &[Range<usize>],
         theme: &Theme,
         row: Row,
         y: u16,
@@ -398,6 +402,14 @@ impl View {
             let to = span.end.saturating_sub(first_byte).min(text.len());
             if from < to {
                 styles[from..to].fill(theme.kind(*kind));
+            }
+        }
+        let from = found.partition_point(|m| m.end <= first_byte);
+        let last_byte = first_byte + text.len();
+        for m in found[from..].iter().take_while(|m| m.start < last_byte) {
+            let here = m.start.max(first_byte) - first_byte..m.end.min(last_byte) - first_byte;
+            for style in &mut styles[here] {
+                *style = style.patch(theme.found);
             }
         }
         // Selections are in order, so most can be passed over quickly.

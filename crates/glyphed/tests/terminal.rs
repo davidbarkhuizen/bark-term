@@ -65,6 +65,7 @@ impl Editor {
             .args(files)
             .current_dir(folder)
             .env("HOME", folder)
+            .env_remove("XDG_DATA_HOME")
             .env("XDG_STATE_HOME", folder.join("state"))
             .env("XDG_CONFIG_HOME", folder.join("config"))
             .env("TERM", "xterm-256color")
@@ -384,4 +385,20 @@ fn shortcuts_in_pieces_never_type_text() {
     );
     editor.send(b"\x11");
     assert!(editor.ends().success(), "nothing was modified");
+}
+
+#[test]
+fn deleting_in_the_tree_uses_the_trash() {
+    let folder = folder(&[]);
+    fs::create_dir(folder.path().join("project")).unwrap();
+    fs::write(folder.path().join("project/a.txt"), "text").unwrap();
+    let mut editor = Editor::start(folder.path(), &["project"]);
+    editor.shows("a.txt");
+    editor.send(b"\x1b[3~");
+    editor.shows("to the trash?");
+    editor.send(b"m");
+    editor.shows("deleted");
+    assert!(!folder.path().join("project/a.txt").exists());
+    let trashed = folder.path().join(".local/share/Trash/files/a.txt");
+    assert_eq!(fs::read_to_string(trashed).unwrap(), "text");
 }

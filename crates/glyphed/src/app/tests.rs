@@ -548,3 +548,410 @@ fn tiny_screens_do_not_fail() {
     let mut terminal = Terminal::new(TestBackend::new(1, 1)).unwrap();
     terminal.draw(|frame| run.app.draw(frame)).unwrap();
 }
+
+// ---- finding and replacing ----
+
+impl Run {
+    fn marks(&mut self) -> usize {
+        self.screen();
+        self.app.marked().len()
+    }
+
+    /// Waits for the search that typing started.
+    #[track_caller]
+    fn summary(&mut self, wanted: &str) {
+        self.until(wanted, |app| app.find_summary().contains(wanted));
+    }
+
+    fn selected(&mut self) -> String {
+        let buffer = &self.app.document().buffer;
+        buffer.rope().slice(buffer.primary().range()).to_string()
+    }
+
+    fn head(&mut self) -> usize {
+        self.app.document().buffer.primary().head
+    }
+}
+
+#[test]
+fn finds_while_typing_and_steps_through() {
+    let mut run = start(&[("a", "Foo foo\nfood é foo\n")], &["a"]);
+    run.press("ctrl+f");
+    run.typed("foo");
+    run.summary("1 of 4");
+    assert_eq!((run.selected().as_str(), run.marks()), ("Foo", 4));
+    run.press("alt+c");
+    run.summary("1 of 3");
+    assert_eq!(run.head(), 7);
+    run.press("alt+w");
+    run.summary("1 of 2");
+    run.press("f3");
+    run.summary("2 of 2");
+    assert_eq!(run.head(), 18);
+    run.press("enter");
+    run.summary("1 of 2");
+    assert!(run.app.notice.contains("other end"));
+    run.press("f2");
+    run.summary("2 of 2");
+    // After closing the bar, the same search goes on.
+    run.press("esc");
+    assert_eq!(run.marks(), 0);
+    run.press("f3");
+    assert_eq!(run.head(), 7);
+    run.typed("X ");
+    run.press("f3");
+    run.until("next", |app| app.documents[0].buffer.primary().head == 17);
+}
+
+#[test]
+fn patterns_are_checked_and_shown() {
+    let mut run = start(&[("a", "a1 b22\n")], &["a"]);
+    run.press("ctrl+f");
+    run.press("alt+r");
+    run.typed("[a-z](\\d+");
+    let summary = run.app.find_summary();
+    assert!(
+        summary.contains("[regex]") && summary.contains("unclosed group"),
+        "{summary}"
+    );
+    let screen = run.screen();
+    assert!(screen[11].starts_with(" Find: [a-z](\\d+"), "{screen:?}");
+    run.typed(")");
+    run.summary("1 of 2");
+    run.typed("zzz");
+    run.summary("0 found");
+}
+
+#[test]
+fn replaces_one_or_all_with_groups() {
+    let mut run = start(&[("a", "a1 b2\r\nc3 c3\r\n")], &["a"]);
+    run.press("ctrl+r");
+    run.press("alt+r");
+    run.typed("(\\w)(\\d)$");
+    run.summary("1 of 2");
+    run.event(Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
+    run.typed("$2-${1}");
+    run.press("enter");
+    run.until("one", |app| {
+        app.documents[0].buffer.rope() == "a1 2-b\r\nc3 c3\r\n"
+    });
+    run.summary("1 of 1");
+    run.press("esc");
+    run.press("ctrl+z");
+    assert_eq!(run.text(), "a1 b2\r\nc3 c3\r\n");
+
+    run.press("ctrl+r");
+    run.press("alt+a");
+    run.until("all", |app| app.notice == "replaced 2 matches");
+    assert_eq!(run.text(), "a1 2-b\r\nc3 3-c\r\n");
+    run.press("esc");
+    run.press("ctrl+z");
+    assert_eq!(run.text(), "a1 b2\r\nc3 c3\r\n");
+}
+
+#[test]
+fn a_great_many_replacements_are_one_quick_step() {
+    let text = "one é two\n".repeat(30_000);
+    let mut run = start(&[("a", &text)], &["a"]);
+    run.press("ctrl+r");
+    run.typed("é");
+    run.event(Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
+    run.typed("ee");
+    run.press("alt+a");
+    run.until("all", |app| app.notice == "replaced 30000 matches");
+    assert!(run.text() == "one ee two\n".repeat(30_000));
+    run.press("esc");
+    run.press("ctrl+z");
+    assert!(run.text() == text);
+}
+
+#[test]
+fn a_read_only_buffer_is_searched_but_not_replaced() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("a"), b"word \xff").unwrap();
+    let mut run = start_in(folder, &["a"]);
+    run.press("ctrl+r");
+    run.typed("word");
+    run.summary("1 of 1");
+    run.press("alt+a");
+    run.event(Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
+    run.press("enter");
+    assert_eq!(run.text(), "word \u{fffd}");
+}
+
+// ---- projects ----
+
+fn project(files: &[(&str, &str)]) -> Run {
+    let folder = tempfile::tempdir().unwrap();
+    for (name, text) in files {
+        let path = folder.path().join("project").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let mut run = start_in(folder, &["project"]);
+    run.until("tree", |app| {
+        app.tree.as_ref().is_some_and(|t| !t.rows.is_empty())
+    });
+    run
+}
+
+impl Run {
+    fn tree(&self) -> Vec<String> {
+        let rows = self.app.tree.as_ref().unwrap().rows.iter();
+        rows.map(|r| format!("{}{}", "  ".repeat(r.depth), r.name))
+            .collect()
+    }
+
+    #[track_caller]
+    fn tree_shows(&mut self, wanted: &[&str]) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while self.tree() != wanted {
+            assert!(Instant::now() < end, "{:?}, wanted {wanted:?}", self.tree());
+            if let Ok(message) = self.messages.recv_timeout(Duration::from_millis(5)) {
+                self.app.handle(message);
+            }
+            self.app.tick(Instant::now());
+        }
+    }
+
+    #[track_caller]
+    fn searched(&mut self) {
+        self.until("search", |app| {
+            app.results.as_ref().is_some_and(|r| r.finished)
+        });
+    }
+}
+
+#[test]
+fn the_tree_opens_folders_and_files() {
+    let mut run = project(&[("b.txt", "b"), ("sub/a.txt", "a"), ("sub/deep/x", "x")]);
+    run.tree_shows(&["sub", "b.txt"]);
+    run.press("enter");
+    run.tree_shows(&["sub", "  deep", "  a.txt", "b.txt"]);
+    let screen = run.screen();
+    assert!(screen[1].starts_with(">▾ sub"), "{screen:?}");
+    assert!(screen[2].starts_with("   ▸ deep"), "{screen:?}");
+    run.press("down");
+    run.press("down");
+    run.press("enter");
+    run.until("open", |app| app.documents[0].path.is_some());
+    assert_eq!((run.text().as_str(), run.app.focus), ("a", Focus::Editor));
+    // Changes made elsewhere appear by themselves.
+    fs::write(run.path("project/sub/new"), "").unwrap();
+    fs::remove_dir_all(run.path("project/sub/deep")).unwrap();
+    run.tree_shows(&["sub", "  a.txt", "  new", "b.txt"]);
+    run.press("f9");
+    run.press("left");
+    run.press("left");
+    run.tree_shows(&["sub", "b.txt"]);
+    run.press("esc");
+    assert_eq!(run.app.focus, Focus::Editor);
+    run.press("f6");
+    assert_eq!(run.app.focus, Focus::Editor);
+    assert!(!run.screen()[1].contains("sub"));
+}
+
+#[test]
+fn keys_in_the_tree_do_not_change_the_text() {
+    let mut run = project(&[("a.txt", "text")]);
+    run.press("enter");
+    run.until("open", |app| app.documents[0].path.is_some());
+    run.press("f9");
+    run.typed("xyz");
+    run.event(Event::Paste("pasted".into()));
+    for key in ["ctrl+v", "ctrl+x", "backspace", "ctrl+z", "shift+tab"] {
+        run.press(key);
+    }
+    assert_eq!(run.text(), "text");
+    // Other commands still work.
+    run.press("ctrl+n");
+    assert_eq!((run.app.documents.len(), run.app.focus), (2, Focus::Editor));
+}
+
+#[test]
+fn files_and_folders_are_created_and_renamed_with_their_tabs() {
+    let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+    run.app.run_command(Command::TreeNewFile);
+    run.typed("a.txt");
+    run.press("enter");
+    // The chosen row is the folder, so that is where it goes.
+    run.until("open", |app| app.documents[0].path.is_some());
+    let created = Some(run.path("project/sub/a.txt"));
+    assert_eq!(run.app.document().path, created);
+    run.typed("unsaved");
+
+    run.app.tree.as_mut().unwrap().chosen = 0;
+    run.app.run_command(Command::TreeRename);
+    let Some(Prompt::Name(_, field)) = &mut run.app.prompt else {
+        panic!("did not ask");
+    };
+    assert_eq!(field.text(), "sub");
+    field.set("moved");
+    run.press("enter");
+    let moved = run.path("project/moved/a.txt");
+    run.until("rename", |app| {
+        app.documents[0].path.as_ref() == Some(&moved)
+    });
+    assert_eq!(run.text(), "unsaved");
+    run.save();
+    assert_eq!(run.file("project/moved/a.txt"), "unsaved");
+    assert!(!run.path("project/sub").exists());
+
+    // Nothing is replaced.
+    run.until("list", |app| {
+        app.tree.as_ref().unwrap().rows[0].name == "moved"
+    });
+    run.app.tree.as_mut().unwrap().chosen = 0;
+    run.app.run_command(Command::TreeRename);
+    let Some(Prompt::Name(_, field)) = &mut run.app.prompt else {
+        panic!("did not ask");
+    };
+    field.set("a.txt");
+    run.press("enter");
+    run.until("refusal", |app| app.notice.contains("exists"));
+    assert_eq!(run.file("project/a.txt"), "a");
+}
+
+#[test]
+fn deleting_forever_asks_again_and_keeps_open_text() {
+    let mut run = project(&[("a.txt", "a")]);
+    run.press("enter");
+    run.until("open", |app| app.documents[0].path.is_some());
+    let path = run.path("project/a.txt");
+    let refused = io::Error::other("no trash here");
+    run.app
+        .tree_changed(disk::TreeJob::Trash(path.clone()), Err(refused));
+    assert!(run.question().contains("forever"));
+    assert!(path.exists());
+    run.answer("f");
+    run.until("deleted", |app| app.documents[0].gone);
+    assert!(!path.exists());
+    assert_eq!(run.text(), "a");
+    assert!(run.app.document().modified());
+}
+
+#[test]
+fn searches_the_project_and_opens_results() {
+    let mut run = project(&[("a.txt", "one\n\tneedle\n"), ("b.txt", "needle needle")]);
+    run.press("f7");
+    run.typed("needle");
+    run.press("enter");
+    run.searched();
+    assert_eq!(run.app.results.as_ref().unwrap().matches(), 3);
+    let screen = run.screen().join("\n");
+    assert!(
+        screen.contains("\"needle\": 3 matches in 2 files"),
+        "{screen}"
+    );
+    // Results arrive in any order.
+    let files = &run.app.results.as_ref().unwrap().files;
+    let first = files[0].found.path.ends_with("a.txt");
+    run.app.results.as_mut().unwrap().chosen = if first { 1 } else { 4 };
+    run.press("enter");
+    run.until("open", |app| app.documents[0].path.is_some());
+    assert_eq!((run.selected().as_str(), run.head()), ("needle", 11));
+    assert_eq!(run.app.focus, Focus::Editor);
+    run.press("f9");
+    run.press("f9");
+    assert_eq!(run.app.focus, Focus::Results);
+    run.press("ctrl+w");
+    assert!(run.app.results.is_none());
+    assert_eq!(run.app.documents.len(), 1);
+}
+
+#[test]
+fn replaces_in_open_buffers_and_files() {
+    let files = [
+        ("a.txt", "one two"),
+        ("b.txt", "two one one"),
+        ("c.txt", "one"),
+    ];
+    let mut run = project(&files);
+    run.press("enter");
+    run.until("open", |app| app.documents[0].path.is_some());
+    run.typed("one ");
+    run.app.run_command(Command::ReplaceInProject);
+    run.typed("(o)ne");
+    run.press("alt+r");
+    run.event(Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
+    run.typed("${1}1");
+    run.press("enter");
+    run.searched();
+    let results = run.app.results.as_ref().unwrap();
+    // The unsaved text was searched.
+    assert_eq!(results.matches(), 5);
+    let place = |name: &str| {
+        results
+            .files
+            .iter()
+            .position(|f| f.found.path.ends_with(name))
+    };
+    let (b, c) = (place("b.txt").unwrap(), place("c.txt").unwrap());
+    let row = |wanted: Row| (0..).find(|&n| results.row(n) == Some(wanted)).unwrap();
+    let (skip_match, skip_file) = (row(Row::Match(b, 1)), row(Row::File(c)));
+    for row in [skip_match, skip_file] {
+        run.app.results.as_mut().unwrap().chosen = row;
+        run.typed(" ");
+    }
+    let screen = run.screen().join("\n");
+    assert!(
+        screen.contains("{one → o1}") && screen.contains("[ ] c.txt"),
+        "{screen}"
+    );
+    run.press("alt+a");
+    assert!(
+        run.question().starts_with("Replace 3 matches in 2 files?"),
+        "{}",
+        run.question()
+    );
+    assert_eq!(run.file("project/b.txt"), "two one one");
+    run.typed("r");
+    run.until("report", |app| {
+        app.results.as_ref().unwrap().outcome.is_some()
+    });
+    assert_eq!(run.text(), "o1 o1 two");
+    assert_eq!(run.file("project/a.txt"), "one two");
+    assert_eq!(run.file("project/b.txt"), "two o1 one");
+    assert_eq!(run.file("project/c.txt"), "one");
+    let lines = run.app.results.as_ref().unwrap().outcome.clone().unwrap();
+    assert!(
+        lines[0].starts_with("3 matches replaced in 2 files"),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l == "changed: a.txt: 2, not saved yet"),
+        "{lines:?}"
+    );
+    run.press("esc");
+    run.press("ctrl+z");
+    assert_eq!(run.text(), "one one two");
+}
+
+#[test]
+fn text_that_changed_after_the_search_is_not_replaced() {
+    let mut run = project(&[("a.txt", "one"), ("b.txt", "one")]);
+    run.press("enter");
+    run.until("open", |app| app.documents[0].path.is_some());
+    run.app.run_command(Command::ReplaceInProject);
+    run.typed("one");
+    run.press("enter");
+    run.searched();
+    run.press("esc");
+    run.typed("x");
+    fs::write(run.path("project/b.txt"), "one more").unwrap();
+    run.press("f9");
+    run.press("f9");
+    run.press("alt+a");
+    run.typed("r");
+    run.until("report", |app| {
+        app.results.as_ref().unwrap().outcome.is_some()
+    });
+    assert_eq!(
+        (run.text().as_str(), &*run.file("project/b.txt")),
+        ("xone", "one more")
+    );
+    let lines = run.app.results.as_ref().unwrap().outcome.clone().unwrap();
+    assert!(lines[0].contains("2 skipped, 0 failed"), "{lines:?}");
+}

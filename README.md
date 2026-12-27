@@ -2,11 +2,12 @@
 
 A lightweight, fast text editor for the Linux terminal, written in Rust. It works like a desktop editor: type to insert, `Shift` and the arrows to select, `Ctrl+S` to save.
 
-Status: in development. Editing, saving, tabs, settings and recovery of unsaved text work. Find and replace, the project tree and the Markdown preview are still to come.
+Status: in development. Everything in the specification works except the Markdown preview, which is still to come.
 
 ```
 cargo install --path crates/glyphed
-glyphed FILE
+glyphed FILE      # edit a file
+glyphed FOLDER    # open a project
 ```
 
 It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux, locally and over SSH. To check another terminal, run `glyphed --check`.
@@ -25,8 +26,19 @@ It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux,
 | `Alt+Up`, `Alt+Down` | Add a cursor above or below |
 | `Esc` | Close a prompt, or return to one cursor |
 | `Ctrl+G` | Go to a line, or `line:column` |
+| `Ctrl+F`, `Ctrl+R` | Find, replace. `F3` and `F2` go to the next and previous match, and `Alt+A` replaces all |
+| `Alt+C`, `Alt+W`, `Alt+R` | Find with matching case, whole words, or a regular expression |
+| `F7` | Find in the project. **Replace in Project** is in the palette |
+| `F6` | Show or hide the project tree |
+| `F9` | Move between the text, the tree and the search results |
 
 Holding `Shift` while using the mouse gives you the terminal's own selection.
+
+## Projects
+
+In the tree, `Enter` opens a file or folder and `Delete` moves it to the trash. New files, new folders and renaming are in the palette, under **Project Tree**.
+
+Project search covers the files that Git would track, and uses the unsaved text of open files. When replacing, every change is shown first; `Space` leaves out a match or a file. Files that are open are changed but not saved, so you can undo. Other files are saved at once and cannot be undone.
 
 ## Settings
 

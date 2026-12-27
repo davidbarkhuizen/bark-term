@@ -9,8 +9,12 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use glyphed_core::{Format, Rope};
-use glyphed_project::{Copy, Details, Fingerprint, LoadError, Loaded, SaveError, Store};
+use glyphed_core::{Format, Query, Rope};
+use glyphed_project::tree::{self, Entry};
+use glyphed_project::{
+    Copy, Details, Fingerprint, LoadError, Loaded, Replace, Report, SaveError, Store, replace_files,
+};
+use notify::event::ModifyKind;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 /// Identifies an open document, whatever its tab or path.
@@ -48,8 +52,32 @@ pub enum Job {
         copy: Copy,
     },
     DeleteCopy(Copy),
-    /// Report changes to these files, and no others.
-    Watch(HashSet<PathBuf>),
+    /// Report changes to these files and in these folders, and no others.
+    Watch(Watched),
+    List(PathBuf),
+    Tree(TreeJob),
+    Replace {
+        number: u64,
+        files: Vec<Replace>,
+        query: Arc<Query>,
+        template: String,
+    },
+}
+
+#[derive(Default)]
+pub struct Watched {
+    pub files: HashSet<PathBuf>,
+    pub folders: HashSet<PathBuf>,
+}
+
+/// Changes made in the project tree.
+#[derive(Clone, Debug)]
+pub enum TreeJob {
+    CreateFile(PathBuf),
+    CreateFolder(PathBuf),
+    Rename(PathBuf, PathBuf),
+    Trash(PathBuf),
+    Delete(PathBuf),
 }
 
 pub struct Save {
@@ -100,9 +128,24 @@ pub enum Done {
     },
     /// These files may have changed.
     Changed(Vec<PathBuf>),
+    /// Something was added to or removed from these folders.
+    FoldersChanged(HashSet<PathBuf>),
+    Listed {
+        folder: PathBuf,
+        result: io::Result<Vec<Entry>>,
+    },
+    Tree {
+        job: TreeJob,
+        result: io::Result<()>,
+    },
+    Replaced {
+        number: u64,
+        report: Report,
+    },
 }
 
 pub enum Opened {
+    Folder,
     Already,
     Binary,
     Failed(String),
@@ -123,9 +166,9 @@ pub fn start_disk(
     thread::spawn(move || {
         let mut watch = Watch::new(report.clone());
         while let Ok(job) = jobs.recv() {
-            if let Job::Watch(files) = job {
+            if let Job::Watch(wanted) = job {
                 // They may have changed since they were loaded.
-                report(Done::Changed(watch.set(files)));
+                report(Done::Changed(watch.set(wanted)));
             } else if let Some(done) = work(job, store.as_ref()) {
                 report(done);
             }
@@ -194,6 +237,29 @@ fn work(job: Job, store: Option<&Store>) -> Option<Done> {
             return None;
         }
         Job::Watch(_) => return None,
+        Job::List(folder) => Done::Listed {
+            result: tree::list(&folder),
+            folder,
+        },
+        Job::Tree(job) => Done::Tree {
+            result: match &job {
+                TreeJob::CreateFile(path) => tree::create_file(path),
+                TreeJob::CreateFolder(path) => tree::create_folder(path),
+                TreeJob::Rename(from, to) => tree::rename(from, to),
+                TreeJob::Trash(path) => tree::trash(path),
+                TreeJob::Delete(path) => tree::delete(path),
+            },
+            job,
+        },
+        Job::Replace {
+            number,
+            files,
+            query,
+            template,
+        } => Done::Replaced {
+            number,
+            report: replace_files(files, &query, &template, store),
+        },
     })
 }
 
@@ -204,7 +270,7 @@ fn open_file(
     store: Option<&Store>,
 ) -> Opened {
     if path.is_dir() {
-        return Opened::Failed("is a folder".into());
+        return Opened::Folder;
     }
     let mut loaded = match glyphed_project::load(path) {
         Ok(loaded) => loaded,
@@ -286,34 +352,51 @@ fn names(path: &Path) -> Vec<String> {
     names
 }
 
-/// Watches the folders of open files. Watching a file itself would lose it
-/// when another program replaces it.
+/// Watches folders. Watching an open file itself would lose it when another
+/// program replaces it.
 struct Watch {
-    files: Arc<Mutex<HashSet<PathBuf>>>,
+    wanted: Arc<Mutex<Watched>>,
     folders: HashSet<PathBuf>,
     watcher: Option<RecommendedWatcher>,
 }
 
 impl Watch {
     fn new(report: impl Fn(Done) + Send + 'static) -> Self {
-        let files = Arc::new(Mutex::new(HashSet::new()));
-        let wanted = Arc::clone(&files);
+        let wanted = Arc::new(Mutex::new(Watched::default()));
+        let shared = Arc::clone(&wanted);
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             let Ok(event) = event else { return };
             if matches!(event.kind, EventKind::Access(_)) {
                 return;
             }
-            let wanted: &HashSet<PathBuf> = &wanted.lock().unwrap_or_else(PoisonError::into_inner);
-            // Events were lost, so any file may have changed.
+            let wanted = shared.lock().unwrap_or_else(PoisonError::into_inner);
+            // Events were lost, so anything may have changed.
             let all = event.need_rescan();
-            let changed = wanted.iter().filter(|p| all || event.paths.contains(p));
+            let changed = wanted.files.iter();
+            let changed = changed.filter(|p| all || event.paths.contains(p));
             let changed: Vec<_> = changed.cloned().collect();
             if !changed.is_empty() {
                 report(Done::Changed(changed));
             }
+            let contents = !matches!(event.kind, EventKind::Modify(ModifyKind::Name(_)))
+                && matches!(event.kind, EventKind::Modify(_));
+            if contents && !all {
+                return;
+            }
+            let folders = wanted.folders.iter();
+            let folders = folders.filter(|folder| {
+                all || event
+                    .paths
+                    .iter()
+                    .any(|p| p.parent() == Some(folder.as_path()))
+            });
+            let folders: HashSet<_> = folders.cloned().collect();
+            if !folders.is_empty() {
+                report(Done::FoldersChanged(folders));
+            }
         });
         Self {
-            files,
+            wanted,
             folders: HashSet::new(),
             // Without it, changes are noticed on changing tabs and on saving.
             watcher: watcher.ok(),
@@ -321,12 +404,13 @@ impl Watch {
     }
 
     /// Returns the files in folders that were not watched until now.
-    fn set(&mut self, files: HashSet<PathBuf>) -> Vec<PathBuf> {
-        let parents = files.iter().filter_map(|f| Some(f.parent()?.to_owned()));
-        let folders: HashSet<PathBuf> = parents.collect();
+    fn set(&mut self, wanted: Watched) -> Vec<PathBuf> {
+        let parents = wanted.files.iter().filter_map(|f| f.parent());
+        let parents = parents.map(Path::to_owned);
+        let folders: HashSet<PathBuf> = parents.chain(wanted.folders.iter().cloned()).collect();
         let is_new = |file: &&PathBuf| file.parent().is_some_and(|f| !self.folders.contains(f));
-        let new = files.iter().filter(is_new).cloned().collect();
-        *self.files.lock().unwrap_or_else(PoisonError::into_inner) = files;
+        let new = wanted.files.iter().filter(is_new).cloned().collect();
+        *self.wanted.lock().unwrap_or_else(PoisonError::into_inner) = wanted;
         let Some(watcher) = &mut self.watcher else {
             return new;
         };
