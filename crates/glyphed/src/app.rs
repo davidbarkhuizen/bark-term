@@ -1,0 +1,1537 @@
+//! The running editor: turns input and finished background work into changes.
+
+use std::collections::VecDeque;
+use std::env;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::{Duration, Instant, SystemTime};
+
+use glyphed_core::{Format, Motion, Rope, Selection};
+use glyphed_project::{Contents, Copy, Fingerprint, LoadError, Loaded, SaveError, Store};
+use glyphed_syntax::Highlights;
+use glyphed_tui::crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use glyphed_tui::ratatui::Frame;
+use glyphed_tui::{Clipboard, ClipboardReply, Event, Input, Session, printable, send_to_terminal};
+
+use crate::command::{Command, Key, Keymap, Movement};
+use crate::config::{self, Files, Settings};
+use crate::disk::{self, Done, Id, Job, Keep, Opened, Save};
+use crate::document::Document;
+use crate::draw::{Scene, Tabs, draw};
+use crate::prompt::{Action, Item, List, PathField, Prompt, parse_line};
+
+/// How long to wait for the desktop's clipboard.
+const PASTE_WAIT: Duration = Duration::from_secs(1);
+
+/// Other programs may still be writing when the first report arrives.
+const CHECK_AFTER: Duration = Duration::from_millis(100);
+
+/// How long to ignore answers to a question that appears by itself, because
+/// they may be text that the user was typing.
+const UNEXPECTED: Duration = Duration::from_millis(500);
+
+/// How long to wait for the last recovery copies when the program must end.
+const LAST_COPIES: Duration = Duration::from_secs(10);
+
+pub enum Message {
+    Input(Input),
+    Colours(Id, Highlights),
+    Done(Done),
+    Clipboard(ClipboardReply),
+    KeepFailed(io::Error),
+}
+
+/// Something that must arrive before more input is used.
+enum Wait {
+    Paste(Instant),
+    Open(u64),
+    Restore,
+}
+
+/// Documents being saved, closed or both, one after another.
+struct Flow {
+    documents: Vec<Id>,
+    /// Save without asking.
+    save_all: bool,
+    discarded: Vec<Id>,
+    then: Then,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Then {
+    Nothing,
+    Close,
+    Quit,
+}
+
+pub struct App {
+    pub documents: Vec<Document>,
+    pub current: usize,
+    pub prompt: Option<Prompt>,
+    pub notice: String,
+    settings: Settings,
+    keys: Keymap,
+    files: Files,
+    wrap: bool,
+    clipboard: Clipboard,
+    sender: Sender<Message>,
+    disk: Sender<Job>,
+    keeper: Option<Sender<Keep>>,
+    /// Paths still to be opened.
+    to_open: VecDeque<PathBuf>,
+    wait: Option<Wait>,
+    held: VecDeque<Event>,
+    flow: Option<Flow>,
+    /// Copies left by editors that have ended.
+    copies: Vec<Copy>,
+    tabs: Tabs,
+    dragging: bool,
+    redraw: bool,
+    last_id: u64,
+    pub quit: bool,
+    /// Ended from outside, so unsaved text must stay in its copies.
+    stopped: bool,
+    /// When a question appeared that the user did not ask for.
+    asked_at: Option<Instant>,
+}
+
+pub struct Setup {
+    pub paths: Vec<PathBuf>,
+    pub files: Files,
+    pub settings_text: Option<String>,
+    pub keys_text: Option<String>,
+    pub store: io::Result<Store>,
+}
+
+impl App {
+    pub fn new(setup: Setup, clipboard: Clipboard, sender: Sender<Message>) -> Self {
+        let mut notice = String::new();
+        let settings = setup.settings_text.map_or(Ok(Settings::default()), |text| {
+            config::parse_settings(&text)
+        });
+        let settings = settings.unwrap_or_else(|error| {
+            notice = format!("default settings used: {error}");
+            Settings::default()
+        });
+        let keys = setup
+            .keys_text
+            .map_or(Ok(Keymap::default()), |text| config::parse_keys(&text));
+        let keys = keys.unwrap_or_else(|error| {
+            notice = format!("default keys used: {error}");
+            Keymap::default()
+        });
+        let store = match setup.store {
+            Ok(store) => Some(store),
+            Err(error) => {
+                notice = format!("unsaved text will NOT be kept after a crash: {error}");
+                None
+            }
+        };
+        let done = sender.clone();
+        let failed = sender.clone();
+        let disk = disk::start_disk(store.clone(), move |d| {
+            let _ = done.send(Message::Done(d));
+        });
+        let keeper = store.map(|store| {
+            disk::start_keeper(store, move |error| {
+                let _ = failed.send(Message::KeepFailed(error));
+            })
+        });
+        let mut app = Self {
+            documents: Vec::new(),
+            current: 0,
+            prompt: None,
+            notice,
+            wrap: settings.soft_wrap,
+            settings,
+            keys,
+            files: setup.files,
+            clipboard,
+            sender,
+            disk,
+            keeper,
+            to_open: setup.paths.into(),
+            wait: None,
+            held: VecDeque::new(),
+            flow: None,
+            copies: Vec::new(),
+            tabs: Tabs::default(),
+            dragging: false,
+            redraw: false,
+            last_id: 0,
+            quit: false,
+            stopped: false,
+            asked_at: None,
+        };
+        app.add_untitled(Rope::new());
+        app.send(Job::FindCopies);
+        app.open_next();
+        app
+    }
+
+    pub fn run(&mut self, session: &mut Session, messages: &Receiver<Message>) -> io::Result<()> {
+        while !self.quit {
+            if std::mem::take(&mut self.redraw) {
+                session.0.clear()?;
+            }
+            session.0.draw(|frame| self.draw(frame))?;
+            self.ask_for_colours();
+            // Waits without using the processor, then handles all that is ready.
+            if let Some(first) = self.next(messages)? {
+                self.handle(first);
+                for message in messages.try_iter() {
+                    self.handle(message);
+                }
+            }
+            self.tick(Instant::now());
+        }
+        Ok(())
+    }
+
+    /// The next message, or none if it is time to do something.
+    pub fn next(&self, messages: &Receiver<Message>) -> io::Result<Option<Message>> {
+        let Some(deadline) = self.deadline() else {
+            return messages.recv().map(Some).map_err(io::Error::other);
+        };
+        let left = deadline.saturating_duration_since(Instant::now());
+        match messages.recv_timeout(left) {
+            Ok(message) => Ok(Some(message)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(error) => Err(io::Error::other(error)),
+        }
+    }
+
+    pub fn draw(&mut self, frame: &mut Frame) {
+        for document in &mut self.documents {
+            document.view.wrap = self.wrap;
+            document.view.tab = self.settings.tab_width;
+        }
+        self.tabs = draw(
+            frame,
+            Scene {
+                documents: &mut self.documents,
+                current: self.current,
+                prompt: self.prompt.as_mut(),
+                notice: &self.notice,
+                theme: &self.settings.theme,
+            },
+        );
+    }
+
+    pub fn ask_for_colours(&mut self) {
+        if !self.document().ask_for_colours() {
+            self.notice = "highlighting stopped".into();
+        }
+    }
+
+    // ---- time ----
+
+    fn deadline(&self) -> Option<Instant> {
+        let paste = match self.wait {
+            Some(Wait::Paste(until)) => Some(until),
+            _ => None,
+        };
+        let documents = self.documents.iter();
+        let documents = documents
+            .flat_map(|d| [d.keep_due(), d.check_due])
+            .flatten();
+        documents.chain(paste).min()
+    }
+
+    pub fn tick(&mut self, now: Instant) {
+        if let Some(Wait::Paste(until)) = self.wait
+            && until <= now
+        {
+            self.paste(None);
+        }
+        for i in 0..self.documents.len() {
+            let document = &mut self.documents[i];
+            document.notice_edits(now);
+            if document.keep_due().is_some_and(|due| due <= now) {
+                self.keep(i);
+            }
+            let document = &mut self.documents[i];
+            if document.check_due.is_some_and(|due| due <= now) {
+                document.check_due = None;
+                self.check(i);
+            }
+        }
+    }
+
+    // ---- recovery copies ----
+
+    /// Brings the recovery copy of a document up to date.
+    fn keep(&mut self, index: usize) {
+        let document = &mut self.documents[index];
+        document.copy_is_current();
+        let Some(keeper) = &self.keeper else { return };
+        let contents = document.buffer.contents();
+        if !document.modified() {
+            if document.kept.take().is_some() {
+                let _ = keeper.send(Keep::Remove { id: document.id });
+            }
+        } else if document.kept != Some(contents) {
+            document.kept = Some(contents);
+            let _ = keeper.send(Keep::Text {
+                id: document.id,
+                details: document.details(),
+                text: document.buffer.rope().clone(),
+            });
+        }
+    }
+
+    /// Copies all unsaved text, because the program is about to end.
+    pub fn keep_all(&mut self) {
+        for i in 0..self.documents.len() {
+            self.keep(i);
+        }
+        self.finish_keeping();
+    }
+
+    fn finish_keeping(&self) {
+        let (done, finished) = channel();
+        if let Some(keeper) = &self.keeper
+            && keeper.send(Keep::Finish(done)).is_ok()
+        {
+            let _ = finished.recv_timeout(LAST_COPIES);
+        }
+    }
+
+    /// Ends. Unless stopped from outside, everything was saved or discarded.
+    pub fn close(self) {
+        for document in &self.documents {
+            if let Some(keeper) = &self.keeper
+                && !self.stopped
+            {
+                let _ = keeper.send(Keep::Remove { id: document.id });
+            }
+        }
+        self.finish_keeping();
+        self.clipboard.close();
+    }
+
+    // ---- documents ----
+
+    fn document(&mut self) -> &mut Document {
+        &mut self.documents[self.current]
+    }
+
+    fn index(&self, id: Id) -> Option<usize> {
+        self.documents.iter().position(|d| d.id == id)
+    }
+
+    fn send(&self, job: Job) {
+        // The thread only ends if it fails, and then saving must not be silent.
+        // Dropping the sender here would lose that, so `save` checks.
+        let _ = self.disk.send(job);
+    }
+
+    fn add(&mut self, mut document: Document) {
+        document.follow = true;
+        if self.documents.len() == 1 && self.documents[0].is_unused() {
+            self.documents.clear();
+            self.current = 0;
+            self.documents.push(document);
+        } else {
+            self.current = (self.current + 1).min(self.documents.len());
+            self.documents.insert(self.current, document);
+        }
+        self.start_painter(self.current);
+        self.watch();
+    }
+
+    fn add_untitled(&mut self, text: Rope) {
+        self.last_id += 1;
+        let mut document = Document::new(self.last_id, text, self.settings.indent);
+        let used = |n: usize| {
+            let mut all = self.documents.iter();
+            all.any(|d| d.path.is_none() && d.number == n)
+        };
+        document.number = (1..).find(|&n| !used(n)).unwrap_or(1);
+        // One that is asked for is wanted, even beside another empty one.
+        self.current = (self.current + 1).min(self.documents.len());
+        self.documents.insert(self.current, document);
+    }
+
+    fn start_painter(&mut self, index: usize) {
+        let document = &mut self.documents[index];
+        let (id, sender) = (document.id, self.sender.clone());
+        document.set_painter(document.language().map(|language| {
+            glyphed_syntax::spawn(language, move |colours| {
+                let _ = sender.send(Message::Colours(id, colours));
+            })
+        }));
+    }
+
+    fn watch(&self) {
+        let paths = self.documents.iter().filter_map(|d| d.path.clone());
+        self.send(Job::Watch(paths.collect()));
+    }
+
+    fn show(&mut self, index: usize) {
+        self.current = index;
+        // Watching can miss changes.
+        self.check(index);
+    }
+
+    fn check(&mut self, index: usize) {
+        let document = &mut self.documents[index];
+        if document.saving.is_some() {
+            document.check_due = Some(Instant::now() + CHECK_AFTER);
+            return;
+        }
+        if let Some(path) = document.path.clone() {
+            let (id, known) = (document.id, document.print);
+            self.send(Job::Check { id, path, known });
+        }
+    }
+
+    // ---- messages ----
+
+    pub fn handle(&mut self, message: Message) {
+        match message {
+            Message::Input(Input::Resized) => {}
+            Message::Input(Input::Stop) => {
+                self.keep_all();
+                self.stopped = true;
+                self.quit = true;
+            }
+            Message::Input(Input::Event(event)) => self.input(event),
+            Message::Colours(id, colours) => {
+                if let Some(i) = self.index(id)
+                    && self.documents[i].buffer.version() == colours.version
+                {
+                    self.documents[i].colours = colours;
+                }
+            }
+            Message::Clipboard(reply) => match reply {
+                ClipboardReply::Copied(result) => self.notice = result,
+                ClipboardReply::SendToTerminal(text) => {
+                    self.notice = match send_to_terminal(&text) {
+                        Ok(()) => "copy sent to terminal".into(),
+                        Err(error) => format!("copied inside glyphed only: {error}"),
+                    };
+                }
+                ClipboardReply::Desktop(text) => {
+                    if matches!(self.wait, Some(Wait::Paste(_))) {
+                        self.paste(text);
+                    }
+                }
+            },
+            Message::KeepFailed(error) => {
+                self.notice = format!("unsaved text could not be copied for recovery: {error}");
+                // Do not believe that there is a copy, so that the next edit tries again.
+                for document in &mut self.documents {
+                    document.kept = None;
+                }
+            }
+            Message::Done(done) => self.done(done),
+        }
+        self.open_next();
+        self.release();
+    }
+
+    /// Uses the input that was held back, as far as possible.
+    fn release(&mut self) {
+        while self.wait.is_none()
+            && !self.quit
+            && let Some(event) = self.held.pop_front()
+        {
+            self.event(event);
+            self.open_next();
+        }
+    }
+
+    fn done(&mut self, done: Done) {
+        match done {
+            Done::Opened {
+                request,
+                path,
+                result,
+            } => {
+                // The user may have stopped waiting for it.
+                if !matches!(self.wait, Some(Wait::Open(r)) if r == request) {
+                    return;
+                }
+                self.wait = None;
+                self.opened(path, result);
+            }
+            Done::Reloaded {
+                id,
+                contents,
+                result,
+            } => self.reloaded(id, contents, result),
+            Done::Saved {
+                id,
+                contents,
+                path,
+                result,
+                save_as,
+            } => self.saved(id, contents, path, result, save_as),
+            Done::Checked { id, known, found } => self.checked(id, known, found),
+            Done::Completed { typed, names } => {
+                if let Some(Prompt::Open(path) | Prompt::SaveAs(_, path)) = &mut self.prompt {
+                    if names.is_empty() {
+                        self.notice = "nothing to complete".into();
+                    }
+                    path.complete(&typed, names);
+                }
+            }
+            Done::Copies(copies) => {
+                self.copies = copies;
+                if !self.copies.is_empty() && self.notice.is_empty() {
+                    self.notice = format!(
+                        "{} with unsaved text: use Recover Unsaved Text in the palette ({})",
+                        match self.copies.len() {
+                            1 => "1 recovery copy".into(),
+                            n => format!("{n} recovery copies"),
+                        },
+                        self.keys.keys(Command::Palette)
+                    );
+                }
+            }
+            Done::Claimed { id, copy, result } => {
+                self.wait = None;
+                self.claimed(id, copy, result);
+            }
+            Done::Changed(paths) => {
+                let due = Some(Instant::now() + CHECK_AFTER);
+                for document in &mut self.documents {
+                    if document.path.as_ref().is_some_and(|p| paths.contains(p)) {
+                        document.check_due = due;
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- opening ----
+
+    fn open_next(&mut self) {
+        if self.wait.is_none()
+            && self.prompt.is_none()
+            && let Some(path) = self.to_open.pop_front()
+        {
+            self.open(path, false);
+        }
+    }
+
+    fn open(&mut self, path: PathBuf, accept_binary: bool) {
+        self.last_id += 1;
+        let request = self.last_id;
+        let template = if Some(&path) == self.files.settings.as_ref() {
+            Some(config::SETTINGS_TEMPLATE.to_owned())
+        } else if Some(&path) == self.files.keys.as_ref() {
+            Some(config::keys_template())
+        } else {
+            None
+        };
+        self.send(Job::Open {
+            request,
+            path,
+            open: self.other_paths(None),
+            accept_binary,
+            template,
+        });
+        self.wait = Some(Wait::Open(request));
+    }
+
+    fn other_paths(&self, except: Option<Id>) -> Vec<PathBuf> {
+        let others = self.documents.iter().filter(|d| Some(d.id) != except);
+        others.filter_map(|d| d.path.clone()).collect()
+    }
+
+    fn opened(&mut self, path: PathBuf, result: Opened) {
+        match result {
+            Opened::Already => {
+                let same = |d: &Document| d.path.as_ref() == Some(&path);
+                if let Some(index) = self.documents.iter().position(same) {
+                    self.show(index);
+                }
+            }
+            Opened::Binary => {
+                self.ask(
+                    format!("{} looks like a binary file.", shown(&path)),
+                    vec![('o', "Open anyway", Action::OpenBinary(path))],
+                );
+            }
+            Opened::Failed(error) => {
+                self.notice = format!("cannot open {}: {error}", shown(&path));
+            }
+            Opened::Loaded {
+                loaded,
+                format,
+                copies,
+                template,
+            } => {
+                self.last_id += 1;
+                let id = self.last_id;
+                let mut document = Document::new(id, loaded.text, self.settings.indent);
+                document.print = loaded.print;
+                document.bom = loaded.bom;
+                document.lossy = loaded.lossy;
+                document.crlf = format.crlf;
+                document.indent = format.indent.unwrap_or(self.settings.indent);
+                if loaded.print == Fingerprint::Absent && !template && self.notice.is_empty() {
+                    self.notice = "new file".into();
+                }
+                document.path = Some(path);
+                self.add(document);
+                self.offer(copies, id);
+            }
+        }
+    }
+
+    /// Offers the newest copy of a document that was just opened.
+    fn offer(&mut self, copies: Vec<Copy>, id: Id) {
+        let Some(copy) = copies.into_iter().next() else {
+            return;
+        };
+        let age = age(copy.written);
+        let question = match copy.details.contents {
+            Contents::Text => format!("Unsaved text from {age} was found."),
+            Contents::Previous => {
+                format!("A save was interrupted {age}. The file's contents before it were kept.")
+            }
+        };
+        self.ask(
+            question,
+            vec![
+                ('r', "Restore", Action::Restore(Some(id), copy.clone())),
+                ('d', "Delete it", Action::DeleteCopy(copy)),
+            ],
+        );
+    }
+
+    fn claimed(&mut self, id: Option<Id>, copy: Copy, result: io::Result<(PathBuf, Rope)>) {
+        self.copies.retain(|c| c.file != copy.file);
+        let (file, text) = match result {
+            Ok(found) => found,
+            Err(error) => {
+                self.notice = format!("cannot restore: {error}");
+                return;
+            }
+        };
+        let index = match id {
+            Some(id) => self.index(id),
+            None => {
+                self.add_untitled(Rope::new());
+                Some(self.current)
+            }
+        };
+        let Some(index) = index else {
+            // Its tab was closed meanwhile. Leave the copy for the next time.
+            return;
+        };
+        let document = &mut self.documents[index];
+        document.buffer.replace_all(&text);
+        document.bom = copy.details.bom;
+        document.lossy = false;
+        document.follow = true;
+        if id.is_none() {
+            let format = Format::of(&text);
+            document.crlf = format.crlf;
+            document.indent = format.indent.unwrap_or(document.indent);
+        }
+        let same = document.print.same_text(&copy.details.print);
+        self.notice = if id.is_none() || same {
+            "unsaved text restored".into()
+        } else {
+            "unsaved text restored. The file has changed since then".into()
+        };
+        document.kept = Some(document.buffer.contents());
+        if let Some(keeper) = &self.keeper {
+            let id = document.id;
+            let _ = keeper.send(Keep::Adopt { id, file });
+        }
+    }
+
+    fn list_copies(&mut self) {
+        if self.copies.is_empty() {
+            self.notice = "there is no unsaved text to recover".into();
+            return;
+        }
+        let item = |copy: &Copy| match &copy.details.path {
+            // The copy is offered again once its file is open.
+            Some(path) => Item {
+                title: shown(path),
+                note: age(copy.written),
+                action: Action::OpenFile(path.clone()),
+            },
+            None => Item {
+                title: "untitled".into(),
+                note: age(copy.written),
+                action: Action::Restore(None, copy.clone()),
+            },
+        };
+        let items = self.copies.iter().map(item).collect();
+        self.prompt = Some(Prompt::List(List::new("Recover", items)));
+    }
+
+    // ---- changes on disk ----
+
+    fn checked(&mut self, id: Id, known: Fingerprint, found: Fingerprint) {
+        let Some(index) = self.index(id) else { return };
+        let document = &mut self.documents[index];
+        if document.print != known || document.saving.is_some() {
+            return;
+        }
+        if found.same_text(&known) {
+            document.print = found;
+            return;
+        }
+        if found == Fingerprint::Absent {
+            document.print = found;
+            document.gone = true;
+            document.keep_soon(Instant::now());
+            self.notice = format!("{} was deleted on disk", document.name());
+            return;
+        }
+        let contents = document.buffer.contents();
+        if document.saved == Some(contents) {
+            self.reload(index);
+        } else {
+            document.conflict = true;
+            document.gone = false;
+        }
+    }
+
+    fn reload(&mut self, index: usize) {
+        let document = &self.documents[index];
+        match document.path.clone() {
+            Some(path) => self.send(Job::Reload {
+                id: document.id,
+                path,
+                contents: document.buffer.contents(),
+            }),
+            None => self.notice = "this text has no file yet".into(),
+        }
+    }
+
+    fn reloaded(&mut self, id: Id, contents: u64, result: Result<(Loaded, Format), LoadError>) {
+        let Some(index) = self.index(id) else { return };
+        let document = &mut self.documents[index];
+        let name = document.name();
+        let (loaded, format) = match result {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                document.conflict = true;
+                self.notice = format!("cannot reload {name}: {error}");
+                return;
+            }
+        };
+        if document.saving.is_some() {
+            return;
+        }
+        if document.buffer.contents() != contents {
+            // Edited meanwhile.
+            document.conflict = true;
+            return;
+        }
+        if loaded.print == Fingerprint::Absent {
+            document.print = loaded.print;
+            document.gone = true;
+            self.notice = format!("{name} was deleted on disk");
+            return;
+        }
+        document.buffer.replace_all(&loaded.text);
+        document.saved = Some(document.buffer.contents());
+        document.print = loaded.print;
+        document.bom = loaded.bom;
+        document.lossy = loaded.lossy;
+        document.crlf = format.crlf;
+        document.indent = format.indent.unwrap_or(document.indent);
+        document.gone = false;
+        document.conflict = false;
+        document.keep_soon(Instant::now());
+        self.notice = format!("{name} was reloaded");
+    }
+
+    // ---- saving ----
+
+    fn save(&mut self, index: usize) {
+        let document = &mut self.documents[index];
+        let Some(path) = document.path.clone() else {
+            self.current = index;
+            self.ask_where();
+            return;
+        };
+        if self.refuse_lossy(index) {
+            return;
+        }
+        let document = &mut self.documents[index];
+        if document.saving.is_some() {
+            document.save_again = true;
+            return;
+        }
+        let expected = document.print;
+        self.start_save(index, path, expected, false);
+    }
+
+    /// A lossy document would replace what could not be read.
+    fn refuse_lossy(&mut self, index: usize) -> bool {
+        let lossy = self.documents[index].lossy;
+        if lossy {
+            self.flow = None;
+            self.notice = "not saved: the bytes that are not valid UTF-8 would be lost".into();
+        }
+        lossy
+    }
+
+    fn start_save(&mut self, index: usize, path: PathBuf, expected: Fingerprint, save_as: bool) {
+        let others = save_as.then(|| self.other_paths(Some(self.documents[index].id)));
+        let document = &mut self.documents[index];
+        // Undo can then come back to exactly what was saved.
+        document.buffer.end_step();
+        let contents = document.buffer.contents();
+        document.saving = Some(contents);
+        let own = document.path.clone().map(|path| (path, document.print));
+        let job = Job::Save(Save {
+            id: document.id,
+            contents,
+            path,
+            text: document.buffer.rope().clone(),
+            bom: document.bom,
+            expected,
+            others,
+            own,
+        });
+        if self.disk.send(job).is_err() {
+            document.saving = None;
+            self.flow = None;
+            self.notice = "NOT saved: the part of glyphed that writes files has failed".into();
+        }
+    }
+
+    fn ask_where(&mut self) {
+        let document = self.document();
+        let id = document.id;
+        let start = match &document.path {
+            Some(path) => shown(path),
+            None => shown_folder(&env::current_dir().unwrap_or_default()),
+        };
+        self.prompt = Some(Prompt::SaveAs(id, PathField::new("Save as", &start)));
+    }
+
+    fn saved(
+        &mut self,
+        id: Id,
+        contents: u64,
+        path: PathBuf,
+        result: Result<Fingerprint, SaveError>,
+        save_as: bool,
+    ) {
+        let Some(index) = self.index(id) else { return };
+        let document = &mut self.documents[index];
+        document.saving = None;
+        let again = std::mem::take(&mut document.save_again);
+        match result {
+            Ok(print) => {
+                let moved = document.path.as_ref() != Some(&path);
+                document.print = print;
+                document.saved = Some(contents);
+                document.gone = false;
+                document.conflict = false;
+                document.path = Some(path.clone());
+                // What was typed meanwhile needs a copy that knows this file.
+                document.kept = document.kept.map(|_| u64::MAX);
+                self.notice = format!("saved {}", shown(&path));
+                self.keep(index);
+                if moved {
+                    self.start_painter(index);
+                    self.watch();
+                }
+                self.apply_config(index, &path);
+                if again && self.documents[index].modified() {
+                    self.save(index);
+                }
+                self.advance();
+            }
+            Err(SaveError::Changed(Fingerprint::Absent)) => {
+                // Deleted. There is nothing to overwrite.
+                self.start_save(index, path, Fingerprint::Absent, false);
+            }
+            Err(SaveError::Changed(found)) => {
+                self.current = index;
+                let mut options = vec![(
+                    'o',
+                    "Overwrite it",
+                    Action::Overwrite(id, path.clone(), found),
+                )];
+                let own = self.documents[index].path.as_ref() == Some(&path);
+                let question = if save_as || !own {
+                    format!("{} already exists.", shown(&path))
+                } else {
+                    options.push(('r', "Reload it, losing your changes", Action::Reload(id)));
+                    self.documents[index].conflict = true;
+                    format!("{} was changed by another program.", shown(&path))
+                };
+                self.ask(question, options);
+            }
+            Err(error) => {
+                self.flow = None;
+                self.notice = format!("NOT saved: {}: {error}", shown(&path));
+            }
+        }
+    }
+
+    fn apply_config(&mut self, index: usize, path: &Path) {
+        let is = |file: &Option<PathBuf>| {
+            let file = file.as_ref();
+            file.is_some_and(|f| f == path || f.canonicalize().is_ok_and(|f| f == path))
+        };
+        let text = || self.documents[index].buffer.rope().to_string();
+        let result = if is(&self.files.settings) {
+            config::parse_settings(&text()).map(|settings| {
+                self.wrap = settings.soft_wrap;
+                self.settings = settings;
+            })
+        } else if is(&self.files.keys) {
+            config::parse_keys(&text()).map(|keys| self.keys = keys)
+        } else {
+            return;
+        };
+        self.notice = match result {
+            Ok(()) => "saved and applied".into(),
+            Err(error) => format!("saved, but not applied: {error}"),
+        };
+    }
+
+    // ---- closing ----
+
+    fn start_flow(&mut self, documents: Vec<Id>, save_all: bool, then: Then) {
+        self.flow = Some(Flow {
+            documents,
+            save_all,
+            discarded: Vec::new(),
+            then,
+        });
+        self.advance();
+    }
+
+    /// Deals with the next modified document, or finishes.
+    fn advance(&mut self) {
+        let Some(flow) = &self.flow else { return };
+        let next = flow.documents.iter().find_map(|id| {
+            let index = self.index(*id)?;
+            let modified = self.documents[index].modified();
+            (modified && !flow.discarded.contains(id)).then_some(index)
+        });
+        let (save_all, several) = (flow.save_all, flow.documents.len() > 1);
+        if let Some(index) = next {
+            if self.documents[index].saving.is_some() {
+                // Continues when that ends.
+                return;
+            }
+            self.current = index;
+            if save_all {
+                self.save(index);
+                return;
+            }
+            let id = self.documents[index].id;
+            let mut options = vec![
+                ('s', "Save", Action::Save(id)),
+                ('d', "Discard changes", Action::Discard(id)),
+            ];
+            if several {
+                options.push(('a', "Save all", Action::SaveAll));
+            }
+            self.prompt = Some(Prompt::Choice {
+                question: format!("{} has unsaved changes.", self.documents[index].name()),
+                options,
+            });
+            return;
+        }
+        let saving = |id: &Id| {
+            let index = self.index(*id);
+            index.is_some_and(|i| self.documents[i].saving.is_some())
+        };
+        if flow.documents.iter().any(saving) {
+            // Ending now could cut a write short.
+            return;
+        }
+        let Some(flow) = self.flow.take() else { return };
+        match flow.then {
+            Then::Nothing => {}
+            Then::Quit => self.quit = true,
+            Then::Close => {
+                for id in flow.documents {
+                    self.close_document(id);
+                }
+            }
+        }
+    }
+
+    fn close_document(&mut self, id: Id) {
+        let Some(index) = self.index(id) else { return };
+        self.documents.remove(index);
+        if let Some(keeper) = &self.keeper {
+            let _ = keeper.send(Keep::Remove { id });
+        }
+        if self.documents.is_empty() {
+            self.current = 0;
+            self.add_untitled(Rope::new());
+        } else if index < self.current || self.current == self.documents.len() {
+            self.current -= 1;
+        }
+        self.watch();
+    }
+
+    // ---- input ----
+
+    fn input(&mut self, event: Event) {
+        if self.wait.is_none() {
+            self.event(event);
+            return;
+        }
+        // Escape stops waiting for a slow disk.
+        let escape = matches!(&event, Event::Key(key) if key.code == KeyCode::Esc);
+        if escape && matches!(self.wait, Some(Wait::Open(_))) {
+            self.wait = None;
+            self.held.clear();
+            self.to_open.clear();
+            self.notice = "stopped opening".into();
+            return;
+        }
+        self.held.push_back(event);
+    }
+
+    fn event(&mut self, event: Event) {
+        match event {
+            Event::Key(key) => {
+                self.notice.clear();
+                self.key(key);
+            }
+            Event::Paste(text) => self.insert_pieces(&[text]),
+            Event::Mouse(mouse) => self.mouse(mouse),
+        }
+        let document = self.document();
+        document.notice_edits(Instant::now());
+    }
+
+    fn mouse(&mut self, mouse: MouseEvent) {
+        if self.prompt.is_some() {
+            return;
+        }
+        let (x, y) = (mouse.column, mouse.row);
+        let tab = self
+            .tabs
+            .places
+            .iter()
+            .find(|(place, _)| place.contains(&x));
+        let tab = tab.filter(|_| y == self.tabs.row).map(|(_, index)| *index);
+        let dragging = std::mem::take(&mut self.dragging);
+        let mut drag = dragging;
+        let document = self.document();
+        let at = document.view.position(&document.buffer, x, y);
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                drag = false;
+                if let Some(index) = tab {
+                    // A click held back while a file opened may be out of date.
+                    if index < self.documents.len() {
+                        self.show(index);
+                    }
+                } else if document.view.contains(x, y) {
+                    document.buffer.set_selections(vec![Selection::at(at)]);
+                    drag = true;
+                }
+            }
+            MouseEventKind::Drag(MouseButton::Left) if dragging => {
+                let anchor = document.buffer.primary().anchor;
+                let selection = Selection { anchor, head: at };
+                document.buffer.set_selections(vec![selection]);
+                document.follow = true;
+            }
+            MouseEventKind::Up(MouseButton::Left) => drag = false,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                let up = mouse.kind == MouseEventKind::ScrollUp;
+                document.follow = false;
+                document
+                    .view
+                    .scroll(&document.buffer, if up { -3 } else { 3 });
+            }
+            _ => {}
+        }
+        self.dragging = drag;
+    }
+
+    fn key(&mut self, event: KeyEvent) {
+        let command = self.keys.command(Key::pressed(event));
+        let typed = match event.code {
+            KeyCode::Char(c)
+                if !event
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                Some(c)
+            }
+            _ => None,
+        };
+        if self.prompt.is_some() {
+            self.prompt_key(event.code, command, typed);
+            return;
+        }
+        if let Some(command) = command {
+            self.run_command(command);
+        } else if let Some(c) = typed
+            && self.may_edit()
+        {
+            self.document().buffer.insert(&c.to_string());
+        }
+    }
+
+    fn may_edit(&mut self) -> bool {
+        let document = self.document();
+        document.follow = true;
+        if !document.lossy {
+            return true;
+        }
+        self.notice = "read-only: use Edit Read-Only File Anyway in the palette".into();
+        false
+    }
+
+    pub fn run_command(&mut self, command: Command) {
+        let current = self.current;
+        match command {
+            Command::New => self.add_untitled(Rope::new()),
+            Command::Open => {
+                let path = self.document().path.clone();
+                let folder = path.as_deref().and_then(Path::parent).map(Path::to_owned);
+                let folder = folder
+                    .or_else(|| env::current_dir().ok())
+                    .unwrap_or_default();
+                let field = PathField::new("Open", &shown_folder(&folder));
+                self.prompt = Some(Prompt::Open(field));
+            }
+            Command::Save => self.save(current),
+            Command::SaveAs => {
+                if !self.refuse_lossy(current) {
+                    self.ask_where();
+                }
+            }
+            Command::SaveAll => {
+                let modified = self.documents.iter().filter(|d| d.modified());
+                let modified = modified.map(|d| d.id).collect();
+                self.start_flow(modified, true, Then::Nothing);
+            }
+            Command::CloseTab => {
+                let id = self.document().id;
+                self.start_flow(vec![id], false, Then::Close);
+            }
+            Command::Quit => {
+                let all = self.documents.iter().map(|d| d.id).collect();
+                self.start_flow(all, false, Then::Quit);
+            }
+            Command::Reload => {
+                if self.document().modified() && self.document().path.is_some() {
+                    let id = self.document().id;
+                    let name = self.document().name();
+                    self.prompt = Some(Prompt::Choice {
+                        question: format!("{name} has unsaved changes."),
+                        options: vec![('r', "Reload, losing them", Action::Reload(id))],
+                    });
+                } else {
+                    self.reload(current);
+                }
+            }
+            Command::EditAnyway => {
+                if self.document().lossy {
+                    let id = self.document().id;
+                    self.prompt = Some(Prompt::Choice {
+                        question: "Saving will lose the bytes that are not valid UTF-8.".into(),
+                        options: vec![('e', "Edit anyway", Action::EditAnyway(id))],
+                    });
+                } else {
+                    self.notice = "this file is not read-only".into();
+                }
+            }
+            Command::Recover => self.list_copies(),
+            Command::Palette => self.prompt = Some(Prompt::List(List::palette(&self.keys))),
+            Command::GoToLine => {
+                self.prompt = Some(Prompt::Line(glyphed_tui::Field::new("Go to line", "")));
+            }
+            Command::NextTab => self.show((current + 1) % self.documents.len()),
+            Command::PreviousTab => {
+                let count = self.documents.len();
+                self.show((current + count - 1) % count);
+            }
+            Command::ToggleWrap => {
+                self.wrap = !self.wrap;
+                self.document().follow = true;
+                self.notice = format!("soft wrap {}", if self.wrap { "on" } else { "off" });
+            }
+            Command::Redraw => {
+                #[cfg(debug_assertions)]
+                assert!(env::var_os("GLYPHED_TEST_PANIC").is_none(), "test panic");
+                self.redraw = true;
+            }
+            Command::Settings => self.open_config(self.files.settings.clone()),
+            Command::Keys => self.open_config(self.files.keys.clone()),
+            _ => self.edit(command),
+        }
+    }
+
+    fn open_config(&mut self, file: Option<PathBuf>) {
+        match file {
+            Some(path) => self.open(path, false),
+            None => self.notice = "there is no home folder for settings".into(),
+        }
+    }
+
+    /// Commands that act on the text at the cursors.
+    fn edit(&mut self, command: Command) {
+        let changes = matches!(
+            command,
+            Command::Undo
+                | Command::Redo
+                | Command::Cut
+                | Command::Paste
+                | Command::Newline
+                | Command::Indent
+                | Command::Outdent
+                | Command::DeleteLeft
+                | Command::DeleteRight
+        );
+        if changes && !self.may_edit() {
+            return;
+        }
+        let document = self.document();
+        document.follow = true;
+        let page = document.view.height().saturating_sub(1).max(1) as isize;
+        let (movement, extend) = match command {
+            Command::Move(movement) => (Some(movement), false),
+            Command::Select(movement) => (Some(movement), true),
+            _ => (None, false),
+        };
+        match movement {
+            Some(Movement::Step(motion)) => document.buffer.move_all(motion, extend),
+            Some(Movement::Up) => document.move_rows(-1, extend),
+            Some(Movement::Down) => document.move_rows(1, extend),
+            Some(Movement::PageUp) => document.move_rows(-page, extend),
+            Some(Movement::PageDown) => document.move_rows(page, extend),
+            None => {}
+        }
+        match command {
+            Command::Undo if !document.buffer.undo() => self.notice = "nothing to undo".into(),
+            Command::Redo if !document.buffer.redo() => self.notice = "nothing to redo".into(),
+            Command::Copy => {
+                let pieces = document.buffer.copy();
+                self.clipboard.copy(pieces);
+            }
+            Command::Cut => {
+                let pieces = document.buffer.cut();
+                self.clipboard.copy(pieces);
+            }
+            Command::Paste => self.start_paste(),
+            Command::SelectAll => {
+                document.buffer.select_all();
+                // Selecting everything should not scroll to the end.
+                document.follow = false;
+            }
+            Command::SelectNext => document.buffer.add_next_match(),
+            Command::CursorAbove => document.add_cursor(false),
+            Command::CursorBelow => document.add_cursor(true),
+            Command::Cancel => document.buffer.single_cursor(),
+            Command::Newline => document.new_line(),
+            Command::Indent => document.indent(),
+            Command::Outdent => document.outdent(),
+            Command::DeleteLeft => document.buffer.delete(Motion::Left),
+            Command::DeleteRight => document.buffer.delete(Motion::Right),
+            _ => {}
+        }
+    }
+
+    fn start_paste(&mut self) {
+        if self.clipboard.ask() {
+            self.wait = Some(Wait::Paste(Instant::now() + PASTE_WAIT));
+        } else {
+            self.paste(None);
+        }
+    }
+
+    fn paste(&mut self, desktop: Option<String>) {
+        self.wait = None;
+        let pieces = self.clipboard.paste(desktop);
+        self.insert_pieces(&pieces);
+        self.release();
+    }
+
+    /// Pastes, with line endings changed to match the document.
+    fn insert_pieces(&mut self, pieces: &[String]) {
+        match &mut self.prompt {
+            Some(Prompt::Choice { .. }) => {}
+            Some(prompt) => {
+                if let Some(field) = field(prompt) {
+                    field.insert(&pieces.concat());
+                }
+                if let Some(Prompt::List(list)) = &mut self.prompt {
+                    list.typed();
+                }
+            }
+            None => {
+                if !self.may_edit() {
+                    return;
+                }
+                let document = self.document();
+                let ending = document.line_ending();
+                let convert = |text: &String| {
+                    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                    text.replace('\n', ending)
+                };
+                let pieces: Vec<_> = pieces.iter().map(convert).collect();
+                document.buffer.paste(&pieces);
+            }
+        }
+    }
+
+    // ---- prompts ----
+
+    /// Asks a question that the user may not be expecting.
+    fn ask(&mut self, question: String, options: Vec<(char, &'static str, Action)>) {
+        self.held.clear();
+        self.asked_at = Some(Instant::now());
+        self.prompt = Some(Prompt::Choice { question, options });
+    }
+
+    fn prompt_key(&mut self, code: KeyCode, command: Option<Command>, typed: Option<char>) {
+        let Some(prompt) = &mut self.prompt else {
+            return;
+        };
+        if code == KeyCode::Esc {
+            self.prompt = None;
+            self.asked_at = None;
+            self.flow = None;
+            return;
+        }
+        if let Prompt::Choice { options, .. } = prompt {
+            if self.asked_at.is_some_and(|at| at.elapsed() < UNEXPECTED) {
+                return;
+            }
+            self.asked_at = None;
+            let chosen = options
+                .iter()
+                .find(|option| typed.is_some_and(|typed| typed.eq_ignore_ascii_case(&option.0)));
+            if let Some((_, _, action)) = chosen {
+                let action = action.clone();
+                self.prompt = None;
+                self.act(action);
+            }
+            return;
+        }
+        match (code, &mut *prompt) {
+            (KeyCode::Enter, _) => {
+                self.accept();
+                return;
+            }
+            (KeyCode::Up | KeyCode::Down, Prompt::List(list)) => {
+                list.step(code == KeyCode::Down);
+                return;
+            }
+            (KeyCode::Tab, Prompt::Open(path) | Prompt::SaveAs(_, path)) => {
+                let typed = path.field.text();
+                let path = expand(&typed);
+                self.send(Job::Complete { typed, path });
+                return;
+            }
+            (KeyCode::Tab | KeyCode::BackTab, _) => return,
+            _ => {}
+        }
+        let Some(field) = field(prompt) else { return };
+        let before = field.buffer.version();
+        match command {
+            Some(Command::Move(Movement::Step(motion))) => field.buffer.move_all(motion, false),
+            Some(Command::Select(Movement::Step(motion))) => field.buffer.move_all(motion, true),
+            Some(Command::SelectAll) => field.buffer.select_all(),
+            Some(Command::DeleteLeft) => field.buffer.delete(Motion::Left),
+            Some(Command::DeleteRight) => field.buffer.delete(Motion::Right),
+            Some(Command::Undo) => {
+                field.buffer.undo();
+            }
+            Some(Command::Redo) => {
+                field.buffer.redo();
+            }
+            Some(Command::Copy) => {
+                let pieces = field.buffer.copy();
+                self.clipboard.copy(pieces);
+            }
+            Some(Command::Cut) => {
+                let pieces = field.buffer.cut();
+                self.clipboard.copy(pieces);
+            }
+            Some(Command::Paste) => {
+                self.start_paste();
+                return;
+            }
+            None => {
+                if let Some(c) = typed {
+                    field.insert(&c.to_string());
+                }
+            }
+            Some(_) => {}
+        }
+        if field.buffer.version() == before {
+            return;
+        }
+        match prompt {
+            Prompt::List(list) => list.typed(),
+            Prompt::Open(path) | Prompt::SaveAs(_, path) => path.names.clear(),
+            _ => {}
+        }
+    }
+
+    /// Enter was pressed.
+    fn accept(&mut self) {
+        match self.prompt.take() {
+            Some(Prompt::Open(path)) => {
+                let text = path.field.text();
+                if !text.is_empty() {
+                    self.open(expand(&text), false);
+                }
+            }
+            Some(Prompt::SaveAs(id, path)) => {
+                let text = path.field.text();
+                match self.index(id) {
+                    Some(index) if !text.is_empty() && !text.ends_with('/') => {
+                        if self.documents[index].saving.is_some() {
+                            self.notice = "still saving: try again".into();
+                            self.flow = None;
+                            return;
+                        }
+                        self.start_save(index, expand(&text), Fingerprint::Absent, true);
+                    }
+                    _ => {
+                        self.notice = "not saved: the file needs a name".into();
+                        self.flow = None;
+                    }
+                }
+            }
+            Some(Prompt::Line(field)) => match parse_line(&field.text()) {
+                Some((line, column)) => {
+                    let document = self.document();
+                    let rope = document.buffer.rope();
+                    let line = (line - 1).min(rope.len_lines() - 1);
+                    let at = rope.line_to_char(line) + column - 1;
+                    let at = at.min(document.buffer.line_end(line));
+                    let at = document.buffer.boundary(at);
+                    document.buffer.set_selections(vec![Selection::at(at)]);
+                    document.follow = true;
+                }
+                None => self.notice = "type a line number, or line:column".into(),
+            },
+            Some(Prompt::List(list)) => {
+                if let Some(action) = list.action() {
+                    self.act(action);
+                }
+            }
+            other => self.prompt = other,
+        }
+    }
+
+    fn act(&mut self, action: Action) {
+        match action {
+            Action::Run(command) => self.run_command(command),
+            Action::OpenFile(path) => self.open(path, false),
+            Action::OpenBinary(path) => self.open(path, true),
+            Action::EditAnyway(id) => {
+                if let Some(index) = self.index(id) {
+                    self.documents[index].lossy = false;
+                }
+            }
+            Action::Overwrite(id, path, found) => {
+                if let Some(index) = self.index(id) {
+                    self.start_save(index, path, found, false);
+                }
+            }
+            Action::Reload(id) => {
+                self.flow = None;
+                if let Some(index) = self.index(id) {
+                    self.reload(index);
+                }
+            }
+            Action::Save(id) => {
+                if let Some(index) = self.index(id) {
+                    self.save(index);
+                }
+            }
+            Action::SaveAll => {
+                if let Some(flow) = &mut self.flow {
+                    flow.save_all = true;
+                }
+                self.advance();
+            }
+            Action::Discard(id) => {
+                if let Some(flow) = &mut self.flow {
+                    flow.discarded.push(id);
+                }
+                self.advance();
+            }
+            Action::Restore(id, copy) => {
+                self.send(Job::Claim { id, copy });
+                self.wait = Some(Wait::Restore);
+            }
+            Action::DeleteCopy(copy) => {
+                self.copies.retain(|c| c.file != copy.file);
+                self.send(Job::DeleteCopy(copy));
+            }
+        }
+    }
+}
+
+fn field(prompt: &mut Prompt) -> Option<&mut glyphed_tui::Field> {
+    Some(match prompt {
+        Prompt::Open(path) | Prompt::SaveAs(_, path) => &mut path.field,
+        Prompt::Line(field) => field,
+        Prompt::List(list) => &mut list.field,
+        Prompt::Choice { .. } => return None,
+    })
+}
+
+fn home() -> Option<PathBuf> {
+    let home = env::var_os("HOME").map(PathBuf::from)?;
+    home.is_absolute().then_some(home)
+}
+
+/// A typed path, where `~` may stand for the home folder.
+fn expand(text: &str) -> PathBuf {
+    match (text.strip_prefix("~/"), home()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(text),
+    }
+}
+
+/// A path as the user would write it.
+fn shown(path: &Path) -> String {
+    let short = home().and_then(|home| Some(path.strip_prefix(home).ok()?.to_owned()));
+    printable(&match short {
+        Some(rest) => format!("~/{}", rest.to_string_lossy()),
+        None => path.to_string_lossy().into_owned(),
+    })
+}
+
+fn shown_folder(path: &Path) -> String {
+    let text = shown(path);
+    if text.ends_with('/') || text.is_empty() {
+        text
+    } else {
+        text + "/"
+    }
+}
+
+fn age(time: SystemTime) -> String {
+    let seconds = time.elapsed().unwrap_or_default().as_secs();
+    let (count, unit) = match seconds {
+        0..60 => return "less than a minute ago".into(),
+        60..3_600 => (seconds / 60, "minute"),
+        3_600..86_400 => (seconds / 3_600, "hour"),
+        _ => (seconds / 86_400, "day"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{plural} ago")
+}
+
+#[cfg(test)]
+mod tests;

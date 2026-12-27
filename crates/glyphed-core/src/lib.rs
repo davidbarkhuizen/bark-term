@@ -3,8 +3,10 @@
 //! This crate knows nothing about files, terminals or drawing.
 
 mod buffer;
+mod format;
 mod search;
 
 pub use buffer::{Buffer, ByteEdit, Motion, Point, Selection};
+pub use format::{Format, Indent};
 pub use ropey::{Rope, RopeSlice};
 pub use search::{Query, SearchError, find_all};

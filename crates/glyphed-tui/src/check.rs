@@ -1,15 +1,15 @@
 use std::fmt::Write as _;
 use std::io;
+use std::sync::mpsc::{Receiver, channel};
 use std::{env, thread, time::Duration};
 
-use crossterm::event::{
-    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
-};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
 use crossterm::{cursor, execute, style::Print, terminal};
 use ratatui::text::{Line, Text};
 use unicode_width::UnicodeWidthStr;
 
-use crate::clipboard::{Clipboard, is_remote};
+use crate::clipboard::{Clipboard, ClipboardReply, is_remote, send_to_terminal};
+use crate::input::{self, Event, Input};
 use crate::terminal::Session;
 
 const NONE: KeyModifiers = KeyModifiers::NONE;
@@ -65,12 +65,28 @@ pub fn check() -> io::Result<()> {
 
     let widths = widths()?;
     let mut session = Session::start()?;
-    let finished = keys(&mut session, &mut report)? && mouse_and_paste(&mut session, &mut report)?;
+    let (sender, events) = channel();
+    input::start(move |input| sender.send(input).is_ok())?;
+    let finished = keys(&mut session, &events, &mut report)?
+        && mouse_and_paste(&mut session, &events, &mut report)?;
     report.push_str(&widths);
     if finished {
-        let copied = Clipboard::default().copy(vec!["glyphed clipboard check".into()]);
+        let (sender, replies) = channel();
+        let mut clipboard = Clipboard::start(move |reply| {
+            let _ = sender.send(reply);
+        });
+        clipboard.copy(vec!["glyphed clipboard check".into()]);
+        let copied = match replies.recv_timeout(Duration::from_secs(5)) {
+            Ok(ClipboardReply::Copied(result)) => result,
+            Ok(ClipboardReply::SendToTerminal(text)) => match send_to_terminal(&text) {
+                Ok(()) => "copy sent to terminal".into(),
+                Err(error) => error.to_string(),
+            },
+            _ => "no answer".into(),
+        };
+        clipboard.close();
         let _ = writeln!(report, "\nclipboard: {copied}");
-        report.push_str("Now paste into another program. It should say: glyphed clipboard check\n");
+        report.push_str("Now paste into a text box in another program, not at a command prompt.\nIt should say: glyphed clipboard check\n");
     } else {
         report.push_str("\nstopped early\n");
     }
@@ -88,12 +104,20 @@ fn ask(session: &mut Session, lines: &[String]) -> io::Result<()> {
 }
 
 /// Waits for a key press, ignoring everything else.
-fn press() -> io::Result<KeyEvent> {
+fn press(events: &Receiver<Input>) -> io::Result<KeyEvent> {
     loop {
-        if let Event::Key(key) = event::read()?
-            && key.kind == KeyEventKind::Press
-        {
+        if let Event::Key(key) = next(events)? {
             return Ok(key);
+        }
+    }
+}
+
+fn next(events: &Receiver<Input>) -> io::Result<Event> {
+    loop {
+        match events.recv().map_err(io::Error::other)? {
+            Input::Event(event) => return Ok(event),
+            Input::Resized => {}
+            Input::Stop => return Err(io::Error::other("stopped")),
         }
     }
 }
@@ -103,7 +127,7 @@ fn plain(key: KeyEvent, c: char) -> bool {
 }
 
 /// Returns false if the user stopped early.
-fn keys(session: &mut Session, report: &mut String) -> io::Result<bool> {
+fn keys(session: &mut Session, events: &Receiver<Input>, report: &mut String) -> io::Result<bool> {
     let keys = shortcuts();
     let mut last = String::new();
     let mut failed = 0;
@@ -122,7 +146,7 @@ fn keys(session: &mut Session, report: &mut String) -> io::Result<bool> {
                     "If it does nothing here, press n. To stop, press ! ".into(),
                 ],
             )?;
-            let key = press()?;
+            let key = press(events)?;
             if (key.modifiers, key.code) == wanted {
                 last = format!("{} works", name(wanted));
                 break;
@@ -149,7 +173,11 @@ fn keys(session: &mut Session, report: &mut String) -> io::Result<bool> {
     Ok(true)
 }
 
-fn mouse_and_paste(session: &mut Session, report: &mut String) -> io::Result<bool> {
+fn mouse_and_paste(
+    session: &mut Session,
+    events: &Receiver<Input>,
+    report: &mut String,
+) -> io::Result<bool> {
     let steps = ["click", "drag", "scroll"];
     for step in steps {
         ask(
@@ -159,7 +187,7 @@ fn mouse_and_paste(session: &mut Session, report: &mut String) -> io::Result<boo
             )],
         )?;
         let works = loop {
-            match event::read()? {
+            match next(events)? {
                 Event::Key(key) if plain(key, 'n') => break false,
                 Event::Key(key) if plain(key, '!') => return Ok(false),
                 Event::Mouse(mouse) => {
@@ -190,7 +218,7 @@ fn mouse_and_paste(session: &mut Session, report: &mut String) -> io::Result<boo
         ],
     )?;
     loop {
-        match event::read()? {
+        match next(events)? {
             Event::Paste(text) => {
                 let crlf = text.matches("\r\n").count();
                 let cr = text.matches('\r').count() - crlf;

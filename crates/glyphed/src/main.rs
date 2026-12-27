@@ -1,30 +1,57 @@
+mod app;
+mod command;
+mod config;
+mod disk;
+mod document;
+mod draw;
+mod prompt;
+
+use std::ffi::OsString;
 use std::io::{self, IsTerminal};
-use std::path::Path;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::channel;
 use std::time::Instant;
 use std::{env, fs};
 
-use glyphed_core::{Query, Rope, find_all};
+use app::{App, Message, Setup};
+use config::Files;
+use glyphed_core::{Query, find_all};
+use glyphed_project::Store;
+use glyphed_tui::{Clipboard, Session, start_input};
 
 const USAGE: &str = "\
-glyphed, prototype M0. Files are opened but never saved.
+A text editor for the terminal.
 
-  glyphed FILE                    open a file
+  glyphed [FILE]...               open files, or an empty one
   glyphed --check                 check this terminal's keys, mouse and clipboard
-  glyphed --search PATTERN FILE   time an in-file regular expression search";
+  glyphed --search PATTERN FILE   time an in-file regular expression search
+  glyphed --version
+
+Use -- before a file name that starts with a dash.";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let result = match args[..] {
+    let args: Vec<OsString> = env::args_os().skip(1).collect();
+    let words: Vec<&str> = args.iter().map(|a| a.to_str().unwrap_or("")).collect();
+    let result = match words[..] {
+        ["--help" | "-h"] => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        ["--version" | "-V"] => {
+            println!("glyphed {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         ["--check"] => require_terminal().and_then(|()| glyphed_tui::check()),
-        ["--search", pattern, file] => search(pattern, Path::new(file)),
-        [file] if !file.starts_with('-') => open(Path::new(file)),
-        _ => {
+        ["--search", pattern, _] => search(pattern, Path::new(&args[2])),
+        ["--", ..] => edit(args[1..].iter().map(PathBuf::from).collect()),
+        _ if words.iter().any(|w| w.starts_with('-')) => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
         }
+        _ => edit(args.iter().map(PathBuf::from).collect()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -42,30 +69,57 @@ fn require_terminal() -> io::Result<()> {
     Err(io::Error::other("needs a terminal"))
 }
 
-fn open(path: &Path) -> io::Result<()> {
+fn edit(paths: Vec<PathBuf>) -> io::Result<()> {
     require_terminal()?;
-    let rope = load(path)?;
-    let language = glyphed_syntax::Language::from_path(path);
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    glyphed_tui::edit(&name.to_string_lossy(), rope, language)
-}
-
-fn load(path: &Path) -> io::Result<Rope> {
-    if !fs::metadata(path)?.is_file() {
-        return Err(io::Error::other("only regular files can be opened"));
+    let files = Files::find();
+    let read = |file: &Option<PathBuf>| fs::read_to_string(file.as_ref()?).ok();
+    let setup = Setup {
+        paths,
+        settings_text: read(&files.settings),
+        keys_text: read(&files.keys),
+        files,
+        store: Store::open(),
+    };
+    let (sender, messages) = channel();
+    let mut session = Session::start()?;
+    let input = sender.clone();
+    start_input(move |event| input.send(Message::Input(event)).is_ok())?;
+    let replies = sender.clone();
+    let clipboard = Clipboard::start(move |reply| {
+        let _ = replies.send(Message::Clipboard(reply));
+    });
+    let mut app = App::new(setup, clipboard, sender);
+    let result = catch_unwind(AssertUnwindSafe(|| app.run(&mut session, &messages)));
+    drop(session);
+    match result {
+        Ok(Ok(())) => {
+            app.close();
+            Ok(())
+        }
+        // The terminal has gone, or the program has a bug. Save what we can.
+        Ok(Err(error)) => {
+            app.keep_all();
+            Err(error)
+        }
+        Err(panic) => {
+            app.keep_all();
+            eprintln!(
+                "glyphed has failed. Unsaved text was kept: open the file again to restore it."
+            );
+            resume_unwind(panic)
+        }
     }
-    let text = String::from_utf8(fs::read(path)?)
-        .map_err(|_| io::Error::other("the file is not valid UTF-8"))?;
-    Ok(Rope::from_str(&text))
 }
 
 fn search(pattern: &str, path: &Path) -> io::Result<()> {
     let start = Instant::now();
-    let rope = load(path)?;
+    let text = glyphed_project::load(path)
+        .map_err(|error| io::Error::other(error.to_string()))?
+        .text;
     println!("load:   {:?}", start.elapsed());
     let query = Query::new(pattern, true, true, false).map_err(io::Error::other)?;
     let start = Instant::now();
-    let found = find_all(&rope, &query, &AtomicBool::new(false)).unwrap_or_default();
+    let found = find_all(&text, &query, &AtomicBool::new(false)).unwrap_or_default();
     println!("search: {:?}, {} matches", start.elapsed(), found.len());
     Ok(())
 }

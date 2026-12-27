@@ -52,8 +52,6 @@ pub struct ByteEdit {
 pub enum Motion {
     Left,
     Right,
-    Up(usize),
-    Down(usize),
     WordLeft,
     WordRight,
     LineStart,
@@ -70,21 +68,53 @@ struct Change {
     text: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// Typed text. The next typed character may join the same undo step.
+    Typing {
+        after_space: bool,
+    },
+    DeletingLeft,
+    DeletingRight,
+    Other,
+}
+
 #[derive(Clone, Debug)]
 struct Transaction {
     /// Changes that undo (or redo) this step. In order, and not overlapping.
     changes: Vec<Change>,
-    before: Vec<Selection>,
-    after: Vec<Selection>,
-    /// Typed text: the next typed character may join this step.
-    typing: bool,
+    before: Cursors,
+    after: Cursors,
+    /// The contents on each side, as given by `Buffer::contents`.
+    from: u64,
+    to: u64,
+    step: Step,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Cursors {
+    /// Sorted, and never overlapping.
+    all: Vec<Selection>,
+    /// The one the view follows.
+    primary: usize,
+}
+
+/// What happens to the cursors after an edit.
+enum After {
+    /// One cursor after each new piece of text.
+    Collapse,
+    /// Every selection keeps its text.
+    Keep,
 }
 
 /// Text, its cursors and its history. Every change raises `version`.
 pub struct Buffer {
     rope: Rope,
     version: u64,
-    selections: Vec<Selection>,
+    /// Identifies the text: undoing a change brings the old number back.
+    contents: u64,
+    last_contents: u64,
+    cursors: Cursors,
     undo: Vec<Transaction>,
     redo: Vec<Transaction>,
     pending: Vec<ByteEdit>,
@@ -95,7 +125,12 @@ impl Buffer {
         Self {
             rope,
             version: 0,
-            selections: vec![Selection::at(0)],
+            contents: 0,
+            last_contents: 0,
+            cursors: Cursors {
+                all: vec![Selection::at(0)],
+                primary: 0,
+            },
             undo: Vec::new(),
             redo: Vec::new(),
             pending: Vec::new(),
@@ -110,17 +145,20 @@ impl Buffer {
         self.version
     }
 
-    /// Always at least one; sorted, and never overlapping.
-    pub fn selections(&self) -> &[Selection] {
-        &self.selections
+    /// A number for the current text. Undoing to earlier text gives its
+    /// number again, so this can tell whether anything needs saving.
+    pub fn contents(&self) -> u64 {
+        self.contents
     }
 
-    /// The cursor added last by position, which the view follows.
+    /// Always at least one; sorted, and never overlapping.
+    pub fn selections(&self) -> &[Selection] {
+        &self.cursors.all
+    }
+
+    /// The cursor added last, which the view follows.
     pub fn primary(&self) -> Selection {
-        *self
-            .selections
-            .last()
-            .expect("a buffer always has a cursor")
+        self.cursors.all[self.cursors.primary]
     }
 
     /// Changes since the last call, in the order they were applied.
@@ -128,14 +166,27 @@ impl Buffer {
         std::mem::take(&mut self.pending)
     }
 
+    /// Sets the cursors. The last one given is the one the view follows.
     pub fn set_selections(&mut self, selections: Vec<Selection>) {
         let len = self.rope.len_chars();
         let clamp = |s: Selection| Selection {
             anchor: s.anchor.min(len),
             head: s.head.min(len),
         };
-        self.selections = merge(selections.into_iter().map(clamp).collect());
-        self.end_typing();
+        let all: Vec<_> = selections.into_iter().map(clamp).collect();
+        let primary = all.len().saturating_sub(1);
+        self.set_cursors(all, primary);
+    }
+
+    fn set_cursors(&mut self, all: Vec<Selection>, primary: usize) {
+        self.cursors = merge(all, primary);
+        self.end_step();
+    }
+
+    pub fn add_selection(&mut self, new: Selection) {
+        let mut all = self.cursors.all.clone();
+        all.push(new);
+        self.set_selections(all);
     }
 
     pub fn select_all(&mut self) {
@@ -150,9 +201,10 @@ impl Buffer {
         self.set_selections(vec![primary]);
     }
 
-    fn end_typing(&mut self) {
+    /// The next edit starts a new undo step.
+    pub fn end_step(&mut self) {
         if let Some(last) = self.undo.last_mut() {
-            last.typing = false;
+            last.step = Step::Other;
         }
     }
 
@@ -160,18 +212,34 @@ impl Buffer {
 
     /// Replaces every selection with `text`.
     pub fn insert(&mut self, text: &str) {
-        let typing = text.chars().count() == 1 && !text.contains('\n');
-        let edits = self.selections.iter().map(|s| (s.range(), text.to_owned()));
-        let edits = edits.collect();
-        self.edit(edits, typing);
+        let mut chars = text.chars();
+        let step = match (chars.next(), chars.next()) {
+            (Some(c), None) if c != '\n' => Step::Typing {
+                after_space: c.is_whitespace(),
+            },
+            _ => Step::Other,
+        };
+        self.replace_selections(step, |_, _| text.to_owned());
+    }
+
+    /// Replaces each selection with a text that may depend on it.
+    pub fn insert_each(&mut self, text: impl Fn(&Rope, &Selection) -> String) {
+        self.replace_selections(Step::Other, text);
+    }
+
+    fn replace_selections(&mut self, step: Step, text: impl Fn(&Rope, &Selection) -> String) {
+        let edits = self.cursors.all.iter();
+        let edits = edits.map(|s| (s.range(), text(&self.rope, s))).collect();
+        self.edit(edits, step, After::Collapse);
     }
 
     /// Pastes one piece per cursor if the counts match, otherwise all at each.
     pub fn paste(&mut self, pieces: &[String]) {
         let joined = pieces.join("\n");
-        let one_each = pieces.len() == self.selections.len();
+        let one_each = pieces.len() == self.cursors.all.len();
         let edits = self
-            .selections
+            .cursors
+            .all
             .iter()
             .enumerate()
             .map(|(i, s)| {
@@ -179,12 +247,21 @@ impl Buffer {
                 (s.range(), text.clone())
             })
             .collect();
-        self.edit(edits, false);
+        self.edit(edits, Step::Other, After::Collapse);
     }
 
     /// Deletes each selection or, where nothing is selected, up to `motion`.
     pub fn delete(&mut self, motion: Motion) {
-        let ranges = self.selections.iter().map(|s| {
+        let step = if self.cursors.all.iter().any(|s| !s.is_empty()) {
+            Step::Other
+        } else {
+            match motion {
+                Motion::Left => Step::DeletingLeft,
+                Motion::Right => Step::DeletingRight,
+                _ => Step::Other,
+            }
+        };
+        let ranges = self.cursors.all.iter().map(|s| {
             if s.is_empty() {
                 Selection {
                     anchor: s.head,
@@ -194,14 +271,89 @@ impl Buffer {
                 *s
             }
         });
-        let edits = merge(ranges.collect())
-            .iter()
-            .map(|s| (s.range(), String::new()))
-            .collect();
-        self.edit(edits, false);
+        let ranges = ranges.collect();
+        self.delete_ranges(ranges, step);
     }
 
-    fn edit(&mut self, edits: Vec<(Range<usize>, String)>, typing: bool) {
+    fn delete_ranges(&mut self, ranges: Vec<Selection>, step: Step) {
+        let ranges = merge(ranges, self.cursors.primary);
+        let edits = ranges.all.iter().map(|s| (s.range(), String::new()));
+        self.edit(edits.collect(), step, After::Collapse);
+    }
+
+    /// Replaces some ranges, in order and not overlapping, as one undo step.
+    /// The cursors stay with the text around them.
+    pub fn replace(&mut self, edits: Vec<(Range<usize>, String)>) {
+        self.edit(edits, Step::Other, After::Keep);
+    }
+
+    /// Changes the whole text as one undo step, touching only what differs.
+    pub fn replace_all(&mut self, new: &Rope) {
+        let same = |a: &mut dyn Iterator<Item = char>, b: &mut dyn Iterator<Item = char>| {
+            a.zip(b).take_while(|(a, b)| a == b).count()
+        };
+        let (old_len, new_len) = (self.rope.len_chars(), new.len_chars());
+        let start = same(&mut self.rope.chars(), &mut new.chars());
+        let end = same(
+            &mut self.rope.chars_at(old_len).reversed(),
+            &mut new.chars_at(new_len).reversed(),
+        );
+        let end = end.min(old_len.min(new_len) - start);
+        let text = new.slice(start..new_len - end).to_string();
+        self.replace(vec![(start..old_len - end, text)]);
+    }
+
+    /// Adds `unit` at the start of every line with a selection.
+    pub fn indent(&mut self, unit: &str) {
+        let lines = self.selected_lines();
+        let filled = lines.into_iter().filter(|&line| {
+            // Do not give empty lines trailing spaces.
+            self.line_end(line) > self.rope.line_to_char(line)
+        });
+        let edits = filled.map(|line| {
+            let start = self.rope.line_to_char(line);
+            (start..start, unit.to_owned())
+        });
+        let edits = edits.collect();
+        self.replace(edits);
+    }
+
+    /// Removes a tab, or up to `width` spaces, from every selected line.
+    pub fn outdent(&mut self, width: usize) {
+        let lines = self.selected_lines().into_iter();
+        let edits = lines.map(|line| {
+            let start = self.rope.line_to_char(line);
+            let mut chars = self.rope.chars_at(start);
+            let count = match chars.next() {
+                Some('\t') => 1,
+                Some(' ') => 1 + chars.take(width - 1).take_while(|&c| c == ' ').count(),
+                _ => 0,
+            };
+            (start..start + count, String::new())
+        });
+        let edits = edits.collect();
+        self.replace(edits);
+    }
+
+    /// Every line touched by a selection, once.
+    pub fn selected_lines(&self) -> Vec<usize> {
+        let mut lines = Vec::new();
+        for s in &self.cursors.all {
+            let range = s.range();
+            let first = self.rope.char_to_line(range.start);
+            let mut last = self.rope.char_to_line(range.end);
+            // A selection that ends at the start of a line does not touch it.
+            if last > first && self.rope.line_to_char(last) == range.end {
+                last -= 1;
+            }
+            let from = lines.last().map_or(first, |&l: &usize| first.max(l + 1));
+            lines.extend(from..=last);
+        }
+        lines
+    }
+
+    fn edit(&mut self, edits: Vec<(Range<usize>, String)>, step: Step, after: After) {
+        let places: Vec<Range<usize>> = edits.iter().map(|(range, _)| range.clone()).collect();
         let changes: Vec<Change> = edits
             .into_iter()
             .filter(|(range, text)| !range.is_empty() || !text.is_empty())
@@ -214,33 +366,95 @@ impl Buffer {
         if changes.is_empty() {
             return;
         }
-        let before = self.selections.clone();
+        let before = self.cursors.clone();
+        let from = self.contents;
         let inverse = self.apply(&changes);
-        self.selections = merge(inverse.iter().map(|c| Selection::at(c.end)).collect());
-        self.redo.clear();
-
-        // Join consecutive typing at the same cursors into one undo step.
-        if typing
-            && let Some(last) = self.undo.last_mut()
-            && last.typing
-            && last.after == before
-            && last.changes.len() == inverse.len()
-            && inverse.iter().all(|c| c.text.is_empty())
-        {
-            for (i, (old, new)) in last.changes.iter_mut().zip(&inverse).enumerate() {
-                // Each earlier cursor has added one more character.
-                old.start += i;
-                old.end = new.end;
+        self.last_contents += 1;
+        self.contents = self.last_contents;
+        self.cursors = match after {
+            After::Collapse => {
+                // A cursor with nothing to change stays where it was.
+                let end = |place: &Range<usize>| {
+                    let key = (place.start, place.end);
+                    match changes.binary_search_by_key(&key, |c| (c.start, c.end)) {
+                        Ok(i) => inverse[i].end,
+                        Err(_) => carry(place.end, &changes, &inverse),
+                    }
+                };
+                let all: Vec<_> = places.iter().map(|p| Selection::at(end(p))).collect();
+                let primary = before.primary.min(all.len() - 1);
+                merge(all, primary)
             }
-            last.after = self.selections.clone();
+            After::Keep => {
+                let keep = |s: &Selection| Selection {
+                    anchor: carry(s.anchor, &changes, &inverse),
+                    head: carry(s.head, &changes, &inverse),
+                };
+                merge(before.all.iter().map(keep).collect(), before.primary)
+            }
+        };
+        self.redo.clear();
+        if self.join(step, &before, &inverse) {
             return;
         }
         self.undo.push(Transaction {
             changes: inverse,
             before,
-            after: self.selections.clone(),
-            typing,
+            after: self.cursors.clone(),
+            from,
+            to: self.contents,
+            step,
         });
+    }
+
+    /// Adds typing or deleting to the step before it, if they belong together.
+    fn join(&mut self, step: Step, before: &Cursors, inverse: &[Change]) -> bool {
+        let Some(last) = self.undo.last_mut() else {
+            return false;
+        };
+        if last.after != *before || last.changes.len() != inverse.len() {
+            return false;
+        }
+        let pairs = last.changes.iter_mut().zip(inverse);
+        match (last.step, step) {
+            // A new word starts a new step.
+            (Step::Typing { after_space: true }, Step::Typing { after_space: false }) => {
+                return false;
+            }
+            (Step::Typing { .. }, Step::Typing { .. }) => {
+                if inverse.iter().any(|c| !c.text.is_empty()) {
+                    return false;
+                }
+                for (i, (old, new)) in pairs.enumerate() {
+                    // Each earlier cursor has added one more character.
+                    old.start += i;
+                    old.end = new.end;
+                }
+            }
+            (Step::DeletingLeft, Step::DeletingLeft) => {
+                for (old, new) in pairs {
+                    let text = new.text.clone() + &old.text;
+                    *old = Change {
+                        text,
+                        ..new.clone()
+                    };
+                }
+            }
+            (Step::DeletingRight, Step::DeletingRight) => {
+                for (old, new) in pairs {
+                    let text = std::mem::take(&mut old.text) + &new.text;
+                    *old = Change {
+                        text,
+                        ..new.clone()
+                    };
+                }
+            }
+            _ => return false,
+        }
+        last.after = self.cursors.clone();
+        last.to = self.contents;
+        last.step = step;
+        true
     }
 
     pub fn undo(&mut self) -> bool {
@@ -248,8 +462,10 @@ impl Buffer {
             return false;
         };
         let changes = self.apply(&step.changes);
-        self.selections = step.before.clone();
+        self.cursors = step.before.clone();
+        self.contents = step.from;
         self.redo.push(Transaction { changes, ..step });
+        self.end_step();
         true
     }
 
@@ -258,10 +474,11 @@ impl Buffer {
             return false;
         };
         let changes = self.apply(&step.changes);
-        self.selections = step.after.clone();
+        self.cursors = step.after.clone();
+        self.contents = step.to;
         self.undo.push(Transaction {
             changes,
-            typing: false,
+            step: Step::Other,
             ..step
         });
         true
@@ -315,7 +532,8 @@ impl Buffer {
 
     /// The selected text, one piece per cursor; whole lines where none is.
     pub fn copy(&self) -> Vec<String> {
-        self.selections
+        self.cursors
+            .all
             .iter()
             .map(|s| {
                 let range = if s.is_empty() {
@@ -330,7 +548,7 @@ impl Buffer {
 
     pub fn cut(&mut self) -> Vec<String> {
         let text = self.copy();
-        let ranges = self.selections.iter().map(|s| {
+        let ranges = self.cursors.all.iter().map(|s| {
             let r = if s.is_empty() {
                 self.line_range(s.head)
             } else {
@@ -341,12 +559,8 @@ impl Buffer {
                 head: r.end,
             }
         });
-        // Two cursors on one line give the same range twice.
-        let edits = merge(ranges.collect())
-            .iter()
-            .map(|s| (s.range(), String::new()))
-            .collect();
-        self.edit(edits, false);
+        let ranges = ranges.collect();
+        self.delete_ranges(ranges, Step::Other);
         text
     }
 
@@ -359,48 +573,39 @@ impl Buffer {
     // ---- moving ----
 
     pub fn move_all(&mut self, motion: Motion, extend: bool) {
-        let moved = self
-            .selections
+        let heads: Vec<usize> = self
+            .cursors
+            .all
             .iter()
-            .map(|s| {
-                // Without Shift, Left and Right first collapse a selection.
-                let head = match motion {
-                    Motion::Left if !extend && !s.is_empty() => s.range().start,
-                    Motion::Right if !extend && !s.is_empty() => s.range().end,
-                    _ => self.target(s.head, motion),
-                };
-                Selection {
-                    anchor: if extend { s.anchor } else { head },
-                    head,
-                }
+            // Without Shift, Left and Right first collapse a selection.
+            .map(|s| match motion {
+                Motion::Left if !extend && !s.is_empty() => s.range().start,
+                Motion::Right if !extend && !s.is_empty() => s.range().end,
+                _ => self.target(s.head, motion),
             })
             .collect();
-        self.set_selections(moved);
+        self.move_heads(&heads, extend);
     }
 
-    /// Adds a cursor on the line above the first or below the last.
-    pub fn add_cursor(&mut self, below: bool) {
-        let from = if below {
-            self.selections.last()
-        } else {
-            self.selections.first()
-        };
-        let head = from.expect("a buffer always has a cursor").head;
-        let motion = if below {
-            Motion::Down(1)
-        } else {
-            Motion::Up(1)
-        };
-        let new = Selection::at(self.target(head, motion));
-        let mut all = self.selections.clone();
-        all.push(new);
-        self.set_selections(all);
+    /// Moves each cursor to its own place.
+    pub fn move_heads(&mut self, heads: &[usize], extend: bool) {
+        let moved = self
+            .cursors
+            .all
+            .iter()
+            .zip(heads)
+            .map(|(s, &head)| Selection {
+                anchor: if extend { s.anchor } else { head },
+                head,
+            });
+        let moved = moved.collect();
+        self.set_cursors(moved, self.cursors.primary);
     }
 
     /// Selects the word at the cursor, or adds the next match of the selection.
     pub fn add_next_match(&mut self) {
-        if self.selections.iter().any(Selection::is_empty) {
-            let words = self.selections.iter().map(|s| {
+        if self.cursors.all.iter().any(Selection::is_empty) {
+            let words = self.cursors.all.iter().map(|s| {
                 if s.is_empty() {
                     self.word_at(s.head)
                 } else {
@@ -408,23 +613,21 @@ impl Buffer {
                 }
             });
             let words = words.collect();
-            self.set_selections(words);
+            self.set_cursors(words, self.cursors.primary);
             return;
         }
         let last = self.primary().range();
         let needle = self.rope.slice(last.clone()).to_string();
-        let taken = |start: usize| self.selections.iter().any(|s| s.range().start == start);
+        let taken = |start: usize| self.cursors.all.iter().any(|s| s.range().start == start);
         let next = self
             .find_from(&needle, last.end)
             .or_else(|| self.find_from(&needle, 0))
             .filter(|&start| !taken(start));
         if let Some(start) = next {
-            let mut all = self.selections.clone();
-            all.push(Selection {
+            self.add_selection(Selection {
                 anchor: start,
                 head: start + needle.chars().count(),
             });
-            self.set_selections(all);
         }
     }
 
@@ -460,24 +663,20 @@ impl Buffer {
         match motion {
             Motion::Left => pos - self.previous_width(pos),
             Motion::Right => pos + self.next_width(pos),
-            Motion::Up(n) => self.vertical(pos, |line| line.saturating_sub(n)),
-            Motion::Down(n) => self.vertical(pos, |line| line.saturating_add(n)),
             Motion::LineStart => rope.line_to_char(rope.char_to_line(pos)),
             Motion::LineEnd => self.line_end(rope.char_to_line(pos)),
             Motion::FileStart => 0,
             Motion::FileEnd => rope.len_chars(),
-            Motion::WordRight => pos + skip_word(rope.chars_at(pos)),
-            Motion::WordLeft => pos - skip_word(rope.chars_at(pos).reversed()),
+            // Neither may stop inside a joined emoji.
+            Motion::WordRight => self.boundary(pos + skip_word(rope.chars_at(pos))),
+            Motion::WordLeft => {
+                let to = pos - skip_word(rope.chars_at(pos).reversed());
+                match self.boundary(to) {
+                    late if late > to => late - self.previous_width(late),
+                    exact => exact,
+                }
+            }
         }
-    }
-
-    /// Keeps the character offset within the line. M1 should keep the display
-    /// column, which differs when a line has wide characters or tabs.
-    fn vertical(&self, pos: usize, to: impl Fn(usize) -> usize) -> usize {
-        let line = self.rope.char_to_line(pos);
-        let column = pos - self.rope.line_to_char(line);
-        let line = to(line).min(self.rope.len_lines() - 1);
-        (self.rope.line_to_char(line) + column).min(self.line_end(line))
     }
 
     /// The position after a line's text, before its line ending.
@@ -491,6 +690,24 @@ impl Buffer {
             }
         }
         end
+    }
+
+    /// The nearest boundary between characters at or after `pos`.
+    pub fn boundary(&self, pos: usize) -> usize {
+        let len = self.rope.len_chars();
+        if pos >= len {
+            return len;
+        }
+        let from = pos.saturating_sub(GRAPHEME_WINDOW);
+        let end = (pos + GRAPHEME_WINDOW).min(len);
+        let mut at = from;
+        for g in window(self.rope.slice(from..end)).graphemes(true) {
+            if at >= pos {
+                break;
+            }
+            at += g.chars().count();
+        }
+        at
     }
 
     fn next_width(&self, pos: usize) -> usize {
@@ -530,36 +747,49 @@ fn skip_word(chars: impl Iterator<Item = char>) -> usize {
     count
 }
 
-/// Sorts selections and joins those that meet.
-fn merge(mut selections: Vec<Selection>) -> Vec<Selection> {
-    selections.sort_by_key(|s| s.range().start);
-    let mut merged: Vec<Selection> = Vec::with_capacity(selections.len());
-    for next in selections {
-        let Some(last) = merged.last_mut() else {
-            merged.push(next);
-            continue;
-        };
-        let (a, b) = (last.range(), next.range());
-        let touching = b.start < a.end || (b.start == a.end && (a.is_empty() || b.is_empty()));
-        if !touching {
-            merged.push(next);
-            continue;
-        }
-        let (start, end) = (a.start, a.end.max(b.end));
-        let backwards = last.head < last.anchor || next.head < next.anchor;
-        *last = if backwards {
-            Selection {
-                anchor: end,
-                head: start,
-            }
-        } else {
-            Selection {
-                anchor: start,
-                head: end,
-            }
-        };
+/// Where a position ends up after some changes.
+fn carry(pos: usize, changes: &[Change], inverse: &[Change]) -> usize {
+    let before = changes.partition_point(|c| c.start <= pos);
+    let Some(i) = before.checked_sub(1) else {
+        return pos;
+    };
+    let (old, new) = (&changes[i], &inverse[i]);
+    if pos >= old.end {
+        pos - old.end + new.end
+    } else {
+        new.start + (pos - old.start).min(new.end - new.start)
     }
-    merged
+}
+
+/// Sorts selections and joins those that meet, keeping track of one of them.
+fn merge(selections: Vec<Selection>, primary: usize) -> Cursors {
+    let mut sorted: Vec<_> = selections.into_iter().enumerate().collect();
+    sorted.sort_by_key(|(_, s)| (s.range().start, s.range().end));
+    let mut all: Vec<Selection> = Vec::with_capacity(sorted.len());
+    let mut kept = 0;
+    for (index, next) in sorted {
+        let meets = all.last().is_some_and(|last| {
+            let (a, b) = (last.range(), next.range());
+            b.start < a.end || b.start == a.end && (a.is_empty() || b.is_empty())
+        });
+        if meets {
+            let last = all.last_mut().expect("something was met");
+            let (start, end) = (last.range().start, last.range().end.max(next.range().end));
+            let backwards = last.head < last.anchor || next.head < next.anchor;
+            let (anchor, head) = if backwards {
+                (end, start)
+            } else {
+                (start, end)
+            };
+            *last = Selection { anchor, head };
+        } else {
+            all.push(next);
+        }
+        if index == primary {
+            kept = all.len() - 1;
+        }
+    }
+    Cursors { all, primary: kept }
 }
 
 #[cfg(test)]
@@ -582,6 +812,7 @@ mod tests {
             b.insert(c);
         }
         assert_eq!(b.rope().to_string(), "axyz\nbxyz\ncxyz\n");
+        assert_eq!(b.primary().head, 14);
         let after = b.selections().to_vec();
         assert!(b.undo());
         assert_eq!(b.rope().to_string(), "a\nb\nc\n");
@@ -614,21 +845,27 @@ mod tests {
             let mut b = buffer(original);
             for _ in 0..60 {
                 let len = b.rope().len_chars() + 1;
-                match random(9) {
+                match random(12) {
                     0 => cursors(&mut b, &[random(len), random(len), random(len)]),
                     1 => b.insert("ab\nc"),
                     2 => b.delete(Motion::Left),
                     3 => b.delete(Motion::WordRight),
-                    4 => b.move_all(Motion::Down(1), true),
+                    4 => b.move_all(Motion::WordRight, true),
                     5 => b.add_next_match(),
                     6 => drop(b.cut()),
                     7 => b.paste(&["1".into(), "2".into(), "3".into()]),
+                    8 => b.indent("  "),
+                    9 => b.outdent(2),
+                    10 => b.delete(Motion::Right),
                     _ => b.insert("q"),
                 }
+                assert!(b.selections().is_sorted_by_key(|s| s.range().start));
             }
+            assert_eq!(b.contents() == 0, b.version() == 0);
             let (text, end) = (b.rope().to_string(), b.selections().to_vec());
             while b.undo() {}
             assert_eq!(b.rope().to_string(), original, "seed {seed}");
+            assert_eq!(b.contents(), 0);
             while b.redo() {}
             assert_eq!(b.rope().to_string(), text, "seed {seed}");
             assert!(end.iter().all(|s| s.head <= b.rope().len_chars()));
@@ -679,5 +916,96 @@ mod tests {
         let b = buffer("a\u{b}b\u{c}c\u{85}d\u{2028}e\rf\r\ng\n");
         assert_eq!(b.rope().len_lines(), 3);
         assert_eq!(b.line_end(0), 11);
+    }
+
+    #[test]
+    fn words_and_runs_of_deleting_are_undo_steps() {
+        let mut b = buffer("");
+        for c in "one two".chars() {
+            b.insert(&c.to_string());
+        }
+        let typed = b.contents();
+        for _ in 0..3 {
+            b.delete(Motion::Left);
+        }
+        assert_eq!(b.rope().to_string(), "one ");
+        b.undo();
+        assert_eq!(b.rope().to_string(), "one two");
+        assert_eq!(b.contents(), typed);
+        b.undo();
+        assert_eq!(b.rope().to_string(), "one ");
+        b.move_all(Motion::FileStart, false);
+        b.delete(Motion::Right);
+        b.delete(Motion::Right);
+        b.undo();
+        assert_eq!(b.rope().to_string(), "one ");
+        assert_eq!(b.primary().head, 0);
+    }
+
+    #[test]
+    fn indenting_keeps_the_selection() {
+        let mut b = buffer("a\n\n  b\n\tc\nd");
+        b.set_selections(vec![Selection { anchor: 0, head: 9 }]);
+        b.indent("    ");
+        assert_eq!(b.rope().to_string(), "    a\n\n      b\n    \tc\nd");
+        b.outdent(4);
+        b.outdent(4);
+        assert_eq!(b.rope().to_string(), "a\n\nb\nc\nd");
+        assert_eq!(b.selected_lines(), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn replacing_everything_changes_only_the_difference() {
+        for (old, new) in [
+            ("one two three", "one 2 three"),
+            ("aaa", "aa"),
+            ("aa", "aaaa"),
+            ("", "x"),
+            ("x", ""),
+            ("same", "same"),
+        ] {
+            let mut b = buffer(old);
+            b.set_selections(vec![Selection::at(old.len())]);
+            b.replace_all(&Rope::from_str(new));
+            assert_eq!(b.rope().to_string(), new);
+            assert_eq!(b.primary().head, new.len());
+            assert_eq!(b.undo(), old != new);
+            assert_eq!(b.rope().to_string(), old);
+        }
+    }
+
+    #[test]
+    fn a_cursor_with_nothing_to_delete_stays() {
+        let mut b = buffer("a\nb\nc");
+        cursors(&mut b, &[0, 3, 5]);
+        b.delete(Motion::Left);
+        assert_eq!(b.rope().to_string(), "a\n\n");
+        let heads: Vec<_> = b.selections().iter().map(|s| s.head).collect();
+        assert_eq!(heads, [0, 2, 3]);
+    }
+
+    #[test]
+    fn character_boundaries_do_not_split_joined_emoji() {
+        let b = buffer("ab👩‍👩‍👧c");
+        assert_eq!(b.boundary(1), 1);
+        assert_eq!(b.boundary(2), 2);
+        for inside in 3..=7 {
+            assert_eq!(b.boundary(inside), 7);
+        }
+        assert_eq!(b.boundary(99), 8);
+    }
+
+    #[test]
+    fn words_never_end_inside_a_character() {
+        let mut b = buffer("a 👩‍👩‍👧👩‍👩‍👧 e\u{301}x\u{301} 🇿🇦b");
+        for motion in [Motion::WordRight, Motion::WordLeft] {
+            let mut last = usize::MAX;
+            while b.primary().head != last {
+                last = b.primary().head;
+                assert_eq!(b.boundary(last), last, "{motion:?}");
+                b.move_all(motion, false);
+            }
+        }
+        assert_eq!(b.primary().head, 0);
     }
 }

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Measures the M0 prototype from outside, through a pseudo-terminal.
+"""Measures the editor from outside, through a pseudo-terminal.
 
-Usage: cargo build --release && python3 tools/measure.py [WORK_FOLDER]
+Usage: cargo build --release && python3 tools/measure.py [WORK_FOLDER [PART]]
+
+The parts are: start, small, large, line, jump, search. Without one, all of them run.
 
 Terminal delay is not included: times end when the program writes its output.
 """
@@ -33,9 +35,15 @@ class Session:
         if self.pid == 0:
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
             os.environ["TERM"] = "xterm-256color"
+            # Not the user's own settings, recovery copies or clipboard.
+            for name in ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"]:
+                os.environ[name] = os.path.join(os.path.dirname(path), "home")
+            os.environ["SSH_TTY"] = "measure"
+            os.environ.pop("TMUX", None)
             os.execv(PROGRAM, [PROGRAM, path])
         self.output = b""
-        self.read_until(b"prototype", 60)
+        # Letters that were on screen already are not sent again.
+        self.read_until(os.path.basename(path)[-8:].encode(), 60)
         self.started = time.perf_counter() - self.start
 
     def read(self, timeout):
@@ -85,6 +93,10 @@ class Session:
         """Quits, and checks that the terminal was given back."""
         self.output = b""
         self.send(b"\x11")
+        while b"\x1b[?1049l" not in self.output and b"Discard" not in self.output:
+            assert self.read(10), "did not quit"
+        if b"Discard" in self.output:
+            self.send(b"d")
         while self.read(10):
             pass
         _, status = os.waitpid(self.pid, 0)
@@ -151,9 +163,13 @@ def main():
     folder = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="glyphed-")
     os.makedirs(folder, exist_ok=True)
     paths = files(folder)
+    part = sys.argv[2] if len(sys.argv) > 2 else None
+    wanted = lambda name: part in (None, name)
     show("program size", f"{os.path.getsize(PROGRAM) / MB:.1f} MB")
 
     for name, runs in [("small.rs", 20), ("10mb.rs", 5), ("100mb.txt", 3)]:
+        if not wanted("start"):
+            break
         times = []
         for _ in range(runs):
             s = Session(paths[name])
@@ -165,7 +181,10 @@ def main():
     rng = random.Random(1)
     typing = [bytes([rng.choice(b"abcdefgh (){}\"/\r")]) for _ in range(150)]
     moving = [rng.choice([b"\x1b[A", b"\x1b[B", b"\x1b[6~", b"\x1b[5~", b"\x1b[1;5C"]) for _ in range(100)]
-    for name in ["small.rs", "10mb.rs", "100mb.txt", "10mb-line.json"]:
+    names = ["small.rs", "10mb.rs"] if wanted("small") else []
+    names += ["100mb.txt"] if wanted("large") else []
+    names += ["10mb-line.json"] if wanted("line") else []
+    for name in names:
         s = Session(paths[name])
         first = s.memory()
         s.settle(0.3)
@@ -185,7 +204,7 @@ def main():
         show(f"processor when idle, {name}", f"{(s.cpu() - before) / 2:.1%}")
         s.close()
 
-    for name in ["10mb.rs", "100mb.rs"]:
+    for name in ["10mb.rs", "100mb.rs"] if wanted("jump") else []:
         s = Session(paths[name])
         s.settle(0.2)
         start = time.perf_counter()
@@ -199,22 +218,10 @@ def main():
         show(f"same, after opening a comment at the top, {name}", f"{(time.perf_counter() - start - 0.2) * 1000:.0f} ms")
         s.close()
 
-    for pattern in ["item 77777 ", r"item \d+7 na.ve", "[a-z]+"]:
+    for pattern in ["item 77777 ", r"item \d+7 na.ve", "[a-z]+"] if wanted("search") else []:
         out = subprocess.run([PROGRAM, "--search", pattern, paths["100mb.txt"]], capture_output=True, text=True, check=True)
         show(f"search 100mb.txt for {pattern!r}", out.stdout.splitlines()[1])
 
-    for delay in [0, 0.05]:
-        s = Session(paths["small.rs"])
-        s.settle(0.2)
-        s.output = b""
-        s.send(b"\x1b")
-        time.sleep(delay)
-        s.send(b"s")
-        s.settle(0.2)
-        typed = b"small.rs *" in s.output or b"*" in s.output
-        verdict = 'types "s" into the text' if typed else "read as Alt+S"
-        show(f"Alt+S with its bytes {delay * 1000:.0f} ms apart", verdict)
-        s.close()
     show("test files", folder)
 
 
