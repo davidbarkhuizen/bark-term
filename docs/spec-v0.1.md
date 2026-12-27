@@ -40,7 +40,7 @@ The owner's decisions are recorded in [section 11](#11-decisions).
 
 **Platforms.** v0.1 supports Linux only.
 
-**Terminals.** The editor must be fully usable in any terminal that supports UTF-8, 256 colours and xterm-style key and mouse input, including inside tmux and over SSH. It uses 24-bit colour and extended keyboard input where the terminal offers them. The minimum size is 80 columns by 24 rows; in a smaller window it asks the user to enlarge it. The test terminals are GNOME Terminal, kitty, Alacritty and tmux.
+**Terminals.** The editor must be fully usable in any terminal that supports UTF-8, 256 colours and xterm-style key and mouse input, including inside tmux and over SSH. It uses 24-bit colour where the terminal offers it. The minimum size is 80 columns by 24 rows; in a smaller window it asks the user to enlarge it. The test terminals are GNOME Terminal, kitty, Alacritty and tmux.
 
 **Not in v0.1:**
 
@@ -59,29 +59,28 @@ The owner's decisions are recorded in [section 11](#11-decisions).
 
 ## 4. Functional requirements
 
-Requirement IDs are stable, so that issues and tests can refer to them. **Must** items define v0.1. **Should** items can slip without blocking the release.
+Requirement IDs are stable, so that issues and tests can refer to them. Every requirement listed is part of v0.1.
 
 Shortcuts shown are defaults and can be changed. Section 4.8 explains how they were chosen.
 
 ### 4.1 Files
 
-| ID | Requirement | Priority |
-|---|---|---|
-| FILE-1 | Create an untitled buffer (`Ctrl+N`) | Must |
-| FILE-2 | Open a file by path prompt with completion (`Ctrl+O`), command line, or project tree. On the command line, a folder opens as a project, and a path that does not exist opens an empty buffer that is created on save | Must |
-| FILE-3 | Save (`Ctrl+S`); an untitled buffer goes to Save As | Must |
-| FILE-4 | Save As (`Alt+S`), by path prompt, confirming before replacing an existing file; a path already open in another tab is refused | Must |
-| FILE-5 | Ask to save, discard or cancel when closing a modified buffer | Must |
-| FILE-6 | A failed save keeps the buffer modified, shows the error, and never loses the file's previous contents (see Saving) | Must |
-| FILE-7 | Detect changes made by other programs: reload if the buffer is unmodified, otherwise ask. A reload is one undoable edit. If the file was deleted, keep the buffer and mark it modified. Check again just before saving, because file watching can miss changes | Must |
-| FILE-8 | Preserve encoding, byte-order mark, line endings and final newline unless the user changes them | Must |
-| FILE-9 | Keep recovery copies of modified buffers, and offer them after a crash, a closed terminal or a lost connection | Must |
-| FILE-10 | Reopen the previous session's project and tabs | Should |
-| FILE-11 | Work as `$EDITOR`: open the given file, and exit when the user quits | Must |
-| FILE-12 | Restore the terminal to its normal state on normal exit, panic, `SIGHUP`, `SIGTERM` and `SIGINT` | Must |
-| FILE-13 | Close a tab (`Ctrl+W`) and quit (`Ctrl+Q`), applying FILE-5 to each modified buffer | Must |
-| FILE-14 | One buffer per file, identified by its resolved path: opening a file again goes to its existing tab, and renaming or deleting it in the tree updates that tab without losing unsaved text | Must |
-| FILE-15 | Save All, also offered when quitting with several modified buffers | Must |
+| ID | Requirement |
+|---|---|
+| FILE-1 | Create an untitled buffer (`Ctrl+N`) |
+| FILE-2 | Open a file by path prompt with completion (`Ctrl+O`), command line, or project tree. On the command line, a folder opens as a project, and a path that does not exist opens an empty buffer that is created on save |
+| FILE-3 | Save (`Ctrl+S`); an untitled buffer goes to Save As |
+| FILE-4 | Save As (`Alt+S`), by path prompt, confirming before replacing an existing file; a path already open in another tab is refused |
+| FILE-5 | Ask to save, discard or cancel when closing a modified buffer |
+| FILE-6 | A failed save keeps the buffer modified, shows the error, and never loses the file's previous contents (see Saving) |
+| FILE-7 | Detect changes made by other programs: reload if the buffer is unmodified, otherwise ask. A reload is one undoable edit. If the file was deleted, keep the buffer and mark it modified. Check again just before saving, because file watching can miss changes |
+| FILE-8 | Preserve encoding, byte-order mark, line endings and final newline unless the user changes them |
+| FILE-9 | Keep recovery copies of modified buffers, and offer them after a crash, a closed terminal or a lost connection |
+| FILE-10 | Work as `$EDITOR`: open the given file, and exit when the user quits |
+| FILE-11 | Restore the terminal to its normal state on normal exit, panic, `SIGHUP`, `SIGTERM` and `SIGINT` |
+| FILE-12 | Close a tab (`Ctrl+W`) and quit (`Ctrl+Q`), applying FILE-5 to each modified buffer |
+| FILE-13 | One buffer per file, identified by its resolved path: opening a file again goes to its existing tab, and renaming or deleting it in the tree updates that tab without losing unsaved text |
+| FILE-14 | Save All, also offered when quitting with several modified buffers |
 
 **Saving.** Write to a temporary file in the same folder, flush it to disk, then rename it over the original. Follow symbolic links to the real file, and keep its permissions.
 
@@ -111,28 +110,25 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 
 ### 4.2 Editing
 
-| ID | Requirement | Priority |
-|---|---|---|
-| EDIT-1 | Modeless insertion, deletion and selection by keyboard and mouse | Must |
-| EDIT-2 | Undo and redo, grouped into sensible steps, kept after saving; both restore the cursors and selections (`Ctrl+Z`, `Ctrl+Y`) | Must |
-| EDIT-3 | Cut, copy and paste through the system clipboard (`Ctrl+X`, `Ctrl+C`, `Ctrl+V`); a paste is one undo step | Must |
-| EDIT-4 | Multiple cursors: `Ctrl+D` for the next match, `Alt+Up` and `Alt+Down` to add one above or below. Typing, deleting, moving, selecting and the clipboard act at every cursor; each such edit is one undo step; cursors that meet are merged; `Esc` returns to one cursor. Copy joins the selections with newlines. If the text was copied from the same number of cursors, paste gives each cursor its own piece; otherwise every cursor gets all of it | Must |
-| EDIT-5 | Tabs for open files, with a marker for modified ones | Must |
-| EDIT-6 | Line numbers, current-line highlight, optional soft wrap | Must |
-| EDIT-7 | Automatic indentation; tabs or spaces, detected per file | Must |
-| EDIT-8 | Syntax highlighting that never blocks typing | Must |
-| EDIT-9 | Unicode-correct cursor movement, and correct column widths for wide characters and emoji | Must |
-| EDIT-10 | Command palette (`Ctrl+P`; typing `>` first selects commands once EDIT-11 is present), and go to line (`Ctrl+G`) | Must |
-| EDIT-11 | Fuzzy file open within the project (`Ctrl+P`) | Should |
-| EDIT-12 | Move, duplicate, and comment or uncomment lines | Should |
-| EDIT-13 | Column selection, bracket matching | Should |
-| EDIT-14 | Move by character, word, line and page, and to the start or end of the line or file; the same keys with `Shift` select, and `Alt+Shift+Left` and `Alt+Shift+Right` also select by word; Select All (`Ctrl+A`) | Must |
-| EDIT-15 | Scroll to keep the cursor visible, including sideways when soft wrap is off | Must |
-| EDIT-16 | Switch tabs from the keyboard (`Alt+Left`, `Alt+Right`) | Must |
-| EDIT-17 | Move between editor, tree, preview and search results (`F9`); `Esc` does the first that applies: close a prompt or bar, return to the editor, return to one cursor | Must |
-| EDIT-18 | Status bar with file name, modified marker, line and column, encoding, and messages | Must |
-| EDIT-19 | Show control characters as visible symbols, and never send them to the terminal; this applies to file names, search results and the preview too | Must |
-| EDIT-20 | A command that redraws the whole screen | Must |
+| ID | Requirement |
+|---|---|
+| EDIT-1 | Modeless insertion, deletion and selection by keyboard and mouse |
+| EDIT-2 | Undo and redo, grouped into sensible steps, kept after saving; both restore the cursors and selections (`Ctrl+Z`, `Ctrl+Y`) |
+| EDIT-3 | Cut, copy and paste through the system clipboard (`Ctrl+X`, `Ctrl+C`, `Ctrl+V`); a paste is one undo step |
+| EDIT-4 | Multiple cursors: `Ctrl+D` for the next match, `Alt+Up` and `Alt+Down` to add one above or below. Typing, deleting, moving, selecting and the clipboard act at every cursor; each such edit is one undo step; cursors that meet are merged; `Esc` returns to one cursor. Copy joins the selections with newlines. If the text was copied from the same number of cursors, paste gives each cursor its own piece; otherwise every cursor gets all of it |
+| EDIT-5 | Tabs for open files, with a marker for modified ones |
+| EDIT-6 | Line numbers, current-line highlight, soft wrap that can be turned on or off |
+| EDIT-7 | Automatic indentation; tabs or spaces, detected per file |
+| EDIT-8 | Syntax highlighting that never blocks typing |
+| EDIT-9 | Unicode-correct cursor movement, and correct column widths for wide characters and emoji |
+| EDIT-10 | Command palette (`Ctrl+P`), and go to line (`Ctrl+G`) |
+| EDIT-11 | Move by character, word, line and page, and to the start or end of the line or file; the same keys with `Shift` select, and `Alt+Shift+Left` and `Alt+Shift+Right` also select by word; Select All (`Ctrl+A`) |
+| EDIT-12 | Scroll to keep the cursor visible, including sideways when soft wrap is off |
+| EDIT-13 | Switch tabs from the keyboard (`Alt+Left`, `Alt+Right`) |
+| EDIT-14 | Move between editor, tree, preview and search results (`F9`); `Esc` does the first that applies: close a prompt or bar, return to the editor, return to one cursor |
+| EDIT-15 | Status bar with file name, modified marker, line and column, encoding, and messages |
+| EDIT-16 | Show control characters as visible symbols, and never send them to the terminal; this applies to file names, search results and the preview too |
+| EDIT-17 | A command that redraws the whole screen |
 
 **Clipboard.** Copying always sets the editor's internal clipboard. In a local session it also sets the desktop clipboard, and the copied text must remain available after the editor exits. Over SSH it sends the text with the OSC 52 terminal sequence. Terminals do not confirm this, and GNOME Terminal and tmux's default settings ignore it, so the status bar says "copy sent to terminal" without claiming success. The documentation explains the tmux setting. To paste from the desktop over SSH, use the terminal's own paste command.
 
@@ -140,27 +136,25 @@ Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YA
 
 ### 4.3 Find and replace in a file
 
-| ID | Requirement | Priority |
-|---|---|---|
-| FIND-1 | Find bar (`Ctrl+F`) with results highlighted while typing | Must |
-| FIND-2 | Next and previous match (`F3`, `Shift+F3`), with a match count | Must |
-| FIND-3 | Options for case, whole word and regular expression; a pattern matches within a single line | Must |
-| FIND-4 | Replace one or all (`Ctrl+R`); Replace All is one undo step | Must |
-| FIND-5 | Capture groups in regular-expression replacements | Must |
-| FIND-6 | An invalid expression shows an error in the find bar | Must |
-| FIND-7 | Limit find and replace to the selection | Should |
+| ID | Requirement |
+|---|---|
+| FIND-1 | Find bar (`Ctrl+F`) with results highlighted while typing |
+| FIND-2 | Next and previous match (`F3`, `Shift+F3`), with a match count |
+| FIND-3 | Options for case, whole word and regular expression; a pattern matches within a single line |
+| FIND-4 | Replace one or all (`Ctrl+R`); Replace All is one undo step |
+| FIND-5 | Capture groups in regular-expression replacements |
+| FIND-6 | An invalid expression shows an error in the find bar |
 
 ### 4.4 Find and replace in a project
 
-| ID | Requirement | Priority |
-|---|---|---|
-| PROJ-1 | Search all project files (`F7`), with the options in FIND-3 | Must |
-| PROJ-2 | Show results as they arrive, grouped by file; selecting one opens that line | Must |
-| PROJ-3 | Cancel a running search; a new search replaces the old one | Must |
-| PROJ-4 | Skip binary files and, by default, files ignored by Git | Must |
-| PROJ-5 | Search the unsaved contents of open buffers, not the version on disk; report files that are not UTF-8 or UTF-16 as possibly incomplete | Must |
-| PROJ-6 | Preview replacements, and exclude individual matches or files | Must |
-| PROJ-7 | Include and exclude filters by file pattern | Should |
+| ID | Requirement |
+|---|---|
+| PROJ-1 | Search all project files (`F7`), with the options in FIND-3 |
+| PROJ-2 | Show results as they arrive, grouped by file; selecting one opens that line |
+| PROJ-3 | Cancel a running search; a new search replaces the old one |
+| PROJ-4 | Skip binary files and files ignored by Git |
+| PROJ-5 | Search the unsaved contents of open buffers, not the version on disk; report files that are not UTF-8 or UTF-16 as possibly incomplete |
+| PROJ-6 | Preview replacements, and exclude individual matches or files |
 
 **Replacing across files is the riskiest operation in v0.1**, so it follows these rules:
 
@@ -176,32 +170,28 @@ There is no single undo across unopened files in v0.1, and the confirmation says
 
 ### 4.5 Project tree
 
-| ID | Requirement | Priority |
-|---|---|---|
-| TREE-1 | Open a folder as a project and show it in a side panel | Must |
-| TREE-2 | Expand and collapse folders, reading their contents only when needed | Must |
-| TREE-3 | Open files from the tree by mouse or keyboard | Must |
-| TREE-4 | Create, rename and delete files and folders; create and rename never replace an existing item; delete goes to the system trash | Must |
-| TREE-5 | Reflect changes made outside the editor, automatically where the filesystem reports them, and through a refresh command | Must |
-| TREE-6 | Toggle the panel (`F6`) | Must |
-| TREE-7 | Show or hide hidden and ignored files | Should |
-| TREE-8 | Resize the panel | Should |
+| ID | Requirement |
+|---|---|
+| TREE-1 | Open a folder as a project and show it in a side panel |
+| TREE-2 | Expand and collapse folders, reading their contents only when needed |
+| TREE-3 | Open files from the tree by mouse or keyboard |
+| TREE-4 | Create, rename and delete files and folders; create and rename never replace an existing item; delete goes to the system trash |
+| TREE-5 | Reflect changes made outside the editor, automatically where the filesystem reports them, and through a refresh command |
+| TREE-6 | Toggle the panel (`F6`) |
 
 Create and rename use an operation that fails if the target exists, rather than checking first.
 
-If the trash is unavailable, permanent deletion needs a separate confirmation. The tree must not loop on symbolic links that point back to a parent folder. v0.1 supports one project folder per window.
+If the trash is unavailable, permanent deletion needs a separate confirmation. The tree shows all files, including hidden and ignored ones. It must not loop on symbolic links that point back to a parent folder. v0.1 supports one project folder per window.
 
 ### 4.6 Markdown preview
 
-| ID | Requirement | Priority |
-|---|---|---|
-| MD-1 | Toggle a preview beside the source (`F8`), or in place of it when the window is narrow | Must |
-| MD-2 | Render the supported elements listed below | Must |
-| MD-3 | Update the preview while typing without slowing the editor | Must |
-| MD-4 | Highlight fenced code blocks | Should |
-| MD-5 | Open web links in the browser and relative file links in the editor; show the address when no browser is available | Must |
-| MD-6 | Show a placeholder for every unsupported element | Must |
-| MD-7 | Keep source and preview scroll positions in step | Should |
+| ID | Requirement |
+|---|---|
+| MD-1 | Toggle a preview beside the source (`F8`), or in place of it when the window is narrow |
+| MD-2 | Render the supported elements listed below |
+| MD-3 | Update the preview while typing without slowing the editor |
+| MD-4 | Open web links in the browser and relative file links in the editor; show the address when no browser is available |
+| MD-5 | Show a placeholder for every unsupported element |
 
 **Supported elements**
 
@@ -211,7 +201,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 | Bold, italic, strikethrough | Terminal text styles; colour where a style is unavailable |
 | Lists and task lists | Indented, with bullets, numbers or checkboxes |
 | Block quotes | Vertical bar in the margin |
-| Inline and fenced code | Distinct background; syntax highlighting is optional (MD-4) |
+| Inline and fenced code | Distinct background |
 | Tables | Box-drawing borders, with cell text wrapped to fit |
 | Links | Underlined; the address appears in the status bar when selected |
 | Horizontal rules | Full-width line |
@@ -233,24 +223,21 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 
 ### 4.7 Configuration
 
-| ID | Requirement | Priority |
-|---|---|---|
-| CONF-1 | Settings, key bindings and colour themes are TOML files under `~/.config/glyphed/`, edited in the editor itself and applied on save | Must |
-| CONF-2 | An invalid file produces an error message, and the last valid settings stay in use | Must |
-| CONF-3 | One light and one dark theme are included | Must |
+| ID | Requirement |
+|---|---|
+| CONF-1 | Settings, key bindings and colour themes are TOML files under `~/.config/glyphed/`, edited in the editor itself and applied on save |
+| CONF-2 | An invalid file produces an error message, and the last valid settings stay in use |
+| CONF-3 | One light and one dark theme are included |
 
 ### 4.8 Keyboard and mouse
 
-| ID | Requirement | Priority |
-|---|---|---|
-| KEY-1 | Every action with a default shortcut has at least one that works in all the test terminals | Must |
-| KEY-2 | Every action is in the command palette, so none depends on a shortcut that a terminal might intercept | Must |
-| KEY-3 | Sublime's own shortcuts are added as alternatives where the terminal can send them | Should |
-| KEY-4 | The mouse can place the cursor, select text, scroll, switch tabs and use the tree; every mouse action has a keyboard equivalent | Must |
+| ID | Requirement |
+|---|---|
+| KEY-1 | Every action with a default shortcut has at least one that works in all the test terminals |
+| KEY-2 | Every action is in the command palette, so none depends on a shortcut that a terminal might intercept |
+| KEY-3 | The mouse can place the cursor, select text, scroll, switch tabs and use the tree; every mouse action has a keyboard equivalent |
 
-Many terminals cannot distinguish `Ctrl+Shift+P` from `Ctrl+P`, treat `Ctrl+H` as Backspace and `Ctrl+M` as Enter, or keep some shortcuts for themselves. This is why some defaults differ from Sublime Text. For example, kitty uses `Ctrl+Shift+Left` and `Ctrl+Shift+Right` for its own tabs, so selecting by word has a second shortcut (EDIT-14).
-
-KEY-3 relies on the kitty keyboard protocol. It is expected to work in kitty and Alacritty outside tmux, but not in GNOME Terminal.
+Many terminals cannot distinguish `Ctrl+Shift+P` from `Ctrl+P`, treat `Ctrl+H` as Backspace and `Ctrl+M` as Enter, or keep some shortcuts for themselves. This is why some defaults differ from Sublime Text. For example, kitty uses `Ctrl+Shift+Left` and `Ctrl+Shift+Right` for its own tabs, so selecting by word has a second shortcut (EDIT-11).
 
 Holding `Shift` usually bypasses the editor's mouse handling and uses the terminal's own selection.
 
@@ -274,7 +261,7 @@ The terminal adds its own delay, which the editor cannot control. Only changed c
 
 Highlighting and Markdown preview may switch off for files over 10 MB or with very long lines, with a status bar message. Typing must still meet the key press target. Files over the supported size are refused with a message.
 
-The first screen never waits for the terminal to answer a query, such as whether it supports extended keys. Some terminals do not reply, and `crossterm` can wait up to 2 seconds.
+The first screen never waits for the terminal to answer a query, such as which features it supports. Some terminals do not reply, and `crossterm` can wait up to 2 seconds.
 
 **Safety and privacy.** Our own crates forbid `unsafe` code, except in small, documented modules where a platform requires it. The editor collects no telemetry and makes no network requests.
 
@@ -307,7 +294,7 @@ Text is stored in a rope, a tree structure that keeps edits fast at any file siz
 
 ### 6.2 Interface toolkit
 
-**Recommendation:** `ratatui` for layout and drawing, with `crossterm` for terminal input and output. `ratatui` is widely used, sends only changed cells, and supplies basic building blocks such as lists, tables and scrollbars. `crossterm` supports the kitty keyboard protocol, mouse input and bracketed paste.
+**Recommendation:** `ratatui` for layout and drawing, with `crossterm` for terminal input and output. `ratatui` is widely used, sends only changed cells, and supplies basic building blocks such as lists, tables and scrollbars. `crossterm` supports mouse input and bracketed paste.
 
 We write the editing area, tree, input fields and Markdown preview ourselves. Existing text-area widgets are not designed for multiple cursors, large files or incremental highlighting.
 
@@ -326,7 +313,7 @@ Versions are the latest stable releases on crates.io on 2026-12-27, except where
 | Terminal input and output | `crossterm` | 0.29.0 | `ratatui` 0.30 accepts 0.28 or 0.29 |
 | Character boundaries and widths | `unicode-segmentation`, `unicode-width` | 1.14.0, 0.2.3 | |
 | Highlighting | `tree-sitter` | 0.27.3 | Updates incrementally after each edit |
-| Markdown | `pulldown-cmark` | 0.13.6 | Reports source positions, which MD-7 needs |
+| Markdown | `pulldown-cmark` | 0.13.6 |  |
 | Search | `grep-searcher`, `grep-regex`, `ignore` | 0.1.18, 0.1.15, 0.4.35 | The libraries behind ripgrep; `grep-regex` also serves in-file search |
 | File watching | `notify` | 9.0.1 | |
 | System trash | `trash` | 5.4.2 | For TREE-4 |
@@ -400,7 +387,7 @@ v0.1 prepares for this through versioned edits and tested UTF-8 to UTF-16 conver
 
 ### Acceptance criteria for v0.1
 
-1. Every Must requirement is implemented and has a test or a written manual check.
+1. Every requirement is implemented and has a test or a written manual check.
 2. The section 5 targets, as confirmed at M0, are met on the reference machine.
 3. No known defect can lose or corrupt user data.
 4. The editor has been used for its own development for two weeks.
@@ -410,9 +397,9 @@ v0.1 prepares for this through versioned edits and tested UTF-8 to UTF-16 conver
 | Risk | Effect | Response |
 |---|---|---|
 | Terminals differ in keys, colours and mouse support | Shortcuts or display break for some users | Requirements in section 4.8; test in each listed terminal |
-| The editor and terminal disagree on a character's width | Misplaced cursor or damaged display | Test wide characters and emoji; redraw command (EDIT-20) |
+| The editor and terminal disagree on a character's width | Misplaced cursor or damaged display | Test wide characters and emoji; redraw command (EDIT-17) |
 | Clipboard access fails over SSH or tmux | Copy appears to do nothing | Always set the internal clipboard; never claim that an SSH copy succeeded |
-| The terminal closes with unsaved work | Lost edits | Recovery copies (FILE-9) are a Must |
+| The terminal closes with unsaved work | Lost edits | Recovery copies (FILE-9) |
 | The preview shows too little of image-heavy documents | Preview is less useful | Informative placeholders that name the image and its path |
 | Scope grows towards a full IDE | v0.1 never ships | Section 3 exclusions; new features go to later versions |
 
