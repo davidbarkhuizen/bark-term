@@ -95,7 +95,7 @@ Shortcuts shown are defaults and can be changed. Section 4.8 explains how they w
 | EDIT-1 | Modeless insertion, deletion and selection by keyboard and mouse | Must |
 | EDIT-2 | Undo and redo, grouped into sensible steps, kept after saving | Must |
 | EDIT-3 | Cut, copy and paste through the system clipboard; a paste is one undo step | Must |
-| EDIT-4 | Multiple cursors: `Ctrl+D` for the next match, `Alt+Up` and `Alt+Down` to add one above or below | Must |
+| EDIT-4 | Multiple cursors: `Ctrl+D` for the next match, `Alt+Up` and `Alt+Down` to add one above or below. Typing, deleting, moving, selecting and the clipboard act at every cursor; each such edit is one undo step; cursors that meet are merged; `Esc` returns to one cursor | Must |
 | EDIT-5 | Tabs for open files, with a marker for modified ones | Must |
 | EDIT-6 | Line numbers, current-line highlight, optional soft wrap | Must |
 | EDIT-7 | Automatic indentation; tabs or spaces, detected per file | Must |
@@ -369,6 +369,7 @@ v0.1 prepares for this through versioned edits and tested UTF-8 to UTF-16 conver
 | Name | glyphed |
 | Interface | Terminal application, not graphical |
 | Unsupported Markdown | Shown as placeholders |
+| Multiple cursors | Included in v0.1 |
 | Linter integration | Dropped |
 | Platform | Linux only |
 | Licence | MIT |
