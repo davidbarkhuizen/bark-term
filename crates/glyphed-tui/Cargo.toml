@@ -18,3 +18,5 @@ unicode-width = "0.2.3"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 glyphed-core = { path = "../glyphed-core" }
 glyphed-syntax = { path = "../glyphed-syntax" }
+rustix = { version = "1.1", features = ["event", "stdio"] }
+signal-hook = "0.4.6"

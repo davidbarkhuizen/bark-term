@@ -3,6 +3,7 @@
 mod check;
 mod clipboard;
 mod editor;
+mod input;
 mod terminal;
 mod view;
 
