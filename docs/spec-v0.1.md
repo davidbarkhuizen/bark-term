@@ -68,17 +68,19 @@ Shortcuts shown are defaults and can be changed. Section 4.8 explains how they w
 | ID | Requirement | Priority |
 |---|---|---|
 | FILE-1 | Create an untitled buffer (`Ctrl+N`) | Must |
-| FILE-2 | Open a file by path prompt with completion (`Ctrl+O`), command line, or project tree | Must |
+| FILE-2 | Open a file by path prompt with completion (`Ctrl+O`), command line, or project tree. On the command line, a folder opens as a project, and a path that does not exist opens an empty buffer that is created on save | Must |
 | FILE-3 | Save (`Ctrl+S`); an untitled buffer goes to Save As | Must |
 | FILE-4 | Save As (`Alt+S`), by path prompt, confirming before replacing an existing file | Must |
 | FILE-5 | Ask to save, discard or cancel when closing a modified buffer | Must |
 | FILE-6 | A failed save leaves the original file intact, keeps the buffer modified, and shows the error | Must |
-| FILE-7 | Detect changes made by other programs: reload if the buffer is unmodified, otherwise ask | Must |
+| FILE-7 | Detect changes made by other programs: reload if the buffer is unmodified, otherwise ask. Check again just before saving, because file watching can miss changes | Must |
 | FILE-8 | Preserve encoding, byte-order mark, line endings and final newline unless the user changes them | Must |
 | FILE-9 | Keep recovery copies of modified buffers, and offer them after a crash, a closed terminal or a lost connection | Must |
 | FILE-10 | Reopen the previous session's project and tabs | Should |
 | FILE-11 | Work as `$EDITOR`: open the given file, and exit when the user quits | Must |
 | FILE-12 | Restore the terminal to its normal state on every exit, including a crash | Must |
+| FILE-13 | Close a tab (`Ctrl+W`) and quit (`Ctrl+Q`), applying FILE-5 to each modified buffer | Must |
+| FILE-14 | One buffer per file: opening a file again goes to its existing tab, and renaming or deleting it in the tree updates that tab without losing unsaved text | Must |
 
 **Saving.** Write to a temporary file in the same folder, flush it to disk, then rename it over the original. Follow symbolic links to the real file, and keep its permissions. A rename breaks hard links and can lose ownership or extended attributes. Where these cannot be preserved, or the folder is not writable, write in place after making a recovery copy.
 
@@ -103,6 +105,12 @@ Shortcuts shown are defaults and can be changed. Section 4.8 explains how they w
 | EDIT-11 | Fuzzy file open within the project (`Ctrl+P`) | Must |
 | EDIT-12 | Move, duplicate, and comment or uncomment lines | Should |
 | EDIT-13 | Column selection, bracket matching | Should |
+| EDIT-14 | Move by character, word, line and page, and to the start or end of the line or file; the same keys with `Shift` select; Select All (`Ctrl+A`) | Must |
+| EDIT-15 | Scroll to keep the cursor visible, including sideways when soft wrap is off | Must |
+| EDIT-16 | Switch tabs from the keyboard (`Alt+Left`, `Alt+Right`) | Must |
+| EDIT-17 | Move between editor, tree, preview and search results (`F9`); `Esc` closes a prompt and returns to the editor | Must |
+| EDIT-18 | Status bar with file name, modified marker, line and column, encoding, and messages | Must |
+| EDIT-19 | Show control characters as visible symbols, and never send them to the terminal; this applies to file names, search results and the preview too | Must |
 
 **Clipboard.** In a local session, the editor uses the desktop clipboard directly. Over SSH, it copies with the OSC 52 terminal sequence, which some terminals block, and pastes through the terminal's own paste command. If neither works, copy and paste still work inside the editor, and the status bar says so.
 
@@ -151,7 +159,7 @@ There is no single undo across unopened files in v0.1, and the confirmation says
 | TREE-3 | Open files from the tree by mouse or keyboard | Must |
 | TREE-4 | Create, rename and delete files and folders; delete goes to the system trash | Must |
 | TREE-5 | Reflect changes made outside the editor | Must |
-| TREE-6 | Toggle the panel (`Ctrl+B`) and resize it | Must |
+| TREE-6 | Toggle the panel (`F6`) and resize it | Must |
 | TREE-7 | Show or hide hidden and ignored files | Should |
 
 If the trash is unavailable, permanent deletion needs a separate confirmation. The tree must not loop on symbolic links that point back to a parent folder. v0.1 supports one project folder per window.
