@@ -64,6 +64,7 @@ pub enum Command {
     StopSearch,
     CloseResults,
     NextPanel,
+    TogglePreview,
     ToggleTree,
     RefreshTree,
     TreeNewFile,
@@ -95,6 +96,22 @@ impl Command {
                 | Self::Move(_)
                 | Self::Select(_)
         )
+    }
+}
+
+impl Command {
+    /// Shows or uses the text of the document.
+    pub fn needs_text(self) -> bool {
+        self.is_for_text()
+            || matches!(
+                self,
+                Self::Find
+                    | Self::Replace
+                    | Self::FindNext
+                    | Self::FindPrevious
+                    | Self::ReplaceAll
+                    | Self::GoToLine
+            )
     }
 }
 
@@ -212,6 +229,12 @@ pub const COMMANDS: &[Entry] = &[
         "close-results",
         "Close Project Search Results",
         &[],
+    ),
+    entry(
+        C::TogglePreview,
+        "toggle-preview",
+        "Show or Hide Markdown Preview",
+        &["f8"],
     ),
     entry(C::NextPanel, "next-panel", "Move to Next Panel", &["f9"]),
     entry(

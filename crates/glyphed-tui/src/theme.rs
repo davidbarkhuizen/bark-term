@@ -18,6 +18,8 @@ pub struct Theme {
     pub current_tab: Style,
     /// The chosen row of a list.
     pub chosen: Style,
+    /// Code in the Markdown preview.
+    pub code: Style,
     kinds: Option<[u8; 11]>,
 }
 
@@ -42,6 +44,7 @@ impl Theme {
         bar: Style::new().add_modifier(Modifier::REVERSED),
         current_tab: Style::new().add_modifier(Modifier::BOLD),
         chosen: Style::new().add_modifier(Modifier::REVERSED),
+        code: Style::new().fg(Color::White).bg(Color::DarkGray),
         kinds: None,
     };
 
@@ -55,6 +58,7 @@ impl Theme {
         bar: on(250, 238),
         current_tab: on(255, 234).add_modifier(Modifier::BOLD),
         chosen: on(255, 24),
+        code: bg(237),
         kinds: Some([244, 180, 252, 117, 117, 176, 117, 152, 150, 252, 222]),
     };
 
@@ -68,6 +72,7 @@ impl Theme {
         bar: on(237, 252),
         current_tab: on(232, 231).add_modifier(Modifier::BOLD),
         chosen: on(232, 153),
+        code: bg(254),
         kinds: Some([243, 130, 235, 25, 25, 90, 25, 24, 28, 235, 94]),
     };
 

@@ -8,6 +8,7 @@ use glyphed_project::{Contents, Details, Fingerprint};
 use glyphed_syntax::{Highlights, Language, Request};
 use glyphed_tui::{View, printable};
 
+use crate::app::Preview;
 use crate::disk::Id;
 
 /// Unsaved text is copied this long after the last edit...
@@ -44,6 +45,7 @@ pub struct Document {
     pub crlf: bool,
     pub indent: Indent,
 
+    pub preview: Option<Preview>,
     pub colours: Highlights,
     pub painter: Option<Sender<Request>>,
     /// The version and bytes that colours were last requested for.
@@ -81,6 +83,7 @@ impl Document {
             bom: false,
             crlf: false,
             indent,
+            preview: None,
             colours: Highlights::default(),
             painter: None,
             asked: None,

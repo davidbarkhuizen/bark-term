@@ -1,0 +1,1 @@
+`commonmark-spec.txt` is version 0.31.2 of the [CommonMark specification](https://spec.commonmark.org/0.31.2/) by John MacFarlane, unchanged, licensed under [CC-BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The tests use its examples. It is not part of the program.

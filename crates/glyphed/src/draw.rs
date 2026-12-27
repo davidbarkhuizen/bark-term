@@ -11,7 +11,7 @@ use glyphed_project::LineMatch;
 use glyphed_project::tree::Kind;
 use glyphed_tui::ratatui::style::Modifier;
 
-use crate::app::{Focus, Results, Row, Tree};
+use crate::app::{Focus, Results, Row, Tree, split};
 use crate::document::Document;
 use crate::prompt::{FindBar, Prompt};
 
@@ -42,6 +42,9 @@ pub struct Places {
     pub tab_row: u16,
     pub tabs: Vec<(Range<u16>, usize)>,
     pub tree: Rect,
+    /// The text and its preview together.
+    pub text: Rect,
+    pub preview: Option<Rect>,
     pub results: Rect,
 }
 
@@ -101,6 +104,13 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
     }
 
     let document = &mut scene.documents[scene.current];
+    places.text = text;
+    let focused = scene.focus == Focus::Preview;
+    let (source, beside) = match document.preview {
+        Some(_) => split(text, focused),
+        None => (Some(text), None),
+    };
+    let text = source.unwrap_or(text);
     document
         .view
         .follow(&document.buffer, text, document.follow);
@@ -114,13 +124,41 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
     if scene.focus != Focus::Editor {
         cursor = None;
     }
+    let mut link = None;
+    if let Some(preview) = &mut document.preview {
+        if !focused {
+            preview.follow(document.view.top_line());
+        }
+        if let Some(mut area) = beside {
+            if source.is_some() {
+                let style = if focused { theme.text } else { theme.dim };
+                for y in area.top()..area.bottom() {
+                    screen.set_string(area.x, y, "│ ", style);
+                }
+                area.x += 2;
+                area.width -= 2;
+            }
+            preview.area = area;
+            preview.keep_inside();
+            let chosen = preview.link.filter(|_| focused);
+            preview.sheet.draw(screen, area, preview.top, chosen, theme);
+            places.preview = Some(area);
+            link = preview.address().filter(|_| focused).map(printable);
+        }
+    }
     let above = Rect {
         y: area.y + 1.min(area.height),
         height: area.height.saturating_sub(2),
         ..area
     };
     match scene.prompt {
-        None => fill(screen, bottom, &status(document, scene.notice), theme.bar),
+        None => {
+            let text = match link {
+                Some(link) if scene.notice.is_empty() => format!(" link: {link}"),
+                _ => status(document, scene.notice),
+            };
+            fill(screen, bottom, &text, theme.bar);
+        }
         Some(Prompt::Find(bar)) => {
             cursor = draw_find(
                 screen,

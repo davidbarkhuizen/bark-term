@@ -4,6 +4,7 @@
 //! any part of a file can be coloured without holding a tree of all of it.
 
 mod cache;
+pub mod markdown;
 mod rules;
 mod scan;
 

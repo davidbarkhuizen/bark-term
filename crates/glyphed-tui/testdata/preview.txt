@@ -1,0 +1,72 @@
+[unsupported: metadata]
+
+Heading 1
+
+Heading 2
+
+Heading 3
+
+Heading 4
+
+Heading 5
+
+Heading 6
+
+Some bold, italic, struck and inline code,
+with a link, long enough to wrap.
+A line break, and tags within a line. Wide:
+日本語 text.
+
+• one
+• two, which is long enough that it has to
+  continue on another row
+  • inside
+
+    second paragraph
+[x] done
+[ ] not done
+
+ 9. nine
+10. ten
+
+│ A quote that is long enough to continue on
+│ another row.
+│
+│ │ Inside a quote.
+│ │
+│ │ • with a list
+
+fn main() {
+    let long = "a line of code that does not
+ fit in the width";
+}
+
+indented code
+
+┌─────────────────────────┬────────┬───────┐
+│ Left                    │ Centre │ Right │
+├─────────────────────────┼────────┼───────┤
+│ a                       │   b    │     c │
+├─────────────────────────┼────────┼───────┤
+│ a longer cell that has  │  bold  │ 1,000 │
+│ to wrap                 │        │       │
+└─────────────────────────┴────────┴───────┘
+
+────────────────────────────────────────────
+
+[image: A cat (cat.png)]
+
+[diagram: mermaid]
+
+[math]
+
+Inline [math] and [image: (dog.png)] too.
+
+[html]
+
+A note[unsupported: footnote].
+
+[unsupported: footnote]
+
+Not **closed and [not](a link are ordinary
+text.

@@ -131,6 +131,10 @@ impl View {
         }
     }
 
+    pub fn top_line(&self) -> usize {
+        self.top
+    }
+
     pub fn scroll(&mut self, buffer: &Buffer, rows: isize) {
         let mut top = self.top_row(buffer);
         if rows < 0 {
@@ -499,7 +503,7 @@ fn segment(buffer: &Buffer, line_start: usize, pos: usize) -> usize {
 }
 
 /// How one character appears. Never contains a control character.
-fn shown(grapheme: &str) -> String {
+pub(crate) fn shown(grapheme: &str) -> String {
     if grapheme.width() > 0 && !grapheme.contains(char::is_control) {
         return grapheme.to_owned();
     }

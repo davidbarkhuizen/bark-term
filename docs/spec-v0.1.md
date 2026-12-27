@@ -185,7 +185,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 |---|---|
 | MD-1 | Toggle a preview beside the source (`F8`), or in place of it when the window is narrow |
 | MD-2 | Render the supported elements listed below |
-| MD-3 | Update the preview while typing without slowing the editor |
+| MD-3 | Update the preview while typing without slowing the editor; it scrolls with the source |
 | MD-4 | Open web links in the browser and relative file links in the editor; show the address when no browser is available |
 | MD-5 | Show a placeholder for every unsupported element |
 
@@ -199,7 +199,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 | Block quotes | Vertical bar in the margin |
 | Inline and fenced code | Distinct background |
 | Tables | Box-drawing borders, with cell text wrapped to fit |
-| Links | Underlined; the address appears in the status bar when selected |
+| Links | Underlined; `Tab` selects the next one, `Enter` opens it, and the address appears in the status bar when selected |
 | Horizontal rules | Full-width line |
 
 **Placeholders.** Anything else is replaced by a short, dimmed label that says what was left out:

@@ -2,7 +2,7 @@
 
 A lightweight, fast text editor for the Linux terminal, written in Rust. It works like a desktop editor: type to insert, `Shift` and the arrows to select, `Ctrl+S` to save.
 
-Status: in development. Everything in the specification works except the Markdown preview, which is still to come.
+Status: in development. Everything in the specification works.
 
 ```
 cargo install --path crates/glyphed
@@ -30,7 +30,8 @@ It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux,
 | `Alt+C`, `Alt+W`, `Alt+R` | Find with matching case, whole words, or a regular expression |
 | `F7` | Find in the project. **Replace in Project** is in the palette |
 | `F6` | Show or hide the project tree |
-| `F9` | Move between the text, the tree and the search results |
+| `F8` | Show or hide the Markdown preview |
+| `F9` | Move between the text, the tree, the preview and the search results |
 
 Holding `Shift` while using the mouse gives you the terminal's own selection.
 
@@ -39,6 +40,12 @@ Holding `Shift` while using the mouse gives you the terminal's own selection.
 In the tree, `Enter` opens a file or folder and `Delete` moves it to the trash. New files, new folders and renaming are in the palette, under **Project Tree**.
 
 Project search covers the files that Git would track, and uses the unsaved text of open files. When replacing, every change is shown first; `Space` leaves out a match or a file. Files that are open are changed but not saved, so you can undo. Other files are saved at once and cannot be undone.
+
+## Markdown preview
+
+`F8` shows the preview beside the text, or in place of it if the window is narrow. It follows the text as you type and scroll. Press `F9` to move to it, then `Tab` to choose a link and `Enter` to open it. Web links open in the browser; over SSH, their address is shown instead.
+
+Images, diagrams, mathematics and HTML blocks appear as labels such as `[image: A cat (cat.png)]`.
 
 ## Settings
 
