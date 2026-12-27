@@ -101,7 +101,7 @@ impl Results {
         title += if !self.finished {
             ", searching"
         } else if self.cut_short {
-            ", stopped: too many to list"
+            ", stopped early"
         } else {
             ""
         };
@@ -131,6 +131,9 @@ impl App {
             return;
         };
         if self.find.pattern.is_empty() {
+            return;
+        }
+        if self.is_replacing() {
             return;
         }
         // The bar shows what is wrong with an invalid pattern.
@@ -202,9 +205,17 @@ impl App {
         }
     }
 
-    pub(super) fn close_results(&mut self) {
-        if self.results.as_ref().is_some_and(|r| r.waiting > 0) {
+    /// Whether files are being changed. Their report must not be lost.
+    pub(super) fn is_replacing(&mut self) -> bool {
+        let replacing = self.results.as_ref().is_some_and(|r| r.waiting > 0);
+        if replacing {
             self.notice = "still replacing".into();
+        }
+        replacing
+    }
+
+    pub(super) fn close_results(&mut self) {
+        if self.is_replacing() {
             return;
         }
         self.stop_search();
@@ -393,11 +404,24 @@ impl App {
         let (number, query) = (results.number, Arc::clone(&results.query));
         let mut on_disk = Vec::new();
         let mut open = Vec::new();
+        let mut skipped = Vec::new();
         for file in &results.files {
             if file.excluded.len() == file.found.matches.len() {
                 continue;
             }
-            match file.found.open {
+            // It may have been opened since the search.
+            let same = |d: &&crate::document::Document| d.path.as_ref() == Some(&file.found.path);
+            let now = self.documents.iter().find(same);
+            let place = match (file.found.open, now) {
+                (None, Some(d)) if d.modified() || !d.print.same_text(&file.found.print) => {
+                    let why = "changed since the search".to_owned();
+                    skipped.push((file.found.path.clone(), why));
+                    continue;
+                }
+                (None, Some(d)) => Some((d.id, d.buffer.version())),
+                (place, _) => place,
+            };
+            match place {
                 Some((id, version)) => open.push((id, version, file)),
                 None => on_disk.push(Replace {
                     path: file.found.path.clone(),
@@ -406,7 +430,6 @@ impl App {
                 }),
             }
         }
-        let mut skipped = Vec::new();
         let mut waiting = 0;
         for (id, version, file) in open {
             let same = |d: &crate::document::Document| d.id == id;
@@ -502,5 +525,11 @@ impl App {
         results.outcome = Some(lines);
         results.chosen = 0;
         results.top = 0;
+        if failed.is_empty() && skipped.is_empty() {
+            // Quitting may have waited for this.
+            self.advance();
+        } else {
+            self.flow = None;
+        }
     }
 }

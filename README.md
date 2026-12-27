@@ -2,7 +2,7 @@
 
 A lightweight, fast text editor for the Linux terminal, written in Rust. It works like a desktop editor: type to insert, `Shift` and the arrows to select, `Ctrl+S` to save.
 
-Status: in development. Everything in the specification works.
+Status: every feature in the [specification](docs/spec-v0.1.md) works. Version 0.1 is not released yet: we are still [checking it](docs/checks.md) in daily use.
 
 ```
 cargo install --path crates/glyphed
@@ -69,3 +69,7 @@ To paste from your desktop, use the terminal's own paste command.
 
 - [Specification](docs/spec-v0.1.md)
 - [Prototype results](docs/m0-results.md)
+
+## Development
+
+`cargo test --workspace` runs the tests, `tools/measure.py` measures speed and memory, and `tools/package.py` builds a release archive. A program built on Ubuntu 24.04 needs glibc 2.39 or newer.
