@@ -71,8 +71,8 @@ Made with `cargo run --release -- --check`, which asks for each default shortcut
 |---|---|---|---|---|---|
 | Ptyxis 50.1 | 58 of 58 | Works | Works; line ends arrive as CR | 6 of 8 agree | Works |
 | Ptyxis 50.1, over SSH to the same machine | 58 of 58 | Works | Works; line ends arrive as CR | 6 of 8 agree | Not copied, as expected: Ptyxis ignores OSC 52 |
-| tmux 3.6a in VTE 0.84, default settings | 58 of 58 | Works | Works; line ends arrive as CR | 8 of 8 agree | Not tested |
+| tmux in Ptyxis 50.1 | 58 of 58 | Works | Works; line ends arrive as CR | 8 of 8 agree | Not confirmed |
 
-The Ptyxis checks were made by hand. The tmux check was automated: real tmux ran inside VTE, the library that Ptyxis uses, with the key codes that VTE sends.
+All three checks were made by hand.
 
 Neither SSH nor tmux was tested with network delay beyond the split-shortcut test in finding 2.
