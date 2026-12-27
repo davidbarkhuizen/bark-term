@@ -243,7 +243,7 @@ These are starting targets, not measurements. Milestone M0 records the reference
 | Measure | Target |
 |---|---|
 | Start to an editable screen, run locally | under 50 ms |
-| Key press to screen update written to the terminal, 95th percentile, in a highlighted 10 MB file with one cursor | under 16 ms |
+| Key press to screen update written to the terminal, 95th percentile, in a highlighted 2 MB file and in a plain 10 MB file, with one cursor | under 16 ms |
 | Open a 10 MB file | under 200 ms |
 | Memory with one small file open | under 50 MB |
 | Largest supported file | 100 MB, using under 3 times the file's size in memory just after opening |
@@ -254,7 +254,7 @@ These are starting targets, not measurements. Milestone M0 records the reference
 
 The terminal adds its own delay, which the editor cannot control. Only changed cells are sent, which keeps the editor responsive over SSH.
 
-Highlighting and Markdown preview may switch off for files over 10 MB or with very long lines, with a status bar message. Typing must still meet the key press target, except in lines longer than a limit set in M0. Files over the supported size are refused with a message.
+Highlighting and Markdown preview may switch off for files over 2 MB or with very long lines, with a status bar message. Highlighting needs about 40 times the file's size in memory ([measured in M0](m0-results.md)). Typing must still meet the key press target, except in lines longer than a limit set in M0. Files over the supported size are refused with a message.
 
 The first screen never waits for the terminal to answer a query, such as which features it supports. Some terminals do not reply, and `crossterm` can wait up to 2 seconds.
 
