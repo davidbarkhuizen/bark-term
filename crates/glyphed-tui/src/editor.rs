@@ -29,10 +29,7 @@ pub fn edit(name: &str, rope: Rope, language: Option<Language>) -> io::Result<()
         buffer: Buffer::new(rope),
         view: View::default(),
         clipboard: Clipboard::default(),
-        colours: Highlights {
-            version: 0,
-            spans: Vec::new(),
-        },
+        colours: Highlights::default(),
         painter: None,
         asked: None,
         notice: "prototype: saving is disabled. Ctrl+Q quits".into(),
@@ -119,9 +116,14 @@ impl Editor {
             1 => String::new(),
             n => format!("  {n} cursors"),
         };
+        let long = if self.colours.long_line {
+            "  long line: no colours"
+        } else {
+            ""
+        };
         let modified = if self.buffer.version() > 0 { " *" } else { "" };
         format!(
-            " {}{modified}  {}:{}{cursors}  {}",
+            " {}{modified}  {}:{}{cursors}{long}  {}",
             self.name,
             line + 1,
             column + 1,

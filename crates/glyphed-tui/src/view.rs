@@ -220,11 +220,14 @@ fn style(kind: Kind) -> Style {
     match kind {
         Kind::Comment => style.dark_gray().italic(),
         Kind::Constant => style.light_magenta(),
+        Kind::Emphasis => style.italic(),
         Kind::Function => style.light_blue(),
         Kind::Heading => style.light_blue().bold(),
         Kind::Keyword => style.magenta(),
+        Kind::Link => style.light_blue().underlined(),
         Kind::Property => style.cyan(),
         Kind::String => style.green(),
+        Kind::Strong => style.bold(),
         Kind::Type => style.yellow(),
     }
 }
@@ -259,18 +262,11 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    fn none() -> Highlights {
-        Highlights {
-            version: 0,
-            spans: vec![],
-        }
-    }
-
     fn draw(buffer: &Buffer, view: &mut View) -> Terminal<TestBackend> {
         let mut terminal = Terminal::new(TestBackend::new(24, 4)).unwrap();
         view.follow(buffer, Rect::new(0, 0, 24, 4), true);
         terminal
-            .draw(|f| view.draw(f, buffer, &none(), "status"))
+            .draw(|f| view.draw(f, buffer, &Highlights::default(), "status"))
             .unwrap();
         terminal
     }

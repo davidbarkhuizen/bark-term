@@ -128,6 +128,7 @@ def files(folder):
         "small.rs": lambda: source[:20_000],
         "10mb.rs": lambda: repeat(source, 10 * MB),
         "100mb.txt": lambda: repeat(log, 100 * MB),
+        "100mb.rs": lambda: repeat(source, 100 * MB),
         "10mb-line.json": lambda: "[" + ",".join([item] * (10 * MB // (len(item) + 1))) + "]",
     }
     paths = {}
@@ -182,6 +183,20 @@ def main():
         before = s.cpu()
         time.sleep(2)
         show(f"processor when idle, {name}", f"{(s.cpu() - before) / 2:.1%}")
+        s.close()
+
+    for name in ["10mb.rs", "100mb.rs"]:
+        s = Session(paths[name])
+        s.settle(0.2)
+        start = time.perf_counter()
+        s.send(b"\x1b[1;5F")
+        s.settle(0.2)
+        show(f"jump to the end, coloured, {name}", f"{(time.perf_counter() - start - 0.2) * 1000:.0f} ms, {s.memory():.0f} MB")
+        s.send(b"\x1b[1;5H/*")
+        start = time.perf_counter()
+        s.send(b"\x1b[1;5F")
+        s.settle(0.2)
+        show(f"same, after opening a comment at the top, {name}", f"{(time.perf_counter() - start - 0.2) * 1000:.0f} ms")
         s.close()
 
     for pattern in ["item 77777 ", r"item \d+7 na.ve", "[a-z]+"]:

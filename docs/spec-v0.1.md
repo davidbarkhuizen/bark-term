@@ -23,6 +23,7 @@ The owner's decisions are recorded in [section 10](#10-decisions).
 | Create, load, edit, save, save as | Section 4.1, including protection against data loss |
 | Text-mode based | Runs in a terminal |
 | Like Sublime Text, not Vim | Modeless editing, familiar shortcuts, multiple cursors, command palette |
+| Sublime as a reference | One reference among several small, fast editors, not a model to copy |
 | Find, and find and replace, in file and project folder | Sections 4.3 and 4.4 |
 | Project tree panel | Section 4.5 |
 | Markdown rendering | Drawn in the terminal, with placeholders for unsupported content (section 4.6) |
@@ -253,18 +254,18 @@ These are starting targets, not measurements. Milestone M0 records the reference
 | Measure | Target |
 |---|---|
 | Start to an editable screen, run locally | under 50 ms |
-| Key press to screen update written to the terminal, 95th percentile, in a highlighted 2 MB file and in a plain 10 MB file, with one cursor | under 16 ms |
+| Key press to screen update written to the terminal, 95th percentile, in a highlighted 10 MB file with one cursor | under 16 ms |
 | Open a 10 MB file | under 200 ms |
 | Memory with one small file open | under 50 MB |
 | Largest supported file | 100 MB, using under 3 times the file's size in memory just after opening |
 | Longest supported line | 10 MB on a single line, editable but exempt from the key press target |
 | Complete project search, 10,000 source files totalling 100 MB, already in the disk cache | under 500 ms |
 | CPU use when idle | about 0%; redraw only on change |
-| Release binary | under 25 MB, mostly highlighting grammars |
+| Release binary | under 10 MB |
 
 The terminal adds its own delay, which the editor cannot control. Only changed cells are sent, which keeps the editor responsive over SSH.
 
-Highlighting and Markdown preview may switch off for files over 2 MB or with very long lines, with a status bar message. Highlighting needs about 40 times the file's size in memory ([measured in M0](m0-results.md)). Typing must still meet the key press target, except in lines longer than a limit set in M0. Files over the supported size are refused with a message.
+Highlighting works at every supported file size, but lines over 100 KB are left uncoloured and the status bar says so. Markdown preview may switch off for files over 10 MB, with a status bar message. Typing must still meet the key press target, except in lines longer than a limit set in M0. Files over the supported size are refused with a message.
 
 The first screen never waits for the terminal to answer a query, such as which features it supports. Some terminals do not reply, and `crossterm` can wait up to 2 seconds.
 
@@ -309,7 +310,15 @@ We write the editing area, tree, input fields and Markdown preview ourselves. Ex
 
 **Decision:** glyphed parses terminal input itself, which solves both problems. `crossterm` is still used for output and for switching terminal modes.
 
-### 6.3 Candidate dependencies
+### 6.3 Highlighting
+
+glyphed highlights with its own scanner, which reads one line at a time. All it carries from one line to the next is a small state, such as "inside a block comment", and it saves that state every 64 lines. To colour the screen it starts from the nearest saved state. After an edit it rescans only until the state matches what was saved before. Scintilla, Lite XL and micro work in a similar way.
+
+M0 first tried `tree-sitter`, which builds a syntax tree of the whole file. That took about 40 times the file's size in memory, for detail that v0.1 does not use. `syntect` needs little memory but was too slow ([measurements](m0-results.md)).
+
+The cost is that glyphed maintains its own language rules, and colours do not depend on the deeper structure of the code.
+
+### 6.4 Candidate dependencies
 
 Versions are the latest stable releases on crates.io on 2026-12-27, except where noted.
 
@@ -319,7 +328,6 @@ Versions are the latest stable releases on crates.io on 2026-12-27, except where
 | Layout and drawing | `ratatui` | 0.30.2 | |
 | Terminal output and modes | `crossterm` | 0.29.0 | `ratatui` 0.30 accepts 0.28 or 0.29 |
 | Character boundaries and widths | `unicode-segmentation`, `unicode-width` | 1.14.0, 0.2.3 | |
-| Highlighting | `tree-sitter` | 0.27.3 | Updates incrementally after each edit |
 | Markdown | `pulldown-cmark` | 0.13.6 |  |
 | Search | `grep-searcher`, `grep-regex`, `ignore` | 0.1.18, 0.1.15, 0.4.35 | The libraries behind ripgrep; `grep-regex` also serves in-file search |
 | File watching | `notify` | 9.0.1 | |
@@ -365,7 +373,7 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 - copying over SSH, with and without tmux
 - cursor position with wide characters and emoji
 - in-file search speed on a 100 MB file, and editing a 10 MB single-line file
-- size of the program with all the highlighting grammars included
+- size of the program with highlighting for all languages
 
 ### Acceptance criteria for v0.1
 
