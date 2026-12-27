@@ -35,7 +35,7 @@ In-file search of a 100 MB file took 38 ms for plain text with no matches, 158 m
 
 The specification now switches highlighting off above 2 MB instead of 10 MB. The prototype has no limit, so that it can be measured.
 
-**2. `Alt+S` can type an "s" into the text.** When the two bytes of the shortcut arrive 50 ms apart, as they can on a slow connection, `crossterm` reports `Esc` and then "s". This is the problem predicted in section 6.2. Recommendation: parse terminal input ourselves in M1. That also fixes the `Shift+F3` problem.
+**2. `Alt+S` can type an "s" into the text.** When the two bytes of the shortcut arrive 50 ms apart, as they can on a slow connection, `crossterm` reports `Esc` and then "s". This is the problem predicted in section 6.2. Working over SSH is a requirement (SSH-2), so M1 will parse terminal input itself. That also fixes the `Shift+F3` problem.
 
 **3. `ratatui` is suitable.** It met every target with room to spare. No change is needed.
 

@@ -236,6 +236,16 @@ Many terminals cannot distinguish `Ctrl+Shift+P` from `Ctrl+P`, treat `Ctrl+H` a
 
 Holding `Shift` usually bypasses the editor's mouse handling and uses the terminal's own selection.
 
+### 4.9 Working over SSH
+
+glyphed can run on a remote machine, inside an SSH session, with or without tmux.
+
+| ID | Requirement |
+|---|---|
+| SSH-1 | Every requirement in section 4 works over SSH and needs no desktop on the remote machine. Copying to the local desktop and opening web links depend on the user's terminal, as described in the Clipboard paragraph and MD-4 |
+| SSH-2 | A shortcut whose bytes arrive up to 50 ms apart is still recognised, and never types stray text. `Esc` alone takes effect after that wait |
+| SSH-3 | If the connection is lost, unsaved text is kept as a recovery copy (FILE-9) and the program exits |
+
 ## 5. Quality targets
 
 These are starting targets, not measurements. Milestone M0 records the reference machine and confirms or revises them.
@@ -287,7 +297,7 @@ Text is stored in a rope, a tree structure that keeps edits fast at any file siz
 
 ### 6.2 Interface toolkit
 
-**Recommendation:** `ratatui` for layout and drawing, with `crossterm` for terminal input and output. `ratatui` is widely used, sends only changed cells, and supplies basic building blocks such as lists, tables and scrollbars. `crossterm` supports mouse input and bracketed paste.
+**Recommendation:** `ratatui` for layout and drawing, with `crossterm` for terminal output and modes, and our own input parser (see below). `ratatui` is widely used, sends only changed cells, and supplies basic building blocks such as lists, tables and scrollbars. `crossterm` switches on mouse reporting and bracketed paste.
 
 We write the editing area, tree, input fields and Markdown preview ourselves. Existing text-area widgets are not designed for multiple cursors, large files or incremental highlighting.
 
@@ -295,7 +305,9 @@ We write the editing area, tree, input fields and Markdown preview ourselves. Ex
 
 **Known problem: `Shift+F3`.** Several terminals, including GNOME Terminal, send a sequence that `crossterm` 0.29 mistakes for a cursor-position report. No default shortcut uses `F3` with a modifier key.
 
-**Known problem: `Alt` shortcuts over slow connections.** Terminals send `Alt+S` as `Esc` followed by `s`. If the two arrive separately, `crossterm` 0.29 reports an `Esc` key press and then a typed "s". M0 tests this. If it happens in practice, we parse terminal input ourselves and wait briefly after `Esc`.
+**Known problem: `Alt` shortcuts over slow connections.** Terminals send `Alt+S` as `Esc` followed by `s`. If the two arrive separately, `crossterm` 0.29 reports an `Esc` key press and then a typed "s", which breaks SSH-2. M0 reproduced this.
+
+**Decision:** glyphed parses terminal input itself, which solves both problems. `crossterm` is still used for output and for switching terminal modes.
 
 ### 6.3 Candidate dependencies
 
@@ -305,7 +317,7 @@ Versions are the latest stable releases on crates.io on 2026-12-27, except where
 |---|---|---|---|
 | Text storage | `ropey` | 1.6.1 | 2.0 is in beta; stay on 1.x. Turn off its default `unicode_lines` and `cr_lines` features, so lines are counted as ripgrep and compilers count them |
 | Layout and drawing | `ratatui` | 0.30.2 | |
-| Terminal input and output | `crossterm` | 0.29.0 | `ratatui` 0.30 accepts 0.28 or 0.29 |
+| Terminal output and modes | `crossterm` | 0.29.0 | `ratatui` 0.30 accepts 0.28 or 0.29 |
 | Character boundaries and widths | `unicode-segmentation`, `unicode-width` | 1.14.0, 0.2.3 | |
 | Highlighting | `tree-sitter` | 0.27.3 | Updates incrementally after each edit |
 | Markdown | `pulldown-cmark` | 0.13.6 |  |
@@ -330,6 +342,7 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 - **Project replace:** tests that files changed after a search and files that are not UTF-8 are skipped, and that failures are reported.
 - **Markdown:** the CommonMark examples checked against the parsed model, plus stored screen snapshots covering every supported element and every placeholder.
 - **Terminal:** screen snapshots at several sizes; automated runs in a pseudo-terminal that check start-up, resizing and terminal restoration after a crash; a manual shortcut check in each test terminal.
+- **SSH:** automated runs that deliver every shortcut with its bytes 50 ms apart and that hang up during editing (SSH-2, SSH-3); a manual run of the M0 checks over a real SSH connection.
 - **Performance:** automated benchmarks for the section 5 targets, tracked over time.
 - **CI:** formatting, `clippy`, tests and a dependency licence and vulnerability check on every pull request.
 
@@ -338,7 +351,7 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 | Milestone | Outcome | Done when |
 |---|---|---|
 | M0 Prototype | Showing and editing a 10 MB file in the terminal | Toolkit and default shortcuts confirmed in the test terminals; section 5 targets confirmed or revised |
-| M1 Editor | Files, recovery copies, editing, tabs, undo, settings | We can use it to edit its own source |
+| M1 Editor | Terminal input, files, recovery copies, editing, tabs, undo, settings | We can use it to edit its own source |
 | M2 Search and project | In-file find and replace, tree, project search and replace | Sections 4.3 to 4.5 pass |
 | M3 Highlighting and Markdown | Syntax highlighting and preview | EDIT-8 and section 4.6 pass, including every placeholder |
 | M4 Release | Performance work, packaging | Acceptance criteria met |
@@ -381,6 +394,7 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 | Unsupported Markdown | Shown as placeholders |
 | Multiple cursors | Included in v0.1 |
 | Syntax highlighting | Included in v0.1 |
+| Working over SSH | Required |
 | Text encoding | UTF-8 only |
 | Language servers and linter integration | Not included |
 | Platform | Linux only |
