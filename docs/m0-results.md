@@ -1,6 +1,6 @@
 # M0 prototype: results
 
-Status: automated checks done; checks in real terminals still to do.
+Status: automated checks and the GNOME check done; other terminals and SSH still to do.
 
 Reference machine: AMD Ryzen 7 3700U, 5.2 GiB of memory available to Linux, NVMe disk, kernel 7.0, Rust 1.101. Measured on 2026-12-27 with `tools/measure.py`, using files already in the disk cache. Times stop when the program writes its output, so they leave out the terminal's own delay.
 
@@ -41,9 +41,16 @@ The specification now switches highlighting off above 2 MB instead of 10 MB. The
 
 **4. Highlighting Markdown needs two grammars.** The prototype uses only the one for block structure, so bold text and links are not coloured. This belongs in M3.
 
+**5. Flags can leave a stray character on screen.** Run inside GNOME's terminal library (VTE 0.84), the prototype was edited with several kinds of emoji on screen:
+
+- GNOME draws a joined emoji such as 👩‍👩‍👧 6 columns wide and ❤️ 1 column wide, where glyphed expects 2. The rest of the line stays correct.
+- When a line containing a flag moves left by one column, part of the old flag stays on screen until that part of the line is redrawn. The text itself is not affected.
+
+This breaks EDIT-9. M1 will redraw the whole line when it changes and contains such characters, with a test that runs in the same library.
+
 ## Still to check in real terminals
 
-The checker passes in a simulated terminal, with all 58 default shortcuts recognised. Real terminals may keep some for themselves, so run this in GNOME Terminal, kitty, Alacritty and tmux, and once over SSH:
+The checker passes in a simulated terminal, with all 58 default shortcuts recognised. All 58 also work in GNOME's terminal. Others may keep some for themselves, so run this in kitty, Alacritty and tmux, and once over SSH:
 
 ```
 cargo run --release -- --check
@@ -53,7 +60,7 @@ It asks for each shortcut in turn, then checks the mouse, pasting, character wid
 
 | Terminal | Shortcuts | Mouse | Paste | Widths | Clipboard after exit |
 |---|---|---|---|---|---|
-| GNOME Terminal | | | | | |
+| GNOME (VTE 0.84, local) | 58 of 58 | Works | Works; line ends arrive as CR | 6 of 8 agree | Works |
 | kitty | | | | | |
 | Alacritty | | | | | |
 | tmux | | | | | |
