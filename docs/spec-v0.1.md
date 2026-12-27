@@ -333,8 +333,10 @@ Versions are the latest stable releases on crates.io on 2026-12-27, except where
 | File watching | `notify` | 9.0.1 | |
 | System trash | `trash` | 5.4.2 | For TREE-4 |
 | Desktop clipboard | `arboard` | 3.7.0 | Local sessions only, with the `wayland-data-control` feature; OSC 52 is written directly |
-| Renaming without replacing | `rustix` | 1.1.7 | For TREE-4; the standard library's rename overwrites |
+| System calls | `rustix` | 1.1.7 | Renaming without replacing, for TREE-4; file attributes, for FILE-6; waiting for terminal input |
 | Temporary files | `tempfile` | 3.27.0 | |
+| Settings files | `toml` | 1.2.3 | |
+| Signals | `signal-hook` | 0.4.6 | Our own crates forbid the `unsafe` code that handling signals needs |
 
 The minimum Rust version is set at M0; the ripgrep libraries already require 1.96.
 
