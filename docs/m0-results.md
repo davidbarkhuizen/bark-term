@@ -71,7 +71,7 @@ Made with `cargo run --release -- --check`, which asks for each default shortcut
 |---|---|---|---|---|---|
 | Ptyxis 50.1 | 58 of 58 | Works | Works; line ends arrive as CR | 6 of 8 agree | Works |
 | Ptyxis 50.1, over SSH to the same machine | 58 of 58 | Works | Works; line ends arrive as CR | 6 of 8 agree | Not copied, as expected: Ptyxis ignores OSC 52 |
-| tmux in Ptyxis 50.1 | 58 of 58 | Works | Works; line ends arrive as CR | 8 of 8 agree | Not confirmed |
+| tmux in Ptyxis 50.1 | 58 of 58 | Works | Works; line ends arrive as CR | 8 of 8 agree | Works |
 
 All three checks were made by hand.
 
