@@ -23,8 +23,8 @@ fn shortcuts() -> Vec<(KeyModifiers, KeyCode)> {
         .chars()
         .map(|c| (CTRL, KeyCode::Char(c)))
         .collect();
-    keys.extend(['s', 'a', 'c', 'w', 'r'].map(|c| (ALT, KeyCode::Char(c))));
-    keys.extend([2, 3, 6, 7, 8, 9].map(|n| (NONE, KeyCode::F(n))));
+    keys.extend(['s', 'a', 'c', 'w', 'x', 'f', 'r'].map(|c| (ALT, KeyCode::Char(c))));
+    keys.extend([2, 3, 6, 8, 9].map(|n| (NONE, KeyCode::F(n))));
     use KeyCode::{Backspace, Delete, Down, End, Enter, Esc, Home, Left, PageDown, PageUp, Tab};
     use KeyCode::{Right, Up};
     keys.extend([Up, Down, Left, Right].map(|k| (ALT, k)));
