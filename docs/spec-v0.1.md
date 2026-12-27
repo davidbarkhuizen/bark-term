@@ -11,23 +11,21 @@
 
 glyphed is a small, fast text editor for the Linux terminal, written in Rust. It brings the feel of Sublime Text to the console: modeless editing, tabs, a project tree, strong search, multiple cursors, and settings kept in plain text files. It also previews Markdown, using placeholders for anything a terminal cannot show.
 
-v0.1 delivers file handling, editing, find and replace (in a file and across a project), the project tree, syntax highlighting, and Markdown preview. Language servers follow in v0.2, and v0.1 includes only the groundwork they need.
+v0.1 delivers file handling, editing, find and replace (in a file and across a project), the project tree, syntax highlighting, and Markdown preview.
 
-The owner's decisions are recorded in [section 11](#11-decisions).
+The owner's decisions are recorded in [section 10](#10-decisions).
 
 ## 2. Analysis of the brief
 
-| Brief | Interpretation | Release |
-|---|---|---|
-| Rust, for performance and safety | Rust throughout; measurable performance targets (section 5) | v0.1 |
-| Create, load, edit, save, save as | Section 4.1, including protection against data loss | v0.1 |
-| Text-mode based | Runs in a terminal | v0.1 |
-| Like Sublime Text, not Vim | Modeless editing, familiar shortcuts, multiple cursors, command palette | v0.1 |
-| Find, and find and replace, in file and project folder | Sections 4.3 and 4.4 | v0.1 |
-| Project tree panel | Section 4.5 | v0.1 |
-| Markdown rendering | Drawn in the terminal, with placeholders for unsupported content (section 4.6) | v0.1 |
-| Code linting plugins, "ideally" | Dropped by the owner | None |
-| Discuss language-server integration | Discussed in section 7; recommended | v0.2 |
+| Brief | Interpretation |
+|---|---|
+| Rust, for performance and safety | Rust throughout; measurable performance targets (section 5) |
+| Create, load, edit, save, save as | Section 4.1, including protection against data loss |
+| Text-mode based | Runs in a terminal |
+| Like Sublime Text, not Vim | Modeless editing, familiar shortcuts, multiple cursors, command palette |
+| Find, and find and replace, in file and project folder | Sections 4.3 and 4.4 |
+| Project tree panel | Section 4.5 |
+| Markdown rendering | Drawn in the terminal, with placeholders for unsupported content (section 4.6) |
 
 **Running in a terminal** makes the editor simpler, quicker to start and usable over SSH. In return, it gives up:
 
@@ -42,13 +40,12 @@ The owner's decisions are recorded in [section 11](#11-decisions).
 
 **Terminals.** The editor must be fully usable in any terminal that supports UTF-8, 256 colours and xterm-style key and mouse input, including inside tmux and over SSH. It uses 24-bit colour where the terminal offers it. The minimum size is 80 columns by 24 rows; in a smaller window it asks the user to enlarge it. The test terminals are GNOME Terminal, kitty, Alacritty and tmux.
 
-**Not in v0.1:**
+**Out of scope:**
 
 - macOS, Windows, and a graphical version
 - The bare Linux console (without a terminal emulator)
 - Images in the terminal, even where a terminal supports them
-- Language servers (planned: v0.2)
-- Linter integration (not planned)
+- Language servers and linter integration
 - Third-party plugins that run inside the editor
 - Git integration, debugger, integrated terminal
 - Vim emulation
@@ -281,13 +278,11 @@ A Cargo workspace separates editing logic from the interface:
 | `glyphed-tui` | Terminal input, drawing, panels, preview |
 | `glyphed` | The program: configuration, commands and wiring |
 
-The separation also leaves room for a graphical version later, without rewriting the core.
-
 Four rules hold the design together:
 
 1. **The interface thread never waits** for disk, search, parsing or another process. Background work reports back by message.
 2. **Every action is a named command.** Shortcuts and the palette use the same list.
-3. **Every edit is a transaction against a numbered buffer version.** Undo, highlighting, multiple cursors and language servers all rely on this.
+3. **Every edit is a transaction against a numbered buffer version.** Undo, highlighting and multiple cursors all rely on this.
 4. **Background results carry the version they were computed from,** so stale results can be discarded or adjusted.
 
 Text is stored in a rope, a tree structure that keeps edits fast at any file size. Background tasks can take cheap snapshots of it.
@@ -327,34 +322,7 @@ In-file and project search use the same `grep-regex` matcher, so they accept the
 
 The Rust `regex` family guarantees linear-time matching but has no look-around or backreferences, which Sublime Text users may miss. We accept both limits for v0.1.
 
-## 7. Language servers (discussion)
-
-The Language Server Protocol (LSP) lets an editor obtain completion, diagnostics, go to definition, hover text and renaming from a separate program, such as `rust-analyzer`.
-
-**In favour:** one integration covers many languages. Servers run in their own process, so a crash does not take the editor down.
-
-**Costs:**
-
-- Servers can use far more memory than the editor itself, often gigabytes on large projects.
-- Starting, restarting and stopping servers reliably is a substantial piece of work.
-- Servers vary in how they interpret the protocol.
-- LSP positions default to UTF-16 units, while our text is UTF-8, so conversion must be exact.
-
-**Recommendation: adopt LSP in v0.2 as an optional feature.** Servers start only for languages the user enables, and are never downloaded automatically. Editing never waits for a server.
-
-**Security.** Some servers run code from the project they analyse; `rust-analyzer`, for example, runs build scripts. Servers therefore stay off in each project folder until the user trusts it.
-
-| Stage | Features |
-|---|---|
-| First | Document synchronisation, diagnostics, hover, go to definition |
-| Second | Completion, find references, document symbols |
-| Third | Rename, formatting, code actions |
-
-Diagnostics are the errors and warnings that a server reports. The editor would display them, but would not run separate linters.
-
-v0.1 prepares for this through versioned edits and tested UTF-8 to UTF-16 conversion in `glyphed-core`. It contains no LSP code.
-
-## 8. Testing
+## 7. Testing
 
 - **Core:** unit tests, plus property tests that apply random edits and check that undo restores the original text.
 - **Files:** tests for failed saves, permissions, symbolic links, encodings and line endings. FILE-6 is tested by forcing failures at each step, for both ways of saving. Round-trip tests check that files with mixed line endings or invalid bytes are never changed silently.
@@ -365,7 +333,7 @@ v0.1 prepares for this through versioned edits and tested UTF-8 to UTF-16 conver
 - **Performance:** automated benchmarks for the section 5 targets, tracked over time.
 - **CI:** formatting, `clippy`, tests and a dependency licence and vulnerability check on every pull request.
 
-## 9. Milestones
+## 8. Milestones
 
 | Milestone | Outcome | Done when |
 |---|---|---|
@@ -392,7 +360,7 @@ v0.1 prepares for this through versioned edits and tested UTF-8 to UTF-16 conver
 3. No known defect can lose or corrupt user data.
 4. The editor has been used for its own development for two weeks.
 
-## 10. Risks
+## 9. Risks
 
 | Risk | Effect | Response |
 |---|---|---|
@@ -401,9 +369,9 @@ v0.1 prepares for this through versioned edits and tested UTF-8 to UTF-16 conver
 | Clipboard access fails over SSH or tmux | Copy appears to do nothing | Always set the internal clipboard; never claim that an SSH copy succeeded |
 | The terminal closes with unsaved work | Lost edits | Recovery copies (FILE-9) |
 | The preview shows too little of image-heavy documents | Preview is less useful | Informative placeholders that name the image and its path |
-| Scope grows towards a full IDE | v0.1 never ships | Section 3 exclusions; new features go to later versions |
+| Scope grows towards a full IDE | v0.1 never ships | Anything outside section 4 is refused |
 
-## 11. Decisions
+## 10. Decisions
 
 | Decision | Choice |
 |---|---|
@@ -411,7 +379,7 @@ v0.1 prepares for this through versioned edits and tested UTF-8 to UTF-16 conver
 | Interface | Terminal application, not graphical |
 | Unsupported Markdown | Shown as placeholders |
 | Multiple cursors | Included in v0.1 |
-| Linter integration | Dropped |
+| Language servers and linter integration | Not included |
 | Platform | Linux only |
 | Licence | MIT |
 
