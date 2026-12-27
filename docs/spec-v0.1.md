@@ -5,6 +5,7 @@
 | Status | Draft for review |
 | Date | 2026-12-27 |
 | Owner | David Barkhuizen |
+| Licence | MIT |
 
 ## 1. Summary
 
@@ -36,10 +37,11 @@ Markdown preview supports this reading, because a terminal cannot reliably show 
 
 ## 3. Scope
 
-**Platforms.** Linux (Wayland and X11) is the primary platform for v0.1. The code should stay portable, and CI should build for macOS and Windows, but neither is a supported v0.1 release.
+**Platforms.** v0.1 supports Linux only, on Wayland and X11.
 
 **Not in v0.1:**
 
+- macOS and Windows
 - Linting and language servers (planned: v0.2 and v0.3)
 - Third-party plugins that run inside the editor
 - Git integration, debugger, integrated terminal
@@ -331,9 +333,9 @@ v0.1 prepares for this through versioned edits and tested UTF-8 to UTF-16 conver
 | # | Question | Assumed in this draft |
 |---|---|---|
 | 1 | Is this a graphical application like Sublime Text, or one that runs in a terminal? | Graphical |
-| 2 | Is Linux alone enough for v0.1? | Yes; macOS and Windows build in CI only |
-| 3 | Can linting wait for v0.2? | Yes |
-| 4 | Which licence should the public repository use? | None chosen; `MIT OR Apache-2.0` recommended, as is usual for Rust |
-| 5 | Is `text-editor` the final name? It is hard to search for and likely to clash with other packages | Working title |
+| 2 | Can linting wait for v0.2? | Yes |
+| 3 | Is `text-editor` the final name? It is hard to search for and likely to clash with other packages | Working title |
 
-Question 1 should be settled before M0 starts, and question 4 before accepting outside contributions.
+Question 1 should be settled before M0 starts.
+
+**Decided:** the licence is MIT, and v0.1 supports Linux only.
