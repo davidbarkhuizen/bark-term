@@ -45,9 +45,11 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | Replacing across files | `replaces_safely_and_reports`, `text_that_changed_after_the_search_is_not_replaced`, `a_file_opened_after_the_search_is_replaced_in_its_tab`, `a_file_opened_and_edited_after_the_search_is_skipped`, `quitting_waits_until_every_file_is_replaced` | |
 | TREE-1, TREE-2, TREE-6 | `the_tree_opens_folders_and_files` | |
 | TREE-3 | `the_tree_opens_folders_and_files`, `the_mouse_uses_the_tree_and_the_results` | |
-| TREE-4 | `files_and_folders_are_created_and_renamed_with_their_tabs`, `a_file_in_a_linked_folder_is_not_renamed_or_deleted_while_it_is_saved`, `nothing_is_ever_replaced`, `deleting_in_the_tree_uses_the_trash`, `lists_folders_first_and_recognises_loops` | |
+| TREE-4 | `files_and_folders_are_created_and_renamed_with_their_tabs`, `a_file_in_a_linked_folder_is_not_renamed_or_deleted_while_it_is_saved`, `nothing_is_ever_replaced`, `nothing_is_moved_to_another_disk`, `deleting_in_the_tree_uses_the_trash`, `lists_folders_first_and_recognises_loops` | |
 | TREE-5 | `the_tree_opens_folders_and_files` | 5 |
 | TREE-7 | `a_right_click_opens_a_menu_for_what_was_clicked`, `a_click_outside_the_menu_only_closes_it`, `the_menu_fits_wherever_the_click_was`, `a_menu_never_acts_on_another_file` | 9 |
+| TREE-8 | `a_file_is_dragged_to_a_folder_with_its_tab`, `a_folder_is_moved_with_the_tabs_inside_it`, `drops_that_cannot_be_done_say_why`, `a_drag_that_is_cancelled_does_nothing`, `selecting_text_and_dragging_in_the_tree_stay_apart`, `a_drag_scrolls_a_long_list`, `moving_works_through_links` | 10, 11 |
+| TREE-9 | `the_move_command_asks_for_a_folder`, `moving_works_through_links` | |
 | MD-1, MD-3 | `a_preview_beside_the_source_follows_edits`, `a_preview_in_a_narrow_window_replaces_the_source`, `a_preview_scrolls_with_the_source_and_by_itself` | |
 | MD-2, MD-5 | `the_page_looks_as_stored`, `styles`, `commonmark_examples` | |
 | MD-4 | `links_open_files_beside_the_document`, `web_links_open_in_the_browser_or_show_their_address` | 6 |
@@ -55,7 +57,7 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | CONF-3 | `each_theme_colours_the_screen` | 3 |
 | KEY-1 | `everything_at_once` | 7 |
 | KEY-2 | `names_and_default_keys_are_unique` | |
-| KEY-3 | `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs`, `the_mouse_uses_the_tree_and_the_results` | |
+| KEY-3 | `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs`, `the_mouse_uses_the_tree_and_the_results`, `the_move_command_asks_for_a_folder` | |
 | SSH-1 | | 8 |
 | SSH-2 | `shortcuts_in_pieces_never_type_text`, `whole_and_split_input_mean_the_same` | |
 | SSH-3 | `losing_the_terminal_keeps_the_text` | |
@@ -89,3 +91,5 @@ Do these in Ptyxis, and again in tmux.
 7. Run `bark-term --check` and press every key that it lists.
 8. Over SSH, repeat checks 4 and 7, and open a web link. Its address is shown.
 9. Right-click a folder in the project pane, and create a folder with the menu. The terminal's own menu does not appear.
+10. Drag a file in the project pane to another folder, and press `m`. The file is in that folder, and its tab still works.
+11. In tmux with two panes, begin to drag a file, release over the other pane, and move back. Nothing moves, and nothing is asked.

@@ -1333,18 +1333,15 @@ fn long_lines_wrap_or_scroll_sideways() {
 #[test]
 fn the_mouse_uses_the_tree_and_the_results() {
     let mut run = project(&[("sub/a.txt", "one\none")]);
-    let click = |run: &mut Run, column, row| {
-        run.screen();
-        run.event(Event::Mouse(MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column,
-            row,
-            modifiers: KeyModifiers::NONE,
-        }));
-    };
-    click(&mut run, 3, 1);
+    run.mouse(LEFT, 3, 1);
+    // Nothing happens until the button is released.
+    run.app.refresh_tree();
+    assert_eq!(run.tree(), ["sub"]);
+    run.mouse(UP, 3, 1);
     run.tree_shows(&["sub", "  a.txt"]);
-    click(&mut run, 5, 2);
+    run.mouse(LEFT, 5, 2);
+    assert!(run.app.wait.is_none());
+    run.mouse(UP, 5, 2);
     run.until("open", |app| app.documents[0].path.is_some());
     run.press("alt+f");
     run.typed("one");
@@ -1355,7 +1352,7 @@ fn the_mouse_uses_the_tree_and_the_results() {
         .iter()
         .position(|row| row.contains("2: one"))
         .unwrap();
-    click(&mut run, 40, row as u16);
+    run.mouse(LEFT, 40, row as u16);
     run.until("arrive", |app| app.focus == Focus::Editor);
     assert_eq!((run.selected().as_str(), run.head()), ("one", 7));
 }
@@ -1401,6 +1398,8 @@ fn the_find_bar_changes_between_file_and_project() {
 
 const RIGHT: MouseEventKind = MouseEventKind::Down(MouseButton::Right);
 const LEFT: MouseEventKind = MouseEventKind::Down(MouseButton::Left);
+const DRAG: MouseEventKind = MouseEventKind::Drag(MouseButton::Left);
+const UP: MouseEventKind = MouseEventKind::Up(MouseButton::Left);
 
 impl Run {
     /// Draws, so that places are up to date, and then uses the mouse.
@@ -1443,7 +1442,10 @@ fn a_right_click_opens_a_menu_for_what_was_clicked() {
     let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
     run.app.focus = Focus::Editor;
     run.mouse(RIGHT, 5, 1);
-    assert_eq!(run.menu(), ["New File", "New Folder", "Rename", "Delete"]);
+    assert_eq!(
+        run.menu(),
+        ["New File", "New Folder", "Rename", "Move", "Delete"]
+    );
     assert_eq!(run.app.focus, Focus::Tree);
     let screen = run.screen();
     assert!(screen[1].starts_with(">▸ sub"), "{screen:?}");
@@ -1504,7 +1506,7 @@ fn a_click_outside_the_menu_only_closes_it() {
     run.mouse(MouseEventKind::ScrollDown, 3, 1);
     run.mouse(MouseEventKind::Up(MouseButton::Right), 3, 1);
     run.event(Event::Paste("pasted".into()));
-    assert_eq!(run.menu().len(), 4);
+    assert_eq!(run.menu().len(), 5);
     // Another right-click in the pane moves it.
     run.mouse(RIGHT, 2, 1);
     let Some(Prompt::Menu(menu)) = &run.app.prompt else {
@@ -1525,13 +1527,13 @@ fn the_menu_fits_wherever_the_click_was() {
                 panic!("closed");
             };
             menu.at = at;
-            menu.chosen = 3;
+            menu.chosen = 4;
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| run.app.draw(frame)).unwrap();
             let place = run.app.places.menu.as_ref().unwrap();
             assert!(place.area.right() <= width && place.area.bottom() <= height);
             if height == 24 {
-                assert_eq!((place.area.width, place.area.height), (14, 6));
+                assert_eq!((place.area.width, place.area.height), (14, 7));
                 assert!(place.area.y > 0 && place.area.bottom() < height);
             }
             if height >= 5 {
@@ -1560,4 +1562,338 @@ fn a_menu_never_acts_on_another_file() {
     run.tree_shows(&["a.txt", "b.txt", "c.txt"]);
     run.pick("Delete");
     assert!(run.question().contains("c.txt"), "{}", run.question());
+}
+
+// ---- moving in the tree ----
+
+impl Run {
+    /// Presses on one row of the tree, and drags to another place.
+    fn drag(&mut self, from: u16, column: u16, row: u16) {
+        self.mouse(LEFT, 5, from);
+        self.mouse(DRAG, column, row);
+    }
+
+    fn status(&mut self) -> String {
+        self.screen()[11].clone()
+    }
+
+    /// Runs the Move command on a row, and types a folder.
+    #[track_caller]
+    fn move_to(&mut self, row: usize, folder: &str) {
+        self.app.tree.as_mut().unwrap().chosen = row;
+        self.app.run_command(Command::TreeMove);
+        let Some(Prompt::Move(_, path)) = &mut self.app.prompt else {
+            panic!("did not ask");
+        };
+        path.field.set(folder);
+        self.press("enter");
+    }
+
+    fn chosen(&self) -> &str {
+        let tree = self.app.tree.as_ref().unwrap();
+        &tree.rows[tree.chosen].name
+    }
+
+    fn drags(&self) -> bool {
+        self.app.tree.as_ref().unwrap().drag.is_some()
+    }
+
+    #[track_caller]
+    fn notices(&mut self, wanted: &str) {
+        self.until(wanted, |app| app.notice.contains(wanted));
+    }
+}
+
+#[test]
+fn a_file_is_dragged_to_a_folder_with_its_tab() {
+    let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+    run.mouse(LEFT, 5, 2);
+    run.mouse(UP, 5, 2);
+    run.until("open", |app| app.documents[0].path.is_some());
+    run.typed("unsaved ");
+    run.drag(2, 5, 1);
+    let screen = run.screen();
+    assert!(screen[1].starts_with("+▸ sub"), "{screen:?}");
+    assert!(screen[2].starts_with(">  a.txt"), "{screen:?}");
+    assert!(screen[11].ends_with("move a.txt to sub"), "{screen:?}");
+    run.mouse(UP, 5, 1);
+    assert_eq!(run.question(), "Move a.txt to sub?");
+    assert!(run.path("project/a.txt").exists());
+    run.typed("m");
+    run.notices("moved a.txt to sub");
+    let now = run.path("project/sub/a.txt");
+    assert_eq!(run.app.document().path, Some(now));
+    // The folder stays closed, and is chosen instead.
+    run.tree_shows(&["sub"]);
+    assert_eq!(run.chosen(), "sub");
+    run.save();
+    assert_eq!(run.file("project/sub/a.txt"), "unsaved a");
+    assert!(!run.path("project/a.txt").exists());
+
+    // Opening the folder later must not change the choice.
+    run.app.focus = Focus::Tree;
+    run.press("enter");
+    run.tree_shows(&["sub", "  a.txt", "  b.txt"]);
+    assert_eq!(run.chosen(), "sub");
+    // To the project folder, by way of the empty space.
+    run.drag(3, 5, 8);
+    assert!(run.status().ends_with("move b.txt to the project folder"));
+    run.mouse(UP, 5, 8);
+    assert_eq!(run.question(), "Move sub/b.txt to the project folder?");
+    run.typed("m");
+    run.tree_shows(&["sub", "  a.txt", "b.txt"]);
+    assert_eq!(run.chosen(), "b.txt");
+    // Onto a file means the folder that holds it.
+    run.drag(3, 5, 2);
+    run.mouse(UP, 5, 2);
+    assert_eq!(run.question(), "Move b.txt to sub?");
+    run.press("esc");
+    assert_eq!(run.file("project/b.txt"), "b");
+}
+
+#[test]
+fn a_folder_is_moved_with_the_tabs_inside_it() {
+    let mut run = project(&[("one/deep/a.txt", "a"), ("two/b.txt", "b")]);
+    run.press("enter");
+    run.tree_shows(&["one", "  deep", "two"]);
+    run.app
+        .open(run.folder.path().join("project/one/deep/a.txt"), false);
+    run.until("open", |app| app.documents[0].path.is_some());
+    run.typed("unsaved ");
+    run.drag(2, 5, 3);
+    run.mouse(UP, 5, 3);
+    assert_eq!(run.question(), "Move one/deep to two?");
+    run.typed("m");
+    run.notices("moved deep to two");
+    run.tree_shows(&["one", "two"]);
+    run.save();
+    assert_eq!(run.file("project/two/deep/a.txt"), "unsaved a");
+    assert!(!run.path("project/one/deep").exists());
+}
+
+#[test]
+fn drops_that_cannot_be_done_say_why() {
+    let mut run = project(&[("a.txt", "a"), ("sub/deep/b.txt", "b")]);
+    std::os::unix::fs::symlink("..", run.path("project/sub/up")).unwrap();
+    run.press("enter");
+    run.tree_shows(&["sub", "  deep", "  up", "a.txt"]);
+    for (from, to, why) in [
+        (4, 8, "a.txt is already in the project folder"),
+        (2, 1, "deep is already in sub"),
+        (1, 2, "a folder cannot be moved into itself"),
+        (4, 3, "this link leads back to a folder above it"),
+    ] {
+        run.drag(from, 5, to);
+        assert!(run.status().ends_with(why), "{:?}", run.status());
+        assert!(!run.screen().iter().any(|row| row.starts_with('+')));
+        run.mouse(UP, 5, to);
+        assert!(run.app.prompt.is_none());
+        assert_eq!(run.app.notice, why);
+    }
+    run.app.documents[0].path = Some(run.path("project/a.txt"));
+    run.app.documents[0].saving = Some(0);
+    run.drag(4, 5, 1);
+    run.mouse(UP, 5, 1);
+    assert!(run.app.notice.starts_with("still saving"));
+    run.app.documents[0].saving = None;
+
+    // The folder goes before its listing is brought up to date.
+    run.drag(4, 5, 2);
+    fs::remove_dir_all(run.path("project/sub/deep")).unwrap();
+    run.mouse(UP, 5, 2);
+    assert!(run.app.notice.ends_with("is no longer there"));
+    assert_eq!(run.file("project/a.txt"), "a");
+}
+
+#[test]
+fn a_drag_that_is_cancelled_does_nothing() {
+    let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+    // Back to where it began, or outside the list.
+    for (column, row) in [(5, 2), (50, 2), (5, 0), (5, 11)] {
+        run.drag(2, 5, 1);
+        run.mouse(DRAG, column, row);
+        assert!(run.status().ends_with("release here to cancel the move"));
+        run.mouse(UP, column, row);
+        assert!(run.app.prompt.is_none() && run.app.wait.is_none());
+        assert!(!run.drags());
+        assert_eq!(run.app.notice, "not moved");
+    }
+    // tmux does not report a release over another pane.
+    run.drag(2, 5, 1);
+    run.mouse(MouseEventKind::Moved, 5, 1);
+    assert!(!run.drags());
+    run.mouse(UP, 5, 1);
+    assert!(run.app.prompt.is_none());
+    // A new press begins again.
+    run.drag(2, 5, 1);
+    run.mouse(LEFT, 5, 2);
+    run.mouse(UP, 5, 1);
+    assert_eq!(run.question(), "Move a.txt to sub?");
+    run.press("esc");
+    run.drag(2, 5, 1);
+    run.mouse(RIGHT, 5, 1);
+    assert!(!run.drags() && !run.menu().is_empty());
+    run.press("esc");
+    // A key does nothing else.
+    for key in ["esc", "delete", "ctrl+n"] {
+        run.drag(2, 5, 1);
+        run.press(key);
+        assert!(!run.drags() && run.app.prompt.is_none(), "{key}");
+        assert_eq!((run.app.documents.len(), run.app.focus), (1, Focus::Tree));
+    }
+    // A question that appears, or the item going.
+    run.drag(2, 5, 1);
+    run.app.ask("Really?".into(), Vec::new());
+    run.app.handle(Message::Input(Input::Resized));
+    assert!(!run.drags());
+    run.press("esc");
+    run.drag(2, 5, 1);
+    fs::remove_file(run.path("project/a.txt")).unwrap();
+    run.tree_shows(&["sub"]);
+    assert!(!run.drags());
+    assert_eq!(run.tree(), ["sub"]);
+}
+
+#[test]
+fn selecting_text_and_dragging_in_the_tree_stay_apart() {
+    let mut run = project(&[("a.txt", "some text"), ("sub/b.txt", "b")]);
+    run.mouse(LEFT, 5, 2);
+    run.mouse(UP, 5, 2);
+    run.until("open", |app| app.documents[0].path.is_some());
+    // A drag that begins in the text selects, also over the tree.
+    run.mouse(LEFT, 32, 1);
+    run.mouse(DRAG, 5, 1);
+    assert!(!run.drags());
+    run.mouse(UP, 5, 1);
+    assert!(run.app.prompt.is_none());
+    let selected = run.selected();
+    assert!(!selected.is_empty());
+    // One that begins in the tree does not.
+    run.drag(2, 40, 1);
+    run.mouse(UP, 40, 1);
+    assert_eq!(run.selected(), selected);
+}
+
+#[test]
+fn a_drag_scrolls_a_long_list() {
+    let names: Vec<String> = (10..40).map(|n| format!("{n}.txt")).collect();
+    let mut files: Vec<_> = names.iter().map(|name| (name.as_str(), "")).collect();
+    files.push(("sub/x", ""));
+    let mut run = project(&files);
+    // Rows 1 to 10 show the tree.
+    run.drag(3, 5, 10);
+    let top = |app: &App| app.tree.as_ref().unwrap().top;
+    assert_eq!(top(&run.app), 0);
+    assert!(run.app.deadline().is_some());
+    run.until("scroll", |app| top(app) == 3);
+    run.screen();
+    // Drawing does not scroll back, and the choice is the same.
+    assert_eq!((top(&run.app), run.chosen()), (3, "11.txt"));
+    run.mouse(DRAG, 5, 5);
+    assert!(run.app.tree.as_ref().unwrap().scroll_due().is_none());
+    // The wheel scrolls too, as far as the end.
+    for _ in 0..20 {
+        run.mouse(MouseEventKind::ScrollDown, 5, 5);
+    }
+    assert_eq!((top(&run.app), run.chosen()), (21, "11.txt"));
+    run.mouse(DRAG, 5, 10);
+    assert!(run.app.tree.as_ref().unwrap().scroll_due().is_none());
+    for _ in 0..6 {
+        run.mouse(MouseEventKind::ScrollUp, 5, 5);
+    }
+    run.mouse(DRAG, 5, 1);
+    run.until("scroll back", |app| top(app) == 0);
+    run.mouse(UP, 5, 1);
+    assert_eq!(run.question(), "Move 11.txt to sub?");
+}
+
+#[test]
+fn the_move_command_asks_for_a_folder() {
+    let mut run = project(&[("a.txt", "a"), ("sub/a.txt", "b"), ("sub/deep/x", "")]);
+    fs::write(run.path("project/sub/dull"), "").unwrap();
+    run.app.tree.as_mut().unwrap().chosen = 1;
+    run.app.run_command(Command::TreeMove);
+    let Some(Prompt::Move(_, path)) = &run.app.prompt else {
+        panic!("did not ask");
+    };
+    assert_eq!(path.field.label, "Move a.txt to folder");
+    assert_eq!(path.field.text(), shown_folder(&run.path("project")));
+    // Only folders complete it.
+    run.typed("sub/d");
+    run.press("tab");
+    run.until("complete", |app| {
+        let Some(Prompt::Move(_, path)) = &app.prompt else {
+            return false;
+        };
+        path.field.text().ends_with("/sub/deep/")
+    });
+    run.press("enter");
+    run.notices("moved a.txt to sub/deep");
+    assert_eq!(run.file("project/sub/deep/a.txt"), "a");
+    run.tree_shows(&["sub"]);
+    assert_eq!(run.chosen(), "sub");
+
+    run.press("enter");
+    run.tree_shows(&["sub", "  deep", "  a.txt", "  dull"]);
+    // A name that is taken, with a path that starts at the project folder.
+    run.move_to(2, "sub/deep");
+    run.notices("sub/deep/a.txt already exists");
+    assert_eq!(run.file("project/sub/a.txt"), "b");
+    assert_eq!(run.file("project/sub/deep/a.txt"), "a");
+    for (folder, why) in [
+        ("nowhere", "there is no folder"),
+        ("sub/dull", "there is no folder"),
+        ("..", "is not in the project"),
+        ("", "type a folder"),
+        ("sub", "a.txt is already in sub"),
+    ] {
+        run.app.notice.clear();
+        run.move_to(2, folder);
+        assert!(run.app.notice.contains(why), "{}", run.app.notice);
+    }
+    run.move_to(0, "sub/deep");
+    assert!(run.app.notice.contains("into itself"));
+    // The new row is chosen, as its folder is open.
+    run.move_to(3, "sub/deep/../..");
+    run.tree_shows(&["sub", "  deep", "  a.txt", "dull"]);
+    assert_eq!(run.chosen(), "dull");
+}
+
+#[test]
+fn moving_works_through_links() {
+    let mut run = opened_through_a_link();
+    run.typed("unsaved ");
+    fs::create_dir(run.path("project/real/other")).unwrap();
+    run.tree_shows(&["link", "  other", "  sub", "    a.txt", "real"]);
+    // The same folder by its other name.
+    run.move_to(3, "real/sub");
+    assert!(run.app.notice.contains("is already in"));
+    run.move_to(2, "real/sub");
+    assert!(run.app.notice.contains("into itself"));
+    run.move_to(3, "link/other");
+    let now = run.path("project/real/other/a.txt");
+    run.until("follow", |app| app.documents[0].path.as_ref() == Some(&now));
+    run.save();
+    assert_eq!(run.file("project/real/other/a.txt"), "unsaved a");
+
+    // A drop on a link that leaves the project says where it goes.
+    fs::create_dir(run.path("outside")).unwrap();
+    std::os::unix::fs::symlink("../outside", run.path("project/out")).unwrap();
+    fs::write(run.path("project/b.txt"), "b").unwrap();
+    run.tree_shows(&["link", "  other", "  sub", "out", "real", "b.txt"]);
+    run.drag(6, 5, 4);
+    run.mouse(UP, 5, 4);
+    let outside = shown(&run.path("outside"));
+    assert_eq!(run.question(), format!("Move b.txt to {outside}?"));
+    run.typed("m");
+    run.notices("moved b.txt to");
+    assert_eq!(run.file("outside/b.txt"), "b");
+    // The command stays inside.
+    run.move_to(0, "out");
+    assert!(run.app.notice.contains("is not in the project"));
+    // A link moves by itself.
+    run.move_to(3, "real");
+    run.notices("moved out to real");
+    let link = fs::symlink_metadata(run.path("project/real/out")).unwrap();
+    assert!(link.is_symlink() && run.path("outside/b.txt").exists());
 }

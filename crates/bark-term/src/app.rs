@@ -251,6 +251,8 @@ impl App {
         }
         let found = self.marked();
         let summary = self.find_summary();
+        let drag = self.tree.as_ref().and_then(Tree::drag_status);
+        let notice = drag.unwrap_or(&self.notice).to_owned();
         self.places = draw(
             frame,
             Scene {
@@ -262,7 +264,7 @@ impl App {
                 documents: &mut self.documents,
                 current: self.current,
                 prompt: self.prompt.as_mut(),
-                notice: &self.notice,
+                notice: &notice,
                 theme: &self.settings.theme,
             },
         );
@@ -286,7 +288,8 @@ impl App {
             .flat_map(|d| [d.keep_due(), d.check_due])
             .flatten();
         let tree = self.tree.as_ref().and_then(Tree::due);
-        documents.chain(paste).chain(tree).min()
+        let scroll = self.tree.as_ref().and_then(Tree::scroll_due);
+        documents.chain(paste).chain(tree).chain(scroll).min()
     }
 
     pub fn tick(&mut self, now: Instant) {
@@ -299,6 +302,7 @@ impl App {
         if tree.is_some_and(|due| due <= now) {
             self.refresh_stale();
         }
+        self.scroll_while_dragging(now);
         for i in 0..self.documents.len() {
             let document = &mut self.documents[i];
             document.notice_edits(now);
@@ -508,6 +512,9 @@ impl App {
         if self.focus == Focus::Preview && self.document().preview.is_none() {
             self.focus = Focus::Editor;
         }
+        if self.prompt.is_some() {
+            self.stop_tree_drag();
+        }
         self.release();
     }
 
@@ -550,7 +557,9 @@ impl App {
             } => self.saved(id, contents, path, result, save_as),
             Done::Checked { id, known, found } => self.checked(id, known, found),
             Done::Completed { typed, names } => {
-                if let Some(Prompt::Open(path) | Prompt::SaveAs(_, path)) = &mut self.prompt {
+                if let Some(Prompt::Open(path) | Prompt::SaveAs(_, path) | Prompt::Move(_, path)) =
+                    &mut self.prompt
+                {
                     if names.is_empty() {
                         self.notice = "nothing to complete".into();
                     }
@@ -1096,7 +1105,10 @@ impl App {
         match event {
             Event::Key(key) => {
                 self.notice.clear();
-                self.key(key);
+                // While something is dragged, a key only puts it back.
+                if !self.stop_tree_drag() {
+                    self.key(key);
+                }
             }
             Event::Paste(text) => self.insert_pieces(&[text]),
             Event::Mouse(mouse) => self.mouse(mouse),
@@ -1112,6 +1124,13 @@ impl App {
         }
         if self.prompt.is_some() {
             return;
+        }
+        if self.mouse_with_tree_drag(mouse) {
+            return;
+        }
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            // The end of an earlier selection may never have been reported.
+            self.dragging = false;
         }
         let (x, y) = (mouse.column, mouse.row);
         if mouse.kind == MouseEventKind::Down(MouseButton::Right)
@@ -1210,7 +1229,8 @@ impl App {
                 if *top + row < rows {
                     *chosen = *top + row;
                     match focus {
-                        Focus::Tree => self.activate_tree_row(),
+                        // Acts on release, as this may be a drag.
+                        Focus::Tree => self.press_in_tree(mouse),
                         _ => self.open_result(),
                     }
                 }
@@ -1382,6 +1402,7 @@ impl App {
             Command::TreeNewFile | Command::TreeNewFolder | Command::TreeRename => {
                 self.ask_tree_name(command, self.tree_choice());
             }
+            Command::TreeMove => self.ask_where_to_move(self.tree_choice()),
             Command::TreeDelete => self.ask_to_trash(self.tree_choice()),
             Command::Palette => self.prompt = Some(Prompt::List(List::palette(&self.keys))),
             Command::GoToLine => {
@@ -1569,7 +1590,21 @@ impl App {
             (KeyCode::Tab, Prompt::Open(path) | Prompt::SaveAs(_, path)) => {
                 let typed = path.field.text();
                 let path = expand(&typed);
-                self.send(Job::Complete { typed, path });
+                self.send(Job::Complete {
+                    typed,
+                    path,
+                    folders_only: false,
+                });
+                return;
+            }
+            (KeyCode::Tab, Prompt::Move(_, path)) => {
+                let typed = path.field.text();
+                let path = self.in_project(&typed);
+                self.send(Job::Complete {
+                    typed,
+                    path,
+                    folders_only: true,
+                });
                 return;
             }
             (KeyCode::Tab | KeyCode::BackTab, Prompt::Find(bar)) => {
@@ -1647,7 +1682,9 @@ impl App {
     fn field_changed(&mut self) {
         match &mut self.prompt {
             Some(Prompt::List(list)) => list.typed(),
-            Some(Prompt::Open(path) | Prompt::SaveAs(_, path)) => path.names.clear(),
+            Some(Prompt::Open(path) | Prompt::SaveAs(_, path) | Prompt::Move(_, path)) => {
+                path.names.clear();
+            }
             Some(Prompt::Find(bar)) => {
                 if bar.second {
                     let template = bar.replacement.as_ref().map(Field::text);
@@ -1704,6 +1741,7 @@ impl App {
                 None => self.notice = "type a line number, or line:column".into(),
             },
             Some(Prompt::Name(naming, field)) => self.accept_name(naming, &field.text()),
+            Some(Prompt::Move(from, path)) => self.accept_move(&from, &path.field.text()),
             Some(Prompt::List(list)) => {
                 if let Some(action) = list.action() {
                     self.act(action);
@@ -1762,6 +1800,7 @@ impl App {
             }
             Action::ReplaceInProject => self.replace_in_project(),
             Action::Tree(command, path, kind) => self.act_on_clicked(command, path, kind),
+            Action::Move(from, folder) => self.move_into(&from, &folder),
             Action::Trash(path) => self.send(Job::Tree(disk::TreeJob::Trash(path))),
             Action::DeleteForever(path) => self.send(Job::Tree(disk::TreeJob::Delete(path))),
             Action::DeleteCopy(copy) => {
@@ -1774,7 +1813,7 @@ impl App {
 
 fn field(prompt: &mut Prompt) -> Option<&mut Field> {
     Some(match prompt {
-        Prompt::Open(path) | Prompt::SaveAs(_, path) => &mut path.field,
+        Prompt::Open(path) | Prompt::SaveAs(_, path) | Prompt::Move(_, path) => &mut path.field,
         Prompt::Line(field) | Prompt::Name(_, field) => field,
         Prompt::Find(FindBar {
             replacement: Some(field),

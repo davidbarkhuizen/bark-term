@@ -1,6 +1,6 @@
 # Project pane: context menu and moving files
 
-Agreed on 28 December 2026, for release 0.1. It adds to section 4.5 of [the v0.1 specification](spec-v0.1.md). Each requirement moves there when it is built.
+Agreed on 28 December 2026, for release 0.1, and built. The requirements are in section 4.5 of [the v0.1 specification](spec-v0.1.md); this document has the details and the reasons.
 
 ## 1. Summary
 
@@ -19,16 +19,11 @@ Three points shape the design:
 
 ## 2. Requirements
 
-TREE-7, the context menu, is built, so it is now in the v0.1 specification.
-
-| ID | Requirement |
-|---|---|
-| TREE-8 | Drag a file or folder in the project pane onto another folder to move it there |
-| TREE-9 | Move the chosen file or folder from the keyboard, with a **Project Tree: Move** command |
+TREE-7 is the context menu, TREE-8 is dragging, and TREE-9 is the Move command.
 
 TREE-9 was not asked for. It is here because KEY-3 says that every mouse action has a keyboard equivalent. The menu needs no equivalent of its own, as everything in it is in the palette.
 
-TREE-4 changes to say that a move, like a create or rename, never replaces an existing item.
+TREE-4 also says that a move, like a create or rename, never replaces an existing item.
 
 ## 3. Context menu (TREE-7)
 

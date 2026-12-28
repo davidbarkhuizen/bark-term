@@ -298,7 +298,14 @@ fn keep_visible(top: &mut usize, chosen: usize, height: usize) {
 
 fn draw_tree(screen: &mut Screen, area: Rect, tree: &mut Tree, focused: bool, theme: &Theme) {
     tree.height = usize::from(area.height).max(1);
-    keep_visible(&mut tree.top, tree.chosen, tree.height);
+    let target = if let Some(drag) = &tree.drag {
+        // Dragging scrolls by itself.
+        tree.top = tree.top.min(tree.rows.len().saturating_sub(1));
+        drag.target.as_ref()
+    } else {
+        keep_visible(&mut tree.top, tree.chosen, tree.height);
+        None
+    };
     let inside = Rect {
         width: area.width.saturating_sub(1),
         ..area
@@ -320,7 +327,11 @@ fn draw_tree(screen: &mut Screen, area: Rect, tree: &mut Tree, focused: bool, th
     }
     let rows = tree.rows.iter().enumerate().skip(tree.top);
     for ((index, row), y) in rows.zip(area.top()..area.bottom()) {
-        let (style, mark) = row_style(index == tree.chosen, focused, theme);
+        let (style, mark) = if target == Some(&row.path) {
+            (theme.text.patch(theme.chosen), '+')
+        } else {
+            row_style(index == tree.chosen, focused, theme)
+        };
         let sign = match row.kind {
             Kind::Folder if row.expanded => "▾ ",
             Kind::Folder => "▸ ",
@@ -581,7 +592,7 @@ fn draw_prompt(
         Prompt::Line(field) | Prompt::Name(_, field) => field,
         Prompt::Menu(_) => return None,
         Prompt::Find(bar) => &mut bar.pattern,
-        Prompt::Open(path) | Prompt::SaveAs(_, path) => {
+        Prompt::Open(path) | Prompt::SaveAs(_, path) | Prompt::Move(_, path) => {
             let area = above(path.names.len());
             blank(screen, area);
             let more = path.names.len().saturating_sub(area.height.into());

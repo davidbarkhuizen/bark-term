@@ -26,6 +26,8 @@ pub enum Action {
     ReplaceInProject,
     /// Run a command of the project tree on this item, whichever is chosen.
     Tree(Command, PathBuf, Kind),
+    /// Move the first path into the folder that is the second.
+    Move(PathBuf, PathBuf),
     Trash(PathBuf),
     DeleteForever(PathBuf),
 }
@@ -36,6 +38,8 @@ pub enum Prompt {
     Line(Field),
     Find(FindBar),
     Name(Naming, Field),
+    /// Asks for the folder to move this to.
+    Move(PathBuf, PathField),
     List(List),
     Menu(Menu),
     Choice {
