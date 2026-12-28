@@ -161,18 +161,12 @@ impl Document {
             self.buffer.indent(&unit);
             return;
         }
-        let (indent, tab) = (self.indent, self.view.tab);
+        let (indent, view) = (self.indent, &self.view);
         self.buffer.insert_each(|rope, selection| {
             let Indent::Spaces(width) = indent else {
                 return "\t".to_owned();
             };
-            let start = selection.range().start;
-            let line = rope.line_to_char(rope.char_to_line(start));
-            let before = rope.slice(line..start).chars();
-            let column = before.fold(0, |column, c| match c {
-                '\t' => column + tab - column % tab,
-                _ => column + 1,
-            });
+            let column = view.line_column(rope, selection.range().start);
             " ".repeat(width - column % width)
         });
     }
@@ -284,6 +278,18 @@ impl Document {
         Some((self.last_edit? + AFTER_EDIT).min(self.first_edit? + AT_LEAST))
     }
 
+    /// The copy names the wrong file, or describes an older one.
+    pub fn copy_is_outdated(&mut self) {
+        self.kept = self.kept.map(|_| u64::MAX);
+    }
+
+    /// The text is now all there is, so it needs a copy.
+    pub fn file_deleted(&mut self, now: Instant) {
+        self.print = Fingerprint::Absent;
+        self.gone = true;
+        self.keep_soon(now);
+    }
+
     pub fn copy_is_current(&mut self) {
         self.first_edit = None;
         self.last_edit = None;
@@ -334,6 +340,16 @@ mod tests {
         d.buffer.set_selections(vec![Selection::at(0)]);
         d.indent();
         assert_eq!(text(&d), "\ta   b\ncd\n");
+    }
+
+    #[test]
+    fn tab_stops_are_counted_in_columns() {
+        for (before, spaces) in [("日", 2), ("日本", 4), ("e\u{301}", 3), ("\ta", 3)] {
+            let mut d = document(before);
+            d.buffer.move_all(Motion::FileEnd, false);
+            d.indent();
+            assert_eq!(text(&d), before.to_owned() + &" ".repeat(spaces));
+        }
     }
 
     #[test]

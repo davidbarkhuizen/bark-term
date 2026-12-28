@@ -2,7 +2,20 @@ use super::*;
 use std::time::Duration;
 
 fn sheet(source: &str, width: u16) -> Sheet {
-    Sheet::new(&parse(source), 1, width, &Theme::DARK)
+    sheet_with_tab(source, width, 4)
+}
+
+fn sheet_with_tab(source: &str, width: u16, tab: usize) -> Sheet {
+    let theme = &Theme::DARK;
+    Sheet::new(&parse(source), 1, width, Look { tab, theme })
+}
+
+#[test]
+fn tabs_are_as_wide_as_the_setting_says() {
+    for (tab, wanted) in [(2, "a b"), (4, "a   b"), (8, "a       b")] {
+        let sheet = sheet_with_tab("```\na\tb\n```\n", 40, tab);
+        assert_eq!(lines(&sheet)[0].trim_end(), wanted);
+    }
 }
 
 fn lines(sheet: &Sheet) -> Vec<String> {
@@ -128,6 +141,7 @@ fn only_the_latest_request_matters() {
             version,
             rope: Rope::from_str(&format!("text {version}")),
             width: 40,
+            tab: 4,
             theme: Theme::TERMINAL,
         };
         worker.send(request).unwrap();

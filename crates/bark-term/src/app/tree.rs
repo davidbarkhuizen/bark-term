@@ -10,7 +10,7 @@ use bark_term_project::tree::{Entry, Kind, real};
 use bark_term_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use bark_term_tui::{Field, printable};
 
-use super::{App, Focus, expand, shown, shown_folder};
+use super::{App, Focus, SAVING, WHEEL, expand, shown, shown_folder};
 use crate::command::{Command, Movement};
 use crate::disk::{Job, TreeJob};
 use crate::prompt::{Action, Menu, Naming, PathField, Prompt};
@@ -180,8 +180,6 @@ impl Tree {
     }
 }
 
-const SAVING: &str = "still saving: try again";
-
 fn name(path: &Path) -> String {
     printable(&path.file_name().unwrap_or_default().to_string_lossy())
 }
@@ -206,11 +204,29 @@ impl App {
         self.send(Job::List(root));
     }
 
+    /// The project's folder. If there is none, says so.
+    pub(super) fn need_project(&mut self) -> Option<PathBuf> {
+        if self.tree.is_none() {
+            let open = Command::Open.title();
+            self.notice = format!("no project: open a folder with {open}");
+        }
+        Some(self.tree.as_ref()?.root.clone())
+    }
+
+    /// What a command in the tree is for. If there is nothing, says so.
+    fn need_target(&mut self, target: Option<(PathBuf, Kind)>) -> Option<(PathBuf, Kind)> {
+        self.need_project()?;
+        if target.is_none() {
+            self.notice = "nothing is chosen in the project tree".into();
+        }
+        target
+    }
+
     pub(super) fn toggle_tree(&mut self) {
-        let Some(tree) = &mut self.tree else {
-            self.notice = "no project: open a folder with Open File".into();
+        if self.need_project().is_none() {
             return;
-        };
+        }
+        let Some(tree) = &mut self.tree else { return };
         tree.visible = !tree.visible;
         tree.drag = None;
         self.focus = if tree.visible {
@@ -289,16 +305,8 @@ impl App {
         let Some(tree) = &mut self.tree else {
             return false;
         };
-        let last = tree.rows.len().saturating_sub(1);
-        let page = tree.height.saturating_sub(1).max(1);
         let chosen = tree.chosen;
         tree.chosen = match command {
-            Command::Move(Movement::Up) => chosen.saturating_sub(1),
-            Command::Move(Movement::Down) => (chosen + 1).min(last),
-            Command::Move(Movement::PageUp) => chosen.saturating_sub(page),
-            Command::Move(Movement::PageDown) => (chosen + page).min(last),
-            Command::Move(Movement::Step(Motion::LineStart | Motion::FileStart)) => 0,
-            Command::Move(Movement::Step(Motion::LineEnd | Motion::FileEnd)) => last,
             Command::Move(Movement::Step(Motion::Right)) => {
                 if tree
                     .rows
@@ -321,6 +329,12 @@ impl App {
                 let depth = row.depth;
                 let above = tree.rows[..chosen].iter().rposition(|r| r.depth < depth);
                 above.unwrap_or(chosen)
+            }
+            Command::Move(movement) => {
+                match movement.in_list(chosen, tree.rows.len(), tree.height) {
+                    Some(to) => to,
+                    None => return false,
+                }
             }
             Command::Newline => {
                 self.activate_tree_row();
@@ -477,7 +491,7 @@ impl App {
             MouseEventKind::Up(MouseButton::Left) => self.drop_at(at),
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 if let Some(tree) = &mut self.tree {
-                    tree.scroll(mouse.kind == MouseEventKind::ScrollDown, 3);
+                    tree.scroll(mouse.kind == MouseEventKind::ScrollDown, WHEEL as usize);
                 }
                 self.drag_to(held_at);
             }
@@ -652,8 +666,7 @@ impl App {
     }
 
     pub(super) fn ask_where_to_move(&mut self, target: Option<(PathBuf, Kind)>) {
-        let Some((from, _)) = target else {
-            self.notice = "nothing is chosen in the project tree".into();
+        let Some((from, _)) = self.need_target(target) else {
             return;
         };
         let folder = from.parent().map(shown_folder).unwrap_or_default();
@@ -705,12 +718,13 @@ impl App {
     }
 
     pub(super) fn ask_tree_name(&mut self, command: Command, target: Option<(PathBuf, Kind)>) {
-        let Some(root) = self.tree.as_ref().map(|tree| tree.root.clone()) else {
-            self.notice = "no project: open a folder with Open File".into();
+        let Some(root) = self.need_project() else {
             return;
         };
         let (naming, label, text) = if command == Command::TreeRename {
-            let Some((path, _)) = target else { return };
+            let Some((path, _)) = self.need_target(target) else {
+                return;
+            };
             let name = path.file_name().unwrap_or_default();
             let Some(name) = name.to_str().map(str::to_owned) else {
                 self.notice = "this name is not valid UTF-8, so it cannot be edited here".into();
@@ -792,8 +806,7 @@ impl App {
     }
 
     pub(super) fn ask_to_trash(&mut self, target: Option<(PathBuf, Kind)>) {
-        let Some((path, kind)) = target else {
-            self.notice = "nothing is chosen in the project tree".into();
+        let Some((path, kind)) = self.need_target(target) else {
             return;
         };
         if self.is_saving_below(&path) {
@@ -865,9 +878,7 @@ impl App {
                 let path = real(&path);
                 for document in &mut self.documents {
                     if document.path.as_ref().is_some_and(|p| p.starts_with(&path)) {
-                        document.print = bark_term_project::Fingerprint::Absent;
-                        document.gone = true;
-                        document.keep_soon(Instant::now());
+                        document.file_deleted(Instant::now());
                     }
                 }
             }
@@ -887,7 +898,7 @@ impl App {
                     document.moved_from = old;
                 }
                 // The recovery copy must name the new path.
-                document.kept = document.kept.map(|_| u64::MAX);
+                document.copy_is_outdated();
                 document.keep_soon(Instant::now());
                 self.start_painter(index);
             }

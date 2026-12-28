@@ -1,9 +1,9 @@
 //! Settings and key bindings, kept in TOML files.
 
-use std::env;
 use std::path::PathBuf;
 
 use bark_term_core::Indent;
+use bark_term_project::absolute_var;
 use bark_term_tui::Theme;
 use toml::{Table, Value};
 
@@ -53,12 +53,8 @@ pub struct Files {
 
 impl Files {
     pub fn find() -> Self {
-        let set = |name| {
-            env::var_os(name)
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-        };
-        let folder = set("XDG_CONFIG_HOME").or_else(|| Some(set("HOME")?.join(".config")));
+        let folder =
+            absolute_var("XDG_CONFIG_HOME").or_else(|| Some(absolute_var("HOME")?.join(".config")));
         let file = |name| Some(folder.as_ref()?.join("bark-term").join(name));
         Self {
             settings: file("settings.toml"),

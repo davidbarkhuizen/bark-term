@@ -164,10 +164,26 @@ pub(crate) fn is_binary(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(8192)].contains(&0)
 }
 
+/// Reads a file, unless it is too large.
+pub(crate) fn read(path: &Path) -> Result<(Metadata, Vec<u8>), LoadError> {
+    let file = open_regular(path)?;
+    let meta = file.metadata()?;
+    if meta.len() > LARGEST {
+        return Err(LoadError::TooLarge);
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
+    // The file may be growing.
+    file.take(LARGEST + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LARGEST {
+        return Err(LoadError::TooLarge);
+    }
+    Ok((meta, bytes))
+}
+
 /// Loads a file. One that does not exist gives an empty text.
 pub fn load(path: &Path) -> Result<Loaded, LoadError> {
-    let file = match open_regular(path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => {
+    let (meta, bytes) = match read(path) {
+        Err(LoadError::Io(error)) if error.kind() == ErrorKind::NotFound => {
             return Ok(Loaded {
                 text: Rope::new(),
                 bom: false,
@@ -178,16 +194,6 @@ pub fn load(path: &Path) -> Result<Loaded, LoadError> {
         }
         other => other?,
     };
-    let meta = file.metadata()?;
-    if meta.len() > LARGEST {
-        return Err(LoadError::TooLarge);
-    }
-    let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
-    // The file may be growing.
-    (&file).take(LARGEST + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > LARGEST {
-        return Err(LoadError::TooLarge);
-    }
     // If the file changed while being read, the size or time will not match
     // later, and the hash then shows the difference.
     let print = Fingerprint::of_bytes(&meta, &bytes);

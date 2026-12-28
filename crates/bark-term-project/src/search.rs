@@ -1,8 +1,7 @@
 //! Searching and replacing in all files of a project.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{self, ErrorKind, Read};
+use std::io::ErrorKind;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -11,11 +10,15 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use bark_term_core::{Query, Replacement, Rope, find_all, replace_all};
 use ignore::{WalkBuilder, WalkState};
 
-use crate::file::{BOM, Fingerprint, LARGEST, SaveError, is_binary, load, save};
+use crate::file::{BOM, Fingerprint, LoadError, SaveError, is_binary, load, read, save};
 use crate::recovery::Store;
 
 /// More matches than this are of no use in a list.
 const MOST: usize = 100_000;
+
+/// Why nothing was replaced in a file.
+pub const CHANGED: &str = "changed since the search";
+pub const NOT_UTF8: &str = "not valid UTF-8";
 
 /// How much of a line is shown before a match, and in all, in bytes.
 const BEFORE: usize = 40;
@@ -117,7 +120,7 @@ impl Search<'_> {
                 files.fetch_add(1, Ordering::Relaxed);
                 if let Some(open) = self.open.get(path) {
                     if open.lossy {
-                        report(path, "not valid UTF-8".into());
+                        report(path, NOT_UTF8.into());
                     }
                     add(self.open_file(path, open));
                     return WalkState::Continue;
@@ -125,7 +128,7 @@ impl Search<'_> {
                 match self.file(path) {
                     Ok(Some((found, lossy))) => {
                         if lossy {
-                            report(path, "not valid UTF-8".into());
+                            report(path, NOT_UTF8.into());
                         }
                         add(found);
                     }
@@ -151,14 +154,8 @@ impl Search<'_> {
     }
 
     /// None if the file is binary.
-    fn file(&self, path: &Path) -> io::Result<Option<(FileMatches, bool)>> {
-        let file = File::open(path)?;
-        let meta = file.metadata()?;
-        if meta.len() > LARGEST {
-            return Err(io::Error::other("too large to search"));
-        }
-        let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
-        file.take(LARGEST).read_to_end(&mut bytes)?;
+    fn file(&self, path: &Path) -> Result<Option<(FileMatches, bool)>, LoadError> {
+        let (meta, bytes) = read(path)?;
         if is_binary(&bytes) {
             return Ok(None);
         }
@@ -336,13 +333,13 @@ fn replace_file(
     template: &str,
     store: Option<&Store>,
 ) -> Result<usize, Refusal> {
-    let changed = || Refusal::Skipped("changed since the search".into());
+    let changed = || Refusal::Skipped(CHANGED.into());
     let mut loaded = load(&file.path).map_err(|e| Refusal::Failed(e.to_string()))?;
     if !loaded.print.same_text(&file.print) {
         return Err(changed());
     }
     if loaded.lossy {
-        return Err(Refusal::Skipped("not valid UTF-8".into()));
+        return Err(Refusal::Skipped(NOT_UTF8.into()));
     }
     let edits = replace_all(&loaded.text, query, template, &AtomicBool::new(false));
     let edits = edits.unwrap_or_default().into_iter().enumerate();

@@ -58,13 +58,8 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 impl Store {
     /// Uses `$XDG_STATE_HOME/bark-term`, or `~/.local/state/bark-term`.
     pub fn open() -> io::Result<Self> {
-        let set = |name| {
-            env::var_os(name)
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-        };
-        let state = set("XDG_STATE_HOME")
-            .or_else(|| Some(set("HOME")?.join(".local/state")))
+        let state = absolute_var("XDG_STATE_HOME")
+            .or_else(|| Some(absolute_var("HOME")?.join(".local/state")))
             .ok_or_else(|| io::Error::other("HOME is not set"))?;
         Self::at(&state.join("bark-term"))
     }
@@ -172,6 +167,13 @@ impl Store {
         parse_header(&mut reader)?;
         Ok(reader)
     }
+}
+
+/// A path from the environment. One that is not absolute does not count.
+pub fn absolute_var(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }
 
 /// Names a process so that a later one with the same number differs.

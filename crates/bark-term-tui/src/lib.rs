@@ -13,7 +13,7 @@ pub use check::check;
 pub use clipboard::{Clipboard, ClipboardReply, is_remote, send_to_terminal};
 pub use field::Field;
 pub use input::{Event, Input, start as start_input};
-pub use preview::{PageRequest, Sheet, start_preview};
+pub use preview::{Look, PageRequest, Sheet, start_preview};
 pub use terminal::Session;
 pub use theme::Theme;
 pub use view::{View, printable};

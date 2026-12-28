@@ -45,7 +45,10 @@ fn main() -> ExitCode {
             println!("bark-term {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        ["--check"] => require_terminal().and_then(|()| bark_term_tui::check()),
+        ["--check"] => require_terminal().and_then(|()| {
+            let keys: Vec<_> = command::default_keys().map(command::Key::event).collect();
+            bark_term_tui::check(&keys)
+        }),
         ["--search", pattern, _] => search(pattern, Path::new(&args[2])),
         ["--", ..] => edit(args[1..].iter().map(PathBuf::from).collect()),
         _ if words.iter().any(|w| w.starts_with('-')) => {

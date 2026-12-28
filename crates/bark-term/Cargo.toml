@@ -17,9 +17,9 @@ bark-term-syntax = { path = "../bark-term-syntax" }
 toml = "1"
 notify = "9"
 bark-term-project = { path = "../bark-term-project" }
-unicode-width = "0.2"
+unicode-width.workspace = true
 
 [dev-dependencies]
-rustix = { version = "1.1", features = ["process", "pty", "termios"] }
-tempfile = "3.27.0"
+rustix = { workspace = true, features = ["process", "pty", "termios"] }
+tempfile.workspace = true
 vt100 = "0.18.1"

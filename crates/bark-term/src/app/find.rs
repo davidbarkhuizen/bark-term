@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use bark_term_core::{Query, Rope, Selection, find_all, replace_all};
+use bark_term_project::{CHANGED, NOT_UTF8};
 use bark_term_tui::Field;
 
 use super::{App, Message};
@@ -437,18 +438,24 @@ impl App {
         });
     }
 
+    /// Finds a document as it was when it was searched, or says why its text
+    /// cannot be replaced.
+    pub(super) fn replaceable(&self, id: Id, version: u64) -> Result<usize, &'static str> {
+        let index = self.index(id).ok_or("closed since the search")?;
+        let document = &self.documents[index];
+        if document.lossy {
+            return Err(NOT_UTF8);
+        }
+        if document.buffer.version() != version {
+            return Err(CHANGED);
+        }
+        Ok(index)
+    }
+
     /// Applies replacements, as one undo step. Returns why not, if so.
     pub(super) fn apply_edits(&mut self, edits: Edits) -> Result<usize, &'static str> {
-        let Some(index) = self.index(edits.id) else {
-            return Err("closed since the search");
-        };
+        let index = self.replaceable(edits.id, edits.version)?;
         let document = &mut self.documents[index];
-        if document.buffer.version() != edits.version {
-            return Err("changed since the search");
-        }
-        if document.lossy {
-            return Err("read-only");
-        }
         document.buffer.end_step();
         document.buffer.replace(edits.edits);
         Ok(edits.count)

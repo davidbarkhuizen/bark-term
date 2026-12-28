@@ -17,27 +17,6 @@ const CTRL: KeyModifiers = KeyModifiers::CONTROL;
 const ALT: KeyModifiers = KeyModifiers::ALT;
 const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
 
-/// Every default shortcut in section 4 of the specification.
-fn shortcuts() -> Vec<(KeyModifiers, KeyCode)> {
-    let mut keys: Vec<_> = "nosqwzyxcvdfrgpa"
-        .chars()
-        .map(|c| (CTRL, KeyCode::Char(c)))
-        .collect();
-    keys.extend(['s', 'a', 'c', 'w', 'x', 'f', 'r'].map(|c| (ALT, KeyCode::Char(c))));
-    keys.extend([2, 3, 6, 8, 9].map(|n| (NONE, KeyCode::F(n))));
-    use KeyCode::{Backspace, Delete, Down, End, Enter, Esc, Home, Left, PageDown, PageUp, Tab};
-    use KeyCode::{Right, Up};
-    keys.extend([Up, Down, Left, Right].map(|k| (ALT, k)));
-    keys.extend([Left, Right].map(|k| (ALT | SHIFT, k)));
-    keys.extend([Esc, Enter, Tab, Backspace, Delete].map(|k| (NONE, k)));
-    let moves = [Left, Right, Up, Down, Home, End, PageUp, PageDown];
-    keys.extend(moves.map(|k| (NONE, k)));
-    keys.extend(moves.map(|k| (SHIFT, k)));
-    keys.extend([Left, Right, Home, End].map(|k| (CTRL, k)));
-    keys.extend([Left, Right, Home, End].map(|k| (CTRL | SHIFT, k)));
-    keys
-}
-
 fn name((modifiers, code): (KeyModifiers, KeyCode)) -> String {
     let mut name = String::new();
     for (modifier, label) in [(CTRL, "Ctrl+"), (ALT, "Alt+"), (SHIFT, "Shift+")] {
@@ -47,6 +26,8 @@ fn name((modifiers, code): (KeyModifiers, KeyCode)) -> String {
     }
     match code {
         KeyCode::Char(c) => name.extend(c.to_uppercase()),
+        // This is Shift+Tab, and has Shift as well.
+        KeyCode::BackTab => name.push_str("Tab"),
         code => {
             let _ = write!(name, "{code}");
         }
@@ -54,8 +35,9 @@ fn name((modifiers, code): (KeyModifiers, KeyCode)) -> String {
     name
 }
 
-/// Guides the user through the checks a program cannot make alone.
-pub fn check() -> io::Result<()> {
+/// Guides the user through the checks a program cannot make alone, among them
+/// that each shortcut arrives.
+pub fn check(shortcuts: &[KeyEvent]) -> io::Result<()> {
     let mut report = String::new();
     for variable in ["TERM", "TERM_PROGRAM", "COLORTERM", "VTE_VERSION", "TMUX"] {
         let value = env::var(variable).unwrap_or_default();
@@ -67,7 +49,7 @@ pub fn check() -> io::Result<()> {
     let mut session = Session::start()?;
     let (sender, events) = channel();
     input::start(move |input| sender.send(input).is_ok())?;
-    let finished = keys(&mut session, &events, &mut report)?
+    let finished = keys(shortcuts, &mut session, &events, &mut report)?
         && mouse_and_paste(&mut session, &events, &mut report)?;
     report.push_str(&widths);
     if finished {
@@ -127,11 +109,16 @@ fn plain(key: KeyEvent, c: char) -> bool {
 }
 
 /// Returns false if the user stopped early.
-fn keys(session: &mut Session, events: &Receiver<Input>, report: &mut String) -> io::Result<bool> {
-    let keys = shortcuts();
+fn keys(
+    keys: &[KeyEvent],
+    session: &mut Session,
+    events: &Receiver<Input>,
+    report: &mut String,
+) -> io::Result<bool> {
     let mut last = String::new();
     let mut failed = 0;
-    for (i, &wanted) in keys.iter().enumerate() {
+    for (i, key) in keys.iter().enumerate() {
+        let wanted = (key.modifiers, key.code);
         let mut seen = Vec::new();
         loop {
             ask(

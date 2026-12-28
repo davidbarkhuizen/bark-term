@@ -209,3 +209,27 @@ fn a_cancelled_search_reports_nothing() {
     });
     assert_eq!(count.into_inner(), 0);
 }
+
+#[test]
+fn a_file_too_large_to_open_is_not_searched_either() {
+    let folder = tempfile::tempdir().unwrap();
+    let large = std::fs::File::create(folder.path().join("large")).unwrap();
+    large.set_len(crate::LARGEST + 1).unwrap();
+    let query = Query::new("x", false, true, false).unwrap();
+    let reasons = Mutex::new(Vec::new());
+    let search = Search {
+        folder: folder.path(),
+        query: &query,
+        template: None,
+        open: HashMap::new(),
+        cancel: &AtomicBool::new(false),
+    };
+    search.run(|event| {
+        if let SearchEvent::Finished { incomplete, .. } = event {
+            reasons.lock().unwrap().extend(incomplete);
+        }
+    });
+    let reasons = reasons.into_inner().unwrap();
+    assert_eq!(reasons.len(), 1);
+    assert_eq!(reasons[0].1, "larger than 100 MB");
+}

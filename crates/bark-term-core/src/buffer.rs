@@ -642,7 +642,6 @@ impl Buffer {
     }
 
     fn word_at(&self, pos: usize) -> Selection {
-        let is_word = |c: char| c.is_alphanumeric() || c == '_';
         let back = self.rope.chars_at(pos).reversed();
         let start = pos - back.take_while(|&c| is_word(c)).count();
         let end = pos + self.rope.chars_at(pos).take_while(|&c| is_word(c)).count();
@@ -721,11 +720,15 @@ fn window(slice: RopeSlice) -> String {
     slice.to_string()
 }
 
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
 /// Counts the characters to the far edge of the next word.
 fn skip_word(chars: impl Iterator<Item = char>) -> usize {
     let class = |c: char| match c {
         c if c.is_whitespace() => 0,
-        c if c.is_alphanumeric() || c == '_' => 1,
+        c if is_word(c) => 1,
         _ => 2,
     };
     let mut count = 0;

@@ -7,11 +7,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use bark_term_core::{Query, Selection};
-use bark_term_project::{FileMatches, LineMatch, OpenText, Replace, Report, Search, SearchEvent};
+use bark_term_project::{
+    CHANGED, FileMatches, LineMatch, OpenText, Replace, Report, Search, SearchEvent,
+};
 
 use super::find::Edits;
 use super::{App, Focus, Message};
-use crate::command::{Command, Movement};
+use crate::command::Command;
 use crate::disk::Job;
 use crate::prompt::{Action, Prompt};
 
@@ -126,8 +128,7 @@ impl App {
             return;
         };
         let replace = bar.replacement.is_some();
-        let Some(folder) = self.tree.as_ref().map(|tree| tree.root.clone()) else {
-            self.notice = "open a folder first".into();
+        let Some(folder) = self.need_project() else {
             return;
         };
         if self.find.pattern.is_empty() {
@@ -257,34 +258,16 @@ impl App {
         let Some(results) = &mut self.results else {
             return false;
         };
-        let last = results.rows().saturating_sub(1);
-        let page = results.height.saturating_sub(1).max(1);
-        let chosen = results.chosen;
-        let next = match command {
-            Command::Move(Movement::Up) => chosen.saturating_sub(1),
-            Command::Move(Movement::Down) => chosen + 1,
-            Command::Move(Movement::PageUp) => chosen.saturating_sub(page),
-            Command::Move(Movement::PageDown) => chosen + page,
-            Command::Move(Movement::Step(motion)) => match motion {
-                bark_term_core::Motion::LineStart | bark_term_core::Motion::FileStart => 0,
-                bark_term_core::Motion::LineEnd | bark_term_core::Motion::FileEnd => last,
-                _ => return true,
-            },
-            Command::Newline => {
-                self.open_result();
-                return true;
+        match command {
+            Command::Move(movement) => {
+                let to = movement.in_list(results.chosen, results.rows(), results.height);
+                results.chosen = to.unwrap_or(results.chosen);
             }
-            Command::ReplaceAll => {
-                self.confirm_replace();
-                return true;
-            }
-            Command::CloseTab => {
-                self.close_results();
-                return true;
-            }
+            Command::Newline => self.open_result(),
+            Command::ReplaceAll => self.confirm_replace(),
+            Command::CloseTab => self.close_results(),
             _ => return false,
-        };
-        results.chosen = next.min(last);
+        }
         true
     }
 
@@ -414,8 +397,7 @@ impl App {
             let now = self.documents.iter().find(same);
             let place = match (file.found.open, now) {
                 (None, Some(d)) if d.modified() || !d.print.same_text(&file.found.print) => {
-                    let why = "changed since the search".to_owned();
-                    skipped.push((file.found.path.clone(), why));
+                    skipped.push((file.found.path.clone(), CHANGED.to_owned()));
                     continue;
                 }
                 (None, Some(d)) => Some((d.id, d.buffer.version())),
@@ -432,22 +414,15 @@ impl App {
         }
         let mut waiting = 0;
         for (id, version, file) in open {
-            let same = |d: &crate::document::Document| d.id == id;
-            let index = self.documents.iter().position(same);
-            let reason = match index.map(|index| &self.documents[index]) {
-                None => "closed since the search",
-                Some(d) if d.lossy => "read-only",
-                Some(d) if d.buffer.version() != version => "changed since the search",
-                Some(_) => {
+            match self.replaceable(id, version) {
+                Ok(index) => {
                     let excluded = file.excluded.iter().copied().collect();
                     let (query, template) = (Arc::clone(&query), template.clone());
-                    let index = index.unwrap_or_default();
                     self.compute_edits(index, query, template, excluded, Some(number));
                     waiting += 1;
-                    continue;
                 }
-            };
-            skipped.push((file.found.path.clone(), reason.to_owned()));
+                Err(why) => skipped.push((file.found.path.clone(), why.to_owned())),
+            }
         }
         if !on_disk.is_empty() {
             waiting += 1;

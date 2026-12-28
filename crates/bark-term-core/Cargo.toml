@@ -15,4 +15,4 @@ grep-matcher = "0.1.10"
 grep-regex = "0.1.15"
 memchr = "2"
 ropey = { version = "1.6.1", default-features = false, features = ["simd"] }
-unicode-segmentation = "1.14"
+unicode-segmentation.workspace = true
