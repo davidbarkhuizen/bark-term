@@ -1,16 +1,16 @@
-# glyphed
+# bark-term
 
 A lightweight, fast text editor for the Linux terminal, written in Rust. It works like a desktop editor: type to insert, `Shift` and the arrows to select, `Ctrl+S` to save.
 
 Status: every feature in the [specification](docs/spec-v0.1.md) works. Version 0.1 is not released yet: we are still [checking it](docs/checks.md) in daily use.
 
 ```
-cargo install --path crates/glyphed
-glyphed FILE      # edit a file
-glyphed FOLDER    # open a project
+cargo install --path crates/bark-term
+bark-term FILE      # edit a file
+bark-term FOLDER    # open a project
 ```
 
-It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux, locally and over SSH. To check another terminal, run `glyphed --check`.
+It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux, locally and over SSH. To check another terminal, run `bark-term --check`.
 
 ## Main shortcuts
 
@@ -49,15 +49,15 @@ Images, diagrams, mathematics and HTML blocks appear as labels such as `[image: 
 
 ## Settings
 
-Run **Open Settings** or **Open Key Bindings** from the palette. Each file lists its defaults, and changes apply when you save it. They are kept in `~/.config/glyphed/`.
+Run **Open Settings** or **Open Key Bindings** from the palette. Each file lists its defaults, and changes apply when you save it. They are kept in `~/.config/bark-term/`.
 
 ## Unsaved text
 
-Unsaved text is copied to `~/.local/state/glyphed/` within about a second of the last edit, readable only by you. If the editor is killed or a connection drops, glyphed offers the copy when you open the file again. Text that never had a file is under **Recover Unsaved Text** in the palette.
+Unsaved text is copied to `~/.local/state/bark-term/` within about a second of the last edit, readable only by you. If the editor is killed or a connection drops, bark-term offers the copy when you open the file again. Text that never had a file is under **Recover Unsaved Text** in the palette.
 
 ## Copying over SSH
 
-glyphed sends copied text to your terminal with the OSC 52 sequence. Ptyxis ignores it, so there use `Shift` and the mouse to select, then the terminal's own copy command. If your terminal does accept it and you use tmux, add this to `~/.tmux.conf`:
+bark-term sends copied text to your terminal with the OSC 52 sequence. Ptyxis ignores it, so there use `Shift` and the mouse to select, then the terminal's own copy command. If your terminal does accept it and you use tmux, add this to `~/.tmux.conf`:
 
 ```
 set -g set-clipboard on
