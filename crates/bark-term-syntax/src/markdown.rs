@@ -290,6 +290,7 @@ impl<'a> Builder<'a> {
                     ..
                 }) = blocks.first_mut()
                 && let Some(first) = text.first()
+                && first.look.placeholder
                 && matches!(&*first.text, TASK_DONE | TASK_OPEN)
             {
                 task = Some(first.text == TASK_DONE);

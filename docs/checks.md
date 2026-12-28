@@ -11,21 +11,21 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | FILE-4 | `an_untitled_buffer_asks_where_and_confirms_replacing` | |
 | FILE-5, FILE-12 | `closing_and_quitting_ask_about_each_modified_buffer` | |
 | FILE-6 | `a_failed_save_keeps_the_buffer_modified`, `a_failed_rename_save_changes_nothing`, `a_failed_save_in_place_never_loses_the_old_contents`, `a_read_only_file_is_not_replaced`, `permissions_links_and_attributes_are_kept`, `hard_links_stay_together` | |
-| FILE-7 | `changes_by_other_programs_are_noticed`, `a_deleted_file_keeps_its_buffer`, `changes_by_others_are_noticed` | |
+| FILE-7 | `changes_by_other_programs_are_noticed`, `a_deleted_file_keeps_its_buffer`, `changes_by_others_are_noticed`, `checking_or_reloading_just_after_a_rename_uses_the_new_path` | |
 | FILE-8 | `bytes_survive_loading_and_saving`, `line_endings_are_kept_and_matched` | |
 | FILE-9 | `text_survives_being_killed_and_is_offered_again`, `two_editors_do_not_lose_each_others_text`, `abandoned_copies_are_offered_when_their_file_opens`, `copies_are_private_and_come_back_whole` | |
 | FILE-10 | `edits_saves_resizes_and_quits` | 1 |
 | FILE-11 | `signals_restore_the_terminal_and_keep_the_text`, `a_crash_restores_the_terminal_and_keeps_the_text` | |
-| FILE-13 | `files_and_folders_are_created_and_renamed_with_their_tabs`, `tabs_follow_renames_inside_a_linked_folder`, `saving_just_after_a_rename_or_move_uses_the_new_path`, `deleting_in_a_linked_folder_marks_the_tab`, `deleting_forever_asks_again_and_keeps_open_text`, `paths_resolve_before_the_file_exists` | |
+| FILE-13 | `files_and_folders_are_created_and_renamed_with_their_tabs`, `tabs_follow_renames_inside_a_linked_folder`, `saving_just_after_a_rename_or_move_uses_the_new_path`, `deleting_in_a_linked_folder_marks_the_tab`, `deleting_forever_asks_again_and_keeps_open_text`, `paths_resolve_before_the_file_exists`, `a_file_is_not_renamed_to_the_path_of_another_tab` | |
 | FILE-14 | `save_all_saves_every_modified_buffer`, `closing_and_quitting_ask_about_each_modified_buffer` | |
 | EDIT-1 | `opens_edits_and_saves`, `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs` | |
 | EDIT-2 | `random_edits_undo_to_the_original`, `words_and_runs_of_deleting_are_undo_steps` | |
-| EDIT-3 | `copy_and_paste_with_several_cursors`, `copy_takes_the_line_and_paste_gives_each_cursor_its_piece` | 2 |
+| EDIT-3 | `copy_and_paste_with_several_cursors`, `copy_takes_the_line_and_paste_gives_each_cursor_its_piece`, `pasting_nothing_keeps_the_selection`, `cutting_shared_lines_keeps_the_right_cursor` | 2 |
 | EDIT-4 | `next_match_selects_the_word_then_adds_matches`, `cursors_added_past_a_short_line_keep_the_column`, `typing_is_one_undo_step_at_every_cursor` | |
 | EDIT-5, EDIT-13 | `closing_and_quitting_ask_about_each_modified_buffer`, `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs` | |
 | EDIT-6 | `long_lines_wrap_or_scroll_sideways`, `rows_cover_a_wrapped_text_once_in_both_directions` | 3 |
 | EDIT-7 | `finds_the_indentation`, `new_lines_keep_the_indentation_and_line_ending`, `tab_fills_to_the_next_stop_or_indents_lines` | |
-| EDIT-8 | `edits_give_the_same_result_as_starting_again`, `any_text_is_safe_and_spans_fit`, and one test for each language | 3 |
+| EDIT-8 | `edits_give_the_same_result_as_starting_again`, `a_second_edit_does_not_trust_states_from_before_the_first`, `any_text_is_safe_and_spans_fit`, and one test for each language | 3 |
 | EDIT-9 | `moves_over_whole_characters_and_line_endings`, `character_boundaries_do_not_split_joined_emoji`, `rows_with_uncertain_widths_are_drawn_again_in_full` | 4 |
 | EDIT-10 | `the_palette_runs_commands`, `line_numbers` | |
 | EDIT-11 | `moves_over_whole_characters_and_line_endings`, `moving_past_a_short_line_keeps_the_column` | |
@@ -33,8 +33,8 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | EDIT-14 | `searches_the_project_and_opens_results`, `a_preview_in_a_narrow_window_replaces_the_source` | |
 | EDIT-15 | `opens_edits_and_saves` | |
 | EDIT-16 | `shows_controls_tabs_and_wide_characters`, `hostile_names_are_shown_safely`, `control_characters_are_not_sent` | |
-| EDIT-17 | | 4 |
-| FIND-1, FIND-2, FIND-3 | `finds_while_typing_and_steps_through`, `matches_do_not_span_lines` | |
+| EDIT-17 | `redrawing_does_not_ask_the_terminal_anything` | 4 |
+| FIND-1, FIND-2, FIND-3 | `finds_while_typing_and_steps_through`, `matches_do_not_span_lines`, `the_start_and_end_of_the_text_are_not_those_of_a_block`, `a_line_pasted_into_a_prompt_loses_its_ending` | |
 | FIND-4, FIND-5 | `replaces_one_or_all_with_groups`, `a_great_many_replacements_are_one_quick_step` | |
 | FIND-6 | `patterns_are_checked_and_shown` | |
 | PROJ-1, PROJ-2 | `searches_the_project_and_opens_results` | |
@@ -59,7 +59,7 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | KEY-2 | `names_and_default_keys_are_unique` | |
 | KEY-3 | `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs`, `the_mouse_uses_the_tree_and_the_results`, `the_move_command_asks_for_a_folder` | |
 | SSH-1 | | 8 |
-| SSH-2 | `shortcuts_in_pieces_never_type_text`, `whole_and_split_input_mean_the_same` | |
+| SSH-2 | `shortcuts_in_pieces_never_type_text`, `whole_and_split_input_mean_the_same`, `alt_and_the_start_of_a_sequence_is_a_key`, `alt_and_a_letter_never_silences_the_keyboard` | |
 | SSH-3 | `losing_the_terminal_keeps_the_text` | |
 
 ## Quality targets

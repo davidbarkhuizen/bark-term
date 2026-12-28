@@ -67,8 +67,11 @@ fn read(send: &impl Fn(Input) -> bool) -> rustix::io::Result<()> {
             Ok(_) => match rustix::io::read(stdin, &mut bytes) {
                 Ok(0) => return Ok(()),
                 Ok(count) => {
-                    last = Instant::now();
+                    let in_string = parser.in_string();
                     parser.feed(&bytes[..count], &mut events);
+                    if !(in_string && parser.in_string()) {
+                        last = Instant::now();
+                    }
                 }
                 Err(Errno::INTR | Errno::AGAIN) => {}
                 Err(error) => return Err(error),

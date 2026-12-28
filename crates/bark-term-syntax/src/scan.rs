@@ -950,7 +950,8 @@ impl Scanner<'_> {
     /// Headings, quotes, lists and rules.
     fn markdown_start(&mut self, indent: usize) {
         self.at = indent;
-        loop {
+        // Every step reads the rest of the line, and nobody nests this deeply.
+        for _ in 0..100 {
             let from = self.at;
             let line = self.rest().trim_ascii_end();
             let hashes = line.iter().take_while(|&&b| b == b'#').count();
@@ -986,10 +987,21 @@ impl Scanner<'_> {
     }
 
     fn markdown_inline(&mut self) {
+        // Whether there may be a link in the rest of the line.
+        let mut links = true;
         while !self.done() {
             let from = self.at;
             let b = self.peek(0);
-            let run = self.rest().iter().take_while(|&&c| c == b).count();
+            if b == b'[' && !links {
+                self.skip_while(|b| b == b'[');
+                continue;
+            }
+            // Neither is read as a run, and counting each time would be slow.
+            let run = if matches!(b, b'[' | b'<' | b'\\') {
+                1
+            } else {
+                self.rest().iter().take_while(|&&c| c == b).count()
+            };
             match b {
                 b'\\' => self.at = (self.at + 2).min(self.text.len()),
                 b'`' => {
@@ -1024,9 +1036,11 @@ impl Scanner<'_> {
                 b'[' => {
                     self.at += 1;
                     let Some(end) = find(self.rest(), b"](") else {
+                        links = false;
                         continue;
                     };
                     let Some(close) = self.rest()[end..].iter().position(|&b| b == b')') else {
+                        links = false;
                         continue;
                     };
                     let target = from + 1 + end + 1;
@@ -1034,7 +1048,7 @@ impl Scanner<'_> {
                     self.add(from, target, Kind::Link);
                     self.mark(target, Kind::String);
                 }
-                _ => self.at += 1,
+                _ => self.at += run,
             }
         }
     }
