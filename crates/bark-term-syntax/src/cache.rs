@@ -75,8 +75,15 @@ impl Cache {
                         self.changed = 0;
                         return self.arrived(target) || self.advance(rope, target, limit);
                     }
-                    next.1 = state;
+                    if next.1 != state {
+                        // Those after it were saved for the state it had.
+                        next.1 = state;
+                        self.changed = self.changed.max(line);
+                    }
                     self.right += 1;
+                    if self.right == self.saved.len() {
+                        self.changed = 0;
+                    }
                     last_saved = line;
                 } else if line - last_saved >= GAP {
                     self.saved.insert(self.right, (line, state));

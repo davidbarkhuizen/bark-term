@@ -3,6 +3,8 @@ use std::ops::Range;
 use ropey::{Rope, RopeSlice};
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::search::find_text;
+
 /// How far to look for the edge of a character made of several code points.
 const GRAPHEME_WINDOW: usize = 64;
 
@@ -101,8 +103,8 @@ struct Cursors {
 
 /// What happens to the cursors after an edit.
 enum After {
-    /// One cursor after each new piece of text.
-    Collapse,
+    /// One cursor after each new piece of text. The view follows this one.
+    Collapse(usize),
     /// Every selection keeps its text.
     Keep,
 }
@@ -230,7 +232,7 @@ impl Buffer {
     fn replace_selections(&mut self, step: Step, text: impl Fn(&Rope, &Selection) -> String) {
         let edits = self.cursors.all.iter();
         let edits = edits.map(|s| (s.range(), text(&self.rope, s))).collect();
-        self.edit(edits, step, After::Collapse);
+        self.edit(edits, step, After::Collapse(self.cursors.primary));
     }
 
     /// Pastes one piece per cursor if the counts match, otherwise all at each.
@@ -247,7 +249,7 @@ impl Buffer {
                 (s.range(), text.clone())
             })
             .collect();
-        self.edit(edits, Step::Other, After::Collapse);
+        self.edit(edits, Step::Other, After::Collapse(self.cursors.primary));
     }
 
     /// Deletes each selection or, where nothing is selected, up to `motion`.
@@ -278,7 +280,7 @@ impl Buffer {
     fn delete_ranges(&mut self, ranges: Vec<Selection>, step: Step) {
         let ranges = merge(ranges, self.cursors.primary);
         let edits = ranges.all.iter().map(|s| (s.range(), String::new()));
-        self.edit(edits.collect(), step, After::Collapse);
+        self.edit(edits.collect(), step, After::Collapse(ranges.primary));
     }
 
     /// Replaces some ranges, in order and not overlapping, as one undo step.
@@ -372,7 +374,7 @@ impl Buffer {
         self.last_contents += 1;
         self.contents = self.last_contents;
         self.cursors = match after {
-            After::Collapse => {
+            After::Collapse(primary) => {
                 // A cursor with nothing to change stays where it was.
                 let end = |place: &Range<usize>| {
                     let key = (place.start, place.end);
@@ -382,7 +384,6 @@ impl Buffer {
                     }
                 };
                 let all: Vec<_> = places.iter().map(|p| Selection::at(end(p))).collect();
-                let primary = before.primary.min(all.len() - 1);
                 merge(all, primary)
             }
             After::Keep => {
@@ -531,19 +532,22 @@ impl Buffer {
     // ---- copying ----
 
     /// The selected text, one piece per cursor; whole lines where none is.
+    /// Cursors that share a line give it once.
     pub fn copy(&self) -> Vec<String> {
-        self.cursors
-            .all
-            .iter()
-            .map(|s| {
-                let range = if s.is_empty() {
-                    self.line_range(s.head)
-                } else {
-                    s.range()
-                };
-                self.rope.slice(range).to_string()
-            })
-            .collect()
+        let mut last_line = None;
+        let pieces = self.cursors.all.iter().filter_map(|s| {
+            let range = if s.is_empty() {
+                let line = self.line_range(s.head);
+                if last_line.replace(line.clone()) == Some(line.clone()) {
+                    return None;
+                }
+                line
+            } else {
+                s.range()
+            };
+            Some(self.rope.slice(range).to_string())
+        });
+        pieces.collect()
     }
 
     pub fn cut(&mut self) -> Vec<String> {
@@ -633,18 +637,8 @@ impl Buffer {
 
     /// Finds single-line text at or after a position.
     fn find_from(&self, needle: &str, from: usize) -> Option<usize> {
-        let first = self.rope.char_to_line(from);
-        let mut start = from;
-        for line in first..self.rope.len_lines() {
-            let end = self.rope.line_to_char(line + 1);
-            let text = self.rope.slice(start..end);
-            let text = std::borrow::Cow::from(text);
-            if let Some(byte) = text.find(needle) {
-                return Some(start + text[..byte].chars().count());
-            }
-            start = end;
-        }
-        None
+        let found = find_text(&self.rope, needle, self.rope.char_to_byte(from))?;
+        Some(self.rope.byte_to_char(found))
     }
 
     fn word_at(&self, pos: usize) -> Selection {
@@ -972,6 +966,18 @@ mod tests {
             assert_eq!(b.undo(), old != new);
             assert_eq!(b.rope().to_string(), old);
         }
+    }
+
+    #[test]
+    fn cutting_shared_lines_keeps_the_right_cursor() {
+        let mut b = buffer("aaaa\nbbbb\ncccc\ndddd\n");
+        // Two on the first line, and the view follows the one on the second.
+        cursors(&mut b, &[1, 3, 16, 6]);
+        assert_eq!(b.cut(), ["aaaa\n", "bbbb\n", "dddd\n"]);
+        assert_eq!(b.rope().to_string(), "cccc\n");
+        let heads: Vec<_> = b.selections().iter().map(|s| s.head).collect();
+        assert_eq!(heads, [0, 5]);
+        assert_eq!(b.primary().head, 0);
     }
 
     #[test]

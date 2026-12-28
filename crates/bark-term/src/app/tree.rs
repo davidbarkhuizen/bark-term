@@ -644,6 +644,9 @@ impl App {
             self.notice = why;
         } else if let Some(name) = from.file_name() {
             let to = folder.join(name);
+            if self.is_taken(&to) {
+                return;
+            }
             self.send(Job::Tree(TreeJob::Rename(from.to_owned(), to)));
         }
     }
@@ -748,7 +751,7 @@ impl App {
             Naming::Folder(folder) => TreeJob::CreateFolder(folder.join(name)),
             Naming::Rename(from) => {
                 let to = from.with_file_name(name);
-                if to == from || self.is_saving_below(&from) {
+                if to == from || self.is_saving_below(&from) || self.is_taken(&to) {
                     return;
                 }
                 TreeJob::Rename(from, to)
@@ -764,6 +767,21 @@ impl App {
             self.notice = SAVING.into();
         }
         saving
+    }
+
+    /// Two tabs must not share a file, and one may have no file there yet.
+    fn is_taken(&mut self, to: &Path) -> bool {
+        let real = real(to);
+        // If there is something, renaming fails and says so.
+        let taken = real.symlink_metadata().is_err()
+            && self
+                .documents
+                .iter()
+                .any(|d| d.path.as_ref().is_some_and(|p| p.starts_with(&real)));
+        if taken {
+            self.notice = format!("{} is already open in another tab", shown(to));
+        }
+        taken
     }
 
     fn saves_below(&self, real: &Path) -> bool {
@@ -864,7 +882,7 @@ impl App {
             let path = path.and_then(|p| moved(p, &real_from, &real_to));
             if let Some(path) = path {
                 let old = document.path.replace(path);
-                if document.saving.is_some() {
+                if document.saving.is_some() && document.moved_from.is_none() {
                     // That save was asked for with the old path.
                     document.moved_from = old;
                 }

@@ -36,7 +36,9 @@ impl Field {
 
     /// Adds typed or pasted text, as far as it fits on one line.
     pub fn insert(&mut self, text: &str) {
-        self.buffer.insert(text.lines().next().unwrap_or(""));
+        // Terminals can paste a line end as a carriage return.
+        self.buffer
+            .insert(text.split(['\r', '\n']).next().unwrap_or(""));
     }
 
     /// Returns where the cursor goes.

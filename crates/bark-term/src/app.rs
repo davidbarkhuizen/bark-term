@@ -214,7 +214,7 @@ impl App {
     pub fn run(&mut self, session: &mut Session, messages: &Receiver<Message>) -> io::Result<()> {
         while !self.quit {
             if std::mem::take(&mut self.redraw) {
-                session.0.clear()?;
+                session.redraw()?;
             }
             session.0.draw(|frame| self.draw(frame))?;
             self.ask_for_colours();
@@ -545,9 +545,10 @@ impl App {
             }
             Done::Reloaded {
                 id,
+                path,
                 contents,
                 result,
-            } => self.reloaded(id, contents, result),
+            } => self.reloaded(id, &path, contents, result),
             Done::Saved {
                 id,
                 contents,
@@ -555,7 +556,12 @@ impl App {
                 result,
                 save_as,
             } => self.saved(id, contents, path, result, save_as),
-            Done::Checked { id, known, found } => self.checked(id, known, found),
+            Done::Checked {
+                id,
+                path,
+                known,
+                found,
+            } => self.checked(id, &path, known, found),
             Done::Completed { typed, names } => {
                 if let Some(Prompt::Open(path) | Prompt::SaveAs(_, path) | Prompt::Move(_, path)) =
                     &mut self.prompt
@@ -772,9 +778,14 @@ impl App {
 
     // ---- changes on disk ----
 
-    fn checked(&mut self, id: Id, known: Fingerprint, found: Fingerprint) {
+    fn checked(&mut self, id: Id, path: &Path, known: Fingerprint, found: Fingerprint) {
         let Some(index) = self.index(id) else { return };
         let document = &mut self.documents[index];
+        if document.path.as_deref() != Some(path) {
+            // Renamed meanwhile, so this says nothing about its file.
+            self.check(index);
+            return;
+        }
         if document.print != known || document.saving.is_some() {
             return;
         }
@@ -810,9 +821,24 @@ impl App {
         }
     }
 
-    fn reloaded(&mut self, id: Id, contents: u64, result: Result<(Loaded, Format), LoadError>) {
+    fn reloaded(
+        &mut self,
+        id: Id,
+        path: &Path,
+        contents: u64,
+        result: Result<(Loaded, Format), LoadError>,
+    ) {
         let Some(index) = self.index(id) else { return };
         let document = &mut self.documents[index];
+        if document.path.as_deref() != Some(path) {
+            // Renamed meanwhile. Do not lose what was typed since.
+            if document.buffer.contents() == contents && document.saving.is_none() {
+                self.reload(index);
+            } else {
+                self.check(index);
+            }
+            return;
+        }
         let name = document.name();
         let (loaded, format) = match result {
             Ok(loaded) => loaded,
@@ -1517,7 +1543,12 @@ impl App {
     fn paste(&mut self, desktop: Option<String>) {
         self.wait = None;
         let pieces = self.clipboard.paste(desktop);
-        self.insert_pieces(&pieces);
+        if pieces.iter().all(String::is_empty) {
+            // Going on would only delete what is selected.
+            self.notice = "nothing to paste".into();
+        } else {
+            self.insert_pieces(&pieces);
+        }
         self.release();
     }
 
@@ -1739,7 +1770,7 @@ impl App {
                     let document = self.document();
                     let rope = document.buffer.rope();
                     let line = (line - 1).min(rope.len_lines() - 1);
-                    let at = rope.line_to_char(line) + column - 1;
+                    let at = rope.line_to_char(line).saturating_add(column - 1);
                     let at = at.min(document.buffer.line_end(line));
                     let at = document.buffer.boundary(at);
                     document.buffer.set_selections(vec![Selection::at(at)]);

@@ -102,6 +102,7 @@ pub enum Done {
     },
     Reloaded {
         id: Id,
+        path: PathBuf,
         contents: u64,
         result: Result<(Loaded, Format), LoadError>,
     },
@@ -114,6 +115,7 @@ pub enum Done {
     },
     Checked {
         id: Id,
+        path: PathBuf,
         known: Fingerprint,
         found: Fingerprint,
     },
@@ -208,6 +210,7 @@ fn work(job: Job, store: Option<&Store>) -> Option<Done> {
                 let format = Format::of(&loaded.text);
                 (loaded, format)
             }),
+            path,
         },
         Job::Save(save) => run_save(save, store),
         Job::Check { id, path, known } => Done::Checked {
@@ -215,6 +218,7 @@ fn work(job: Job, store: Option<&Store>) -> Option<Done> {
             known,
             // If it cannot be read, saving will say so.
             found: Fingerprint::of(&path, &known).ok()?,
+            path,
         },
         Job::Complete {
             typed,

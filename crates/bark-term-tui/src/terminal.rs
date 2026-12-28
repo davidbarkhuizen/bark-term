@@ -13,7 +13,7 @@ use crossterm::{cursor, execute, queue};
 use ratatui::Terminal;
 use ratatui::backend::{Backend, ClearType as Region, CrosstermBackend, WindowSize};
 use ratatui::buffer::Cell;
-use ratatui::layout::{Position, Size};
+use ratatui::layout::{Position, Rect, Size};
 use unicode_width::UnicodeWidthStr;
 
 type Out = BufWriter<Stdout>;
@@ -51,6 +51,14 @@ impl Session {
             EnableMouseCapture
         )?;
         Ok(session)
+    }
+
+    /// Makes the next drawing send the whole screen again.
+    pub fn redraw(&mut self) -> io::Result<()> {
+        // `Terminal::clear` would ask the terminal where the cursor is, and
+        // our own input thread could take the answer.
+        let size = self.0.size()?;
+        self.0.resize(Rect::from((Position::ORIGIN, size)))
     }
 }
 

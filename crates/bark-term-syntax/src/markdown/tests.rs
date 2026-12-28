@@ -53,6 +53,7 @@ fn blocks() {
         "list[done p(a); todo p(b); p(c)]"
     );
     assert_eq!(of("- [x] a\n\n- [ ] b\n"), "list[done p(a); todo p(b)]");
+    assert_eq!(of("- `[x]` a\n"), "list[p([x] a)]");
     assert_eq!(of("```rust\nlet a;\n```\n"), "code(let a;\n)");
     assert_eq!(of("|a|b|\n|-|:-:|\n|1|**2**|\n"), "table(a|b / 1|2)");
 }

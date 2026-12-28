@@ -1,4 +1,5 @@
 use super::*;
+use crate::Kind;
 use bark_term_core::{Buffer, Motion, Selection};
 
 fn all(cache: &mut Cache, rope: &Rope) -> Spans {
@@ -67,6 +68,26 @@ fn edits_give_the_same_result_as_starting_again() {
         let fresh = all(&mut Cache::new(Language::JavaScript), rope);
         assert_eq!(all(&mut cache, rope), fresh, "seed {seed}");
     }
+}
+
+#[test]
+fn a_second_edit_does_not_trust_states_from_before_the_first() {
+    let mut buffer = Buffer::new(Rope::from_str(&"let a = 1;\n".repeat(5_000)));
+    let mut cache = Cache::new(Language::Rust);
+    all(&mut cache, buffer.rope());
+    // Each time, look only at some later line.
+    for (line, text, seen) in [(1_000, "/*", 2_000), (10, "x", 4_000)] {
+        let at = buffer.rope().line_to_char(line);
+        buffer.set_selections(vec![Selection::at(at)]);
+        buffer.insert(text);
+        cache.edit(&buffer.take_edits());
+        while !cache.advance(buffer.rope(), seen, 100) {}
+    }
+    let rope = buffer.rope();
+    let range = rope.line_to_byte(4_000)..rope.line_to_byte(4_001);
+    // The comment is still open here.
+    let comment = vec![(range.start..range.end - 1, Kind::Comment)];
+    assert_eq!(cache.highlight(rope, range).spans, comment);
 }
 
 #[test]

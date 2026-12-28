@@ -55,9 +55,15 @@ impl Parser {
         }
         match self.pending[..] {
             [] => None,
-            [0x1b] | [0x1b, b'[' | b'O'] | [0x1b, 0x1b] => Some(AFTER_ESCAPE),
+            [0x1b] | [0x1b, 0x1b | b'[' | b'O' | b']' | b'P' | b'_' | b'^'] => Some(AFTER_ESCAPE),
             _ => Some(AFTER_PART),
         }
+    }
+
+    /// Whether a reply or title has begun. They arrive in one go, so more bytes
+    /// must not extend the wait: it may have been a key press after all.
+    pub fn in_string(&self) -> bool {
+        self.paste.is_none() && matches!(self.pending[..], [0x1b, b']' | b'P' | b'_' | b'^', _, ..])
     }
 
     /// Settles what is pending, because nothing more has arrived.
@@ -74,7 +80,8 @@ impl Parser {
                 events.push(key(KeyCode::Esc, KeyModifiers::NONE));
                 events.push(key(KeyCode::Esc, KeyModifiers::NONE));
             }
-            [0x1b, c @ (b'[' | b'O')] => {
+            // Alt and a character that can also begin something longer.
+            [0x1b, c @ (b'[' | b'O' | b']' | b'P' | b'_' | b'^')] => {
                 events.push(key(KeyCode::Char(char::from(c)), KeyModifiers::ALT));
             }
             // Part of a longer sequence. Typing it would be worse than losing it.
@@ -134,6 +141,10 @@ fn sequence(bytes: &[u8]) -> Parsed {
         [0x1b] => Parsed::Unfinished,
         [0x1b, b'[', rest @ ..] => control(rest),
         [0x1b, b'O'] => Parsed::Unfinished,
+        // Alt+O, then the start of something else.
+        [0x1b, b'O', 0x1b, ..] => {
+            Parsed::Event(2, Some(key(KeyCode::Char('O'), KeyModifiers::ALT)))
+        }
         [0x1b, b'O', c, ..] => Parsed::Event(3, letter(*c, KeyModifiers::NONE)),
         // Replies and titles, which end with BEL or ESC \.
         [0x1b, b']' | b'P' | b'_' | b'^', rest @ ..] => {
@@ -461,6 +472,24 @@ mod tests {
             &mut events,
         );
         assert_eq!(events, [key(KeyCode::Char('y'), NONE)]);
+    }
+
+    #[test]
+    fn alt_and_the_start_of_a_sequence_is_a_key() {
+        for c in "[O]P_^".chars() {
+            let (mut parser, mut events) = (Parser::default(), vec![]);
+            parser.feed(format!("\x1b{c}").as_bytes(), &mut events);
+            assert!(events.is_empty());
+            assert!(parser.wait().unwrap() < Duration::from_millis(100));
+            parser.expire(&mut events);
+            parser.feed(b"x", &mut events);
+            let alt = key(KeyCode::Char(c), KeyModifiers::ALT);
+            assert_eq!(events, [alt, key(KeyCode::Char('x'), NONE)]);
+        }
+        let (mut parser, mut events) = (Parser::default(), vec![]);
+        parser.feed(b"\x1bO\x1b[A", &mut events);
+        let alt = key(KeyCode::Char('O'), KeyModifiers::ALT);
+        assert_eq!(events, [alt, key(KeyCode::Up, NONE)]);
     }
 
     #[test]

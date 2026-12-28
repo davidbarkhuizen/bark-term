@@ -397,6 +397,41 @@ fn shortcuts_in_pieces_never_type_text() {
 }
 
 #[test]
+fn redrawing_does_not_ask_the_terminal_anything() {
+    let folder = folder(&[("a.txt", "one\n")]);
+    let mut editor = Editor::start(folder.path(), &["a.txt"]);
+    editor.shows("1 one");
+    editor.send(b"\x10");
+    editor.shows("Command:");
+    editor.screen.lock().unwrap().bytes.clear();
+    editor.send(b"redraw\r");
+    // Longer than an unanswered question about the cursor would take to fail.
+    thread::sleep(Duration::from_millis(2500));
+    let sent = editor.screen.lock().unwrap().bytes.clone();
+    let sent = String::from_utf8_lossy(&sent).into_owned();
+    assert!(sent.contains("\x1b[2J") && !sent.contains("\x1b[6n"));
+    editor.send(b"still ");
+    editor.shows("1 still one");
+}
+
+#[test]
+fn alt_and_a_letter_never_silences_the_keyboard() {
+    let folder = folder(&[("a.txt", "\n")]);
+    let mut editor = Editor::start(folder.path(), &["a.txt"]);
+    editor.send(b"\x1bP");
+    thread::sleep(Duration::from_millis(150));
+    editor.send(b"kept");
+    editor.shows("1 kept");
+    // Even if more followed at once, and typing never pauses.
+    editor.send(b"\x1bPx");
+    for _ in 0..25 {
+        thread::sleep(Duration::from_millis(100));
+        editor.send(b"y");
+    }
+    editor.shows("1 kepty");
+}
+
+#[test]
 fn deleting_in_the_tree_uses_the_trash() {
     let folder = folder(&[]);
     fs::create_dir(folder.path().join("project")).unwrap();

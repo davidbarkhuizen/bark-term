@@ -485,6 +485,36 @@ fn copy_and_paste_with_several_cursors() {
 }
 
 #[test]
+fn pasting_nothing_keeps_the_selection() {
+    let mut run = start(&[("a.txt", "precious")], &["a.txt"]);
+    run.press("ctrl+a");
+    run.press("ctrl+v");
+    assert_eq!(run.text(), "precious");
+    assert_eq!(run.app.notice, "nothing to paste");
+}
+
+#[test]
+fn a_line_pasted_into_a_prompt_loses_its_ending() {
+    let mut run = start(&[("a.txt", "a needle")], &["a.txt"]);
+    for ending in ["\r", "\n", "\r\n"] {
+        run.press("ctrl+f");
+        run.press("ctrl+a");
+        run.event(Event::Paste(format!("needle{ending}more")));
+        assert_eq!(run.app.find.pattern, "needle");
+        run.press("esc");
+    }
+}
+
+#[test]
+fn a_huge_column_goes_to_the_end_of_the_line() {
+    let mut run = start(&[("a.txt", "one\ntwo\n")], &["a.txt"]);
+    run.press("ctrl+g");
+    run.typed(&format!("2:{}\r", usize::MAX).replace('\r', ""));
+    run.press("enter");
+    assert_eq!(run.app.document().buffer.primary().head, 7);
+}
+
+#[test]
 fn the_palette_runs_commands() {
     let mut run = start(&[("a", "one\ntwo\nthree")], &["a"]);
     run.press("ctrl+p");
@@ -900,6 +930,50 @@ fn saving_just_after_a_rename_or_move_uses_the_new_path() {
         assert_eq!(run.app.document().path.as_ref(), Some(&to));
         assert!(!run.app.document().modified());
     }
+}
+
+#[test]
+fn checking_or_reloading_just_after_a_rename_uses_the_new_path() {
+    for reload in [false, true] {
+        let mut run = project(&[("a.txt", "old")]);
+        let (from, to) = (run.path("project/a.txt"), run.path("project/b.txt"));
+        run.app.open(from.clone(), false);
+        run.until("open", |app| app.documents[0].path.is_some());
+        run.app
+            .send(Job::Tree(disk::TreeJob::Rename(from, to.clone())));
+        if reload {
+            run.app.reload(0);
+            run.until("reload", |app| app.notice.contains("reloaded"));
+        } else {
+            run.app.check(0);
+            run.until("rename", |app| app.documents[0].path.as_ref() == Some(&to));
+            // The first check's answer, then that of the one it leads to.
+            fs::write(&to, "new").unwrap();
+            run.until("check", |app| app.notice.contains("reloaded"));
+            assert_eq!(run.text(), "new");
+        }
+        assert!(!run.app.document().gone && !run.app.document().modified());
+    }
+}
+
+#[test]
+fn a_file_is_not_renamed_to_the_path_of_another_tab() {
+    let mut run = project(&[("a.txt", "a"), ("sub/c.txt", "")]);
+    for name in ["project/b.txt", "project/sub/a.txt"] {
+        run.app.open(run.path(name), false);
+        run.until("open", |app| app.wait.is_none());
+    }
+    let from = run.path("project/a.txt");
+    run.app.accept_name(Naming::Rename(from.clone()), "b.txt");
+    assert!(run.app.notice.contains("open in another tab"));
+    run.app.notice.clear();
+    let sub = run.path("project/sub");
+    run.app.move_into(&from, &sub);
+    assert!(run.app.notice.contains("open in another tab"));
+    // Something that is there is reported as before.
+    run.app.accept_name(Naming::Rename(from.clone()), "sub");
+    run.until("refused", |app| app.notice.contains("already exists"));
+    assert!(from.exists());
 }
 
 #[test]
