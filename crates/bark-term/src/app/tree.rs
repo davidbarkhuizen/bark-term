@@ -2,21 +2,24 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use bark_term_core::Motion;
-use bark_term_project::tree::{Entry, Kind};
+use bark_term_project::tree::{Entry, Kind, real};
 use bark_term_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use bark_term_tui::{Field, printable};
 
-use super::{App, Focus, shown};
+use super::{App, Focus, expand, shown, shown_folder};
 use crate::command::{Command, Movement};
 use crate::disk::{Job, TreeJob};
-use crate::prompt::{Action, Menu, Naming, Prompt};
+use crate::prompt::{Action, Menu, Naming, PathField, Prompt};
 
 /// Lets a burst of changes finish before listing a folder again.
 const SETTLE: Duration = Duration::from_millis(150);
+
+/// How long a drag is held at an edge for each row that it scrolls.
+const SCROLL: Duration = Duration::from_millis(100);
 
 pub struct Tree {
     pub root: PathBuf,
@@ -31,6 +34,20 @@ pub struct Tree {
     refresh_at: Option<Instant>,
     /// Something new, to choose once it is listed.
     wanted: Option<PathBuf>,
+    pub drag: Option<Drag>,
+}
+
+/// The left button is held on something in the tree.
+pub struct Drag {
+    from: PathBuf,
+    /// The pointer has left the item, so this is no longer a click.
+    begun: bool,
+    at: (u16, u16),
+    /// The folder it would move to if it were released now.
+    pub target: Option<PathBuf>,
+    /// That in words, or why it cannot move.
+    status: String,
+    scroll_at: Option<Instant>,
 }
 
 pub struct TreeRow {
@@ -56,6 +73,15 @@ impl Tree {
             stale: HashSet::new(),
             refresh_at: None,
             wanted: None,
+            drag: None,
+        }
+    }
+
+    /// A path as it is in the project.
+    fn relative(&self, path: &Path) -> String {
+        match path.strip_prefix(&self.root) {
+            Ok(rest) => printable(&rest.to_string_lossy()),
+            Err(_) => shown(path),
         }
     }
 
@@ -65,6 +91,28 @@ impl Tree {
 
     pub fn due(&self) -> Option<Instant> {
         self.refresh_at
+    }
+
+    pub fn scroll_due(&self) -> Option<Instant> {
+        self.drag.as_ref()?.scroll_at
+    }
+
+    pub fn drag_status(&self) -> Option<&str> {
+        let drag = self.drag.as_ref().filter(|drag| drag.begun)?;
+        Some(&drag.status)
+    }
+
+    /// Scrolls without changing which row is chosen.
+    fn scroll(&mut self, down: bool, rows: usize) {
+        self.top = if down {
+            (self.top + rows).min(self.last_top()).max(self.top)
+        } else {
+            self.top.saturating_sub(rows)
+        };
+    }
+
+    fn last_top(&self) -> usize {
+        self.rows.len().saturating_sub(self.height)
     }
 
     fn rebuild(&mut self) {
@@ -80,6 +128,10 @@ impl Tree {
             self.chosen = index;
         }
         self.chosen = self.chosen.min(self.rows.len().saturating_sub(1));
+        let drag = self.drag.as_ref();
+        if drag.is_some_and(|drag| !self.rows.iter().any(|row| row.path == drag.from)) {
+            self.drag = None;
+        }
     }
 
     fn add_rows(&self, folder: &Path, depth: usize, rows: &mut Vec<TreeRow>) {
@@ -128,14 +180,10 @@ impl Tree {
     }
 }
 
-/// Where something in the tree really is, as tabs hold it. If it is a link
-/// itself, that is the link and not what it leads to.
-fn real(path: &Path) -> PathBuf {
-    let folder = path.parent().and_then(|folder| folder.canonicalize().ok());
-    match (folder, path.file_name()) {
-        (Some(folder), Some(name)) => folder.join(name),
-        _ => path.to_owned(),
-    }
+const SAVING: &str = "still saving: try again";
+
+fn name(path: &Path) -> String {
+    printable(&path.file_name().unwrap_or_default().to_string_lossy())
 }
 
 /// The new place of a path that was renamed, or that is inside a renamed folder.
@@ -164,6 +212,7 @@ impl App {
             return;
         };
         tree.visible = !tree.visible;
+        tree.drag = None;
         self.focus = if tree.visible {
             Focus::Tree
         } else {
@@ -197,6 +246,10 @@ impl App {
                     self.notice = format!("cannot list {}: {error}", shown(&folder));
                 }
             }
+        }
+        // Something else may be under the pointer now.
+        if let Some(at) = self.drag_at() {
+            self.drag_to(at);
         }
     }
 
@@ -326,6 +379,7 @@ impl App {
         let (path, kind) = if let Some(clicked) = tree.rows.get(row) {
             tree.chosen = row;
             commands.push(("Rename", Command::TreeRename));
+            commands.push(("Move", Command::TreeMove));
             commands.push(("Delete", Command::TreeDelete));
             (clicked.path.clone(), clicked.kind)
         } else {
@@ -378,9 +432,265 @@ impl App {
         }
         let target = Some((path, kind));
         match command {
+            Command::TreeMove => self.ask_where_to_move(target),
             Command::TreeDelete => self.ask_to_trash(target),
             _ => self.ask_tree_name(command, target),
         }
+    }
+
+    // ---- dragging ----
+
+    /// The left button went down on the chosen row.
+    pub(super) fn press_in_tree(&mut self, mouse: MouseEvent) {
+        let Some(tree) = &mut self.tree else { return };
+        if let Some(row) = tree.rows.get(tree.chosen) {
+            tree.drag = Some(Drag {
+                from: row.path.clone(),
+                begun: false,
+                at: (mouse.column, mouse.row),
+                target: None,
+                status: String::new(),
+                scroll_at: None,
+            });
+        }
+    }
+
+    /// Returns false if nothing was being dragged.
+    pub(super) fn stop_tree_drag(&mut self) -> bool {
+        let drag = self.tree.as_mut().and_then(|tree| tree.drag.take());
+        drag.is_some_and(|drag| drag.begun)
+    }
+
+    fn drag_at(&self) -> Option<(u16, u16)> {
+        Some(self.tree.as_ref()?.drag.as_ref()?.at)
+    }
+
+    /// Uses the mouse while the button is held on something in the tree.
+    /// Returns false if the event still has to be dealt with.
+    pub(super) fn mouse_with_tree_drag(&mut self, mouse: MouseEvent) -> bool {
+        let Some(held_at) = self.drag_at() else {
+            return false;
+        };
+        let at = (mouse.column, mouse.row);
+        match mouse.kind {
+            MouseEventKind::Drag(MouseButton::Left) => self.drag_to(at),
+            MouseEventKind::Up(MouseButton::Left) => self.drop_at(at),
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                if let Some(tree) = &mut self.tree {
+                    tree.scroll(mouse.kind == MouseEventKind::ScrollDown, 3);
+                }
+                self.drag_to(held_at);
+            }
+            // The release was missed: tmux does not report one over another pane.
+            MouseEventKind::Moved => {
+                self.stop_tree_drag();
+            }
+            MouseEventKind::Down(_) => {
+                self.stop_tree_drag();
+                return false;
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// The row at a place on the screen: none outside the tree, and nothing
+    /// in it below the last row.
+    fn tree_row_at(&self, at: (u16, u16)) -> Option<Option<&TreeRow>> {
+        let area = self.places.tree;
+        let tree = self.tree.as_ref()?;
+        let row = || tree.rows.get(tree.top + usize::from(at.1 - area.y));
+        area.contains(at.into()).then(row)
+    }
+
+    /// Works out what a release here would do.
+    fn drag_to(&mut self, at: (u16, u16)) {
+        let Some(tree) = &self.tree else { return };
+        let Some(drag) = &tree.drag else { return };
+        let from = drag.from.clone();
+        let folder = match self.tree_row_at(at) {
+            Some(Some(row)) if row.path == from => {
+                if !drag.begun {
+                    return;
+                }
+                None
+            }
+            Some(Some(row)) => match row.kind {
+                Kind::Folder => Some(Ok(row.path.clone())),
+                Kind::Loop => Some(Err("this link leads back to a folder above it".to_owned())),
+                Kind::File | Kind::Other => row.path.parent().map(|p| Ok(p.to_owned())),
+            },
+            Some(None) => Some(Ok(tree.root.clone())),
+            None => None,
+        };
+        let checked = folder.map(|folder| {
+            let folder = folder?;
+            self.check_move(&from, &folder)?;
+            Ok(folder)
+        });
+        let (target, status) = match checked {
+            Some(Ok(folder)) => {
+                let status = format!("move {} to {}", name(&from), self.place(&folder));
+                (Some(folder), status)
+            }
+            Some(Err(why)) => (None, why),
+            None => (None, "release here to cancel the move".to_owned()),
+        };
+        let area = self.places.tree;
+        let Some(tree) = &mut self.tree else { return };
+        let more = area.contains(at.into())
+            && (at.1 == area.y && tree.top > 0
+                || at.1 + 1 == area.bottom() && tree.top < tree.last_top());
+        if let Some(drag) = &mut tree.drag {
+            let next = || Instant::now() + SCROLL;
+            *drag = Drag {
+                from,
+                begun: true,
+                at,
+                target,
+                status,
+                scroll_at: more.then(|| drag.scroll_at.unwrap_or_else(next)),
+            };
+        }
+    }
+
+    /// The terminal reports nothing while the pointer is held still.
+    pub(super) fn scroll_while_dragging(&mut self, now: Instant) {
+        let top = self.places.tree.y;
+        let Some(tree) = &mut self.tree else { return };
+        let Some(drag) = &mut tree.drag else { return };
+        if drag.scroll_at.is_none_or(|due| due > now) {
+            return;
+        }
+        drag.scroll_at = None;
+        let at = drag.at;
+        tree.scroll(at.1 != top, 1);
+        self.drag_to(at);
+    }
+
+    fn drop_at(&mut self, at: (u16, u16)) {
+        self.drag_to(at);
+        let under = self.tree_row_at(at);
+        let outside = under.is_none();
+        let row = under.flatten().map(|row| row.path.clone());
+        let Some(tree) = &mut self.tree else { return };
+        let Some(drag) = tree.drag.take() else { return };
+        if !drag.begun {
+            // An ordinary click, and the pointer is still on the row.
+            let index = tree.rows.iter().position(|r| Some(&r.path) == row.as_ref());
+            if let Some(index) = index {
+                tree.chosen = index;
+                self.activate_tree_row();
+            }
+            return;
+        }
+        let Some(folder) = drag.target else {
+            let cancelled = outside || row.as_ref() == Some(&drag.from);
+            self.notice = if cancelled {
+                "not moved".into()
+            } else {
+                drag.status
+            };
+            return;
+        };
+        let from = tree.relative(&drag.from);
+        self.prompt = Some(Prompt::Choice {
+            question: format!("Move {from} to {}?", self.place(&folder)),
+            options: vec![('m', "Move", Action::Move(drag.from, folder))],
+        });
+    }
+
+    // ---- moving ----
+
+    /// How to name a folder that something moves to. If a link leads there,
+    /// this says where it really is.
+    fn place(&self, folder: &Path) -> String {
+        let Some(tree) = &self.tree else {
+            return shown(folder);
+        };
+        let real_root = tree.root.canonicalize();
+        match (folder.canonicalize(), folder.strip_prefix(&tree.root)) {
+            (Ok(real), Ok(rest)) if real_root.is_ok_and(|root| root.join(rest) != real) => {
+                shown(&real)
+            }
+            (_, Ok(rest)) if rest.as_os_str().is_empty() => "the project folder".into(),
+            _ => tree.relative(folder),
+        }
+    }
+
+    /// Why something cannot move to a folder, as far as is known beforehand.
+    fn check_move(&self, from: &Path, folder: &Path) -> Result<(), String> {
+        let real_folder = folder.canonicalize().ok().filter(|f| f.is_dir());
+        let Some(real_folder) = real_folder else {
+            return Err(format!("{} is no longer there", shown(folder)));
+        };
+        let real_from = real(from);
+        if real_from.parent() == Some(&real_folder) {
+            let place = self.place(folder);
+            return Err(format!("{} is already in {place}", name(from)));
+        }
+        if real_folder.starts_with(&real_from) {
+            return Err("a folder cannot be moved into itself".into());
+        }
+        if self.saves_below(&real_from) {
+            return Err(SAVING.into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn move_into(&mut self, from: &Path, folder: &Path) {
+        // Things may have changed since the question was asked.
+        if let Err(why) = self.check_move(from, folder) {
+            self.notice = why;
+        } else if let Some(name) = from.file_name() {
+            let to = folder.join(name);
+            self.send(Job::Tree(TreeJob::Rename(from.to_owned(), to)));
+        }
+    }
+
+    pub(super) fn ask_where_to_move(&mut self, target: Option<(PathBuf, Kind)>) {
+        let Some((from, _)) = target else {
+            self.notice = "nothing is chosen in the project tree".into();
+            return;
+        };
+        let folder = from.parent().map(shown_folder).unwrap_or_default();
+        let label = format!("Move {} to folder", name(&from));
+        self.prompt = Some(Prompt::Move(from, PathField::new(&label, &folder)));
+    }
+
+    /// A typed path, which may start at the project folder.
+    pub(super) fn in_project(&self, typed: &str) -> PathBuf {
+        let path = expand(typed);
+        match &self.tree {
+            Some(tree) => tree.root.join(path),
+            None => path,
+        }
+    }
+
+    pub(super) fn accept_move(&mut self, from: &Path, typed: &str) {
+        let Some(tree) = &self.tree else { return };
+        if typed.is_empty() {
+            self.notice = "not moved: type a folder".into();
+            return;
+        }
+        let path = self.in_project(typed);
+        let real = path.canonicalize().ok().filter(|path| path.is_dir());
+        let (Some(real), Ok(root)) = (real, tree.root.canonicalize()) else {
+            self.notice = format!("there is no folder {}", shown(&path));
+            return;
+        };
+        if !real.starts_with(&root) {
+            self.notice = format!("{} is not in the project", shown(&real));
+            return;
+        }
+        // Keep to the path in the tree, which may go through a link.
+        let plain = !path.components().any(|part| part == Component::ParentDir);
+        let folder = if plain && path.starts_with(&tree.root) {
+            path.components().collect()
+        } else {
+            real
+        };
+        self.move_into(from, &folder);
     }
 
     // ---- changing ----
@@ -449,16 +759,18 @@ impl App {
 
     /// Moving a file while it is written could leave its tab with the wrong path.
     fn is_saving_below(&mut self, path: &Path) -> bool {
-        let path = real(path);
-        let mut documents = self.documents.iter();
-        let saving = documents.any(|d| {
-            let below = d.path.as_ref().is_some_and(|p| p.starts_with(&path));
-            below && d.saving.is_some()
-        });
+        let saving = self.saves_below(&real(path));
         if saving {
-            self.notice = "still saving: try again".into();
+            self.notice = SAVING.into();
         }
         saving
+    }
+
+    fn saves_below(&self, real: &Path) -> bool {
+        self.documents.iter().any(|d| {
+            let below = d.path.as_ref().is_some_and(|p| p.starts_with(real));
+            below && d.saving.is_some()
+        })
     }
 
     pub(super) fn ask_to_trash(&mut self, target: Option<(PathBuf, Kind)>) {
@@ -496,7 +808,14 @@ impl App {
                     vec![('f', "Delete forever", Action::DeleteForever(path))],
                 );
             } else {
-                self.notice = format!("{}: {error}", shown(path));
+                self.notice = match (&job, &self.tree) {
+                    (TreeJob::Rename(_, to), Some(tree))
+                        if error.kind() == io::ErrorKind::AlreadyExists =>
+                    {
+                        format!("{} already exists", tree.relative(to))
+                    }
+                    _ => format!("{}: {error}", shown(path)),
+                };
             }
             return;
         }
@@ -516,7 +835,13 @@ impl App {
                     tree.wanted = Some(path);
                 }
             }
-            TreeJob::Rename(from, to) => self.renamed(&from, &to),
+            TreeJob::Rename(from, to) => {
+                self.renamed(&from, &to);
+                if let Some(folder) = to.parent().filter(|f| from.parent() != Some(f)) {
+                    self.notice = format!("moved {} to {}", name(&to), self.place(folder));
+                    self.send(Job::List(folder.to_owned()));
+                }
+            }
             TreeJob::Trash(path) | TreeJob::Delete(path) => {
                 self.notice = format!("deleted {}", shown(&path));
                 let path = real(&path);
@@ -546,7 +871,18 @@ impl App {
             }
         }
         if let Some(tree) = &mut self.tree {
-            tree.wanted = Some(to.to_owned());
+            let row = |path: &Path| tree.rows.iter().position(|row| row.path == path);
+            let folder = to.parent().unwrap_or(&tree.root);
+            let open = |index: usize| tree.rows[index].expanded;
+            if folder == tree.root || row(folder).is_some_and(open) {
+                tree.wanted = Some(to.to_owned());
+            } else {
+                // Its new folder is closed, so choose that, or what hides it.
+                tree.wanted = None;
+                if let Some(index) = folder.ancestors().find_map(row) {
+                    tree.chosen = index;
+                }
+            }
             let expanded = tree.expanded.drain();
             let expanded = expanded.map(|p| moved(&p, from, to).unwrap_or(p));
             tree.expanded = expanded.collect();

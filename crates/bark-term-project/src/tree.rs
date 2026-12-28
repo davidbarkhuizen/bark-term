@@ -68,12 +68,27 @@ pub fn create_folder(path: &Path) -> io::Result<()> {
     fs::create_dir(path)
 }
 
-/// Never replaces anything.
+/// Where an item really is, with the links on the way to it resolved. If it is
+/// a link itself, that is the link and not what it leads to.
+pub fn real(path: &Path) -> PathBuf {
+    let folder = path.parent().and_then(|folder| folder.canonicalize().ok());
+    match (folder, path.file_name()) {
+        (Some(folder), Some(name)) => folder.join(name),
+        _ => path.to_owned(),
+    }
+}
+
+/// Renames or moves. Never replaces anything.
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(|error| match error {
-        Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP if !to.starts_with(from) => {
+        Errno::INVAL if real(to).starts_with(real(from)) => {
+            io::Error::other("a folder cannot be moved into itself")
+        }
+        Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP => {
             io::Error::other("this disk cannot rename without the risk of replacing a file")
         }
+        // Copying and then deleting could stop halfway.
+        Errno::XDEV => io::Error::other("cannot move to another disk"),
         error => error.into(),
     })
 }
@@ -99,7 +114,7 @@ pub fn delete(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{MetadataExt, symlink};
 
     #[test]
     fn lists_folders_first_and_recognises_loops() {
@@ -148,7 +163,30 @@ mod tests {
         rename(&at("a"), &at("d")).unwrap();
         assert_eq!(fs::read_to_string(at("d")).unwrap(), "a");
         assert_eq!(fs::read_to_string(at("b")).unwrap(), "");
-        assert!(rename(&at("c"), &at("c/inside")).is_err());
+        symlink("c", at("link")).unwrap();
+        for to in ["c/inside", "link/inside"] {
+            let error = rename(&at("c"), &at(to)).unwrap_err();
+            assert!(error.to_string().contains("into itself"), "{error}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_moved_to_another_disk() {
+        let folder = tempfile::tempdir().unwrap();
+        // Memory is another disk, where there is one.
+        let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
+        let disk = |path: &Path| fs::metadata(path).unwrap().dev();
+        if disk(folder.path()) == disk(other.path()) {
+            return;
+        }
+        let from = folder.path().join("a");
+        fs::write(&from, "a").unwrap();
+        let error = rename(&from, &other.path().join("a")).unwrap_err();
+        assert_eq!(error.to_string(), "cannot move to another disk");
+        assert_eq!(fs::read_to_string(&from).unwrap(), "a");
+        assert!(!other.path().join("a").exists());
     }
 
     #[test]

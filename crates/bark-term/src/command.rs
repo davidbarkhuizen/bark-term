@@ -70,6 +70,7 @@ pub enum Command {
     TreeNewFile,
     TreeNewFolder,
     TreeRename,
+    TreeMove,
     TreeDelete,
 }
 
@@ -257,6 +258,7 @@ pub const COMMANDS: &[Entry] = &[
         &[],
     ),
     entry(C::TreeRename, "tree-rename", "Project Tree: Rename", &[]),
+    entry(C::TreeMove, "tree-move", "Project Tree: Move", &[]),
     entry(C::TreeDelete, "tree-delete", "Project Tree: Delete", &[]),
     entry(C::Palette, "palette", "Command Palette", &["ctrl+p"]),
     entry(C::NextTab, "next-tab", "Next Tab", &["alt+right"]),

@@ -45,6 +45,7 @@ pub enum Job {
     Complete {
         typed: String,
         path: PathBuf,
+        folders_only: bool,
     },
     FindCopies,
     Claim {
@@ -215,9 +216,13 @@ fn work(job: Job, store: Option<&Store>) -> Option<Done> {
             // If it cannot be read, saving will say so.
             found: Fingerprint::of(&path, &known).ok()?,
         },
-        Job::Complete { typed, path } => Done::Completed {
+        Job::Complete {
             typed,
-            names: names(&path),
+            path,
+            folders_only,
+        } => Done::Completed {
+            typed,
+            names: names(&path, folders_only),
         },
         Job::FindCopies => Done::Copies(store.map(Store::abandoned).unwrap_or_default()),
         Job::Claim { id, copy } => Done::Claimed {
@@ -327,7 +332,7 @@ fn run_save(mut save: Save, store: Option<&Store>) -> Done {
 
 /// The names in a folder that begin like the last part of a path. Folders end
 /// with a slash.
-fn names(path: &Path) -> Vec<String> {
+fn names(path: &Path, folders_only: bool) -> Vec<String> {
     let text = path.to_string_lossy();
     let (folder, start) = text.rsplit_once('/').unwrap_or((".", &text));
     let folder = if folder.is_empty() { "/" } else { folder };
@@ -345,6 +350,8 @@ fn names(path: &Path) -> Vec<String> {
             }
             if entry.path().is_dir() {
                 name.push('/');
+            } else if folders_only {
+                return None;
             }
             Some(name)
         })

@@ -171,14 +171,16 @@ There is no single undo across unopened files in v0.1, and the confirmation says
 | TREE-1 | Open a folder as a project and show it in a side panel |
 | TREE-2 | Expand and collapse folders, reading their contents only when needed |
 | TREE-3 | Open files from the tree by mouse or keyboard |
-| TREE-4 | Create, rename and delete files and folders; create and rename never replace an existing item; delete goes to the system trash |
+| TREE-4 | Create, rename, move and delete files and folders; creating, renaming and moving never replace an existing item; delete goes to the system trash |
 | TREE-5 | Reflect changes made outside the editor, automatically where the filesystem reports them, and through a refresh command |
 | TREE-6 | Toggle the panel (`F6`) |
 | TREE-7 | Right-clicking in the project pane opens a menu of actions for the item under the pointer, or for the project folder if there is none |
+| TREE-8 | Drag a file or folder in the project pane onto another folder to move it there |
+| TREE-9 | Move the chosen file or folder from the keyboard, with a **Project Tree: Move** command |
 
-[The project pane specification](spec-project-pane.md) describes the menu in detail.
+[The project pane specification](spec-project-pane.md) describes the menu and moving in detail.
 
-Create and rename use an operation that fails if the target exists, rather than checking first. If the filesystem cannot do this for a rename, the rename is refused with a message.
+Creating, renaming and moving use an operation that fails if the target exists, rather than checking first. If the filesystem cannot do this for a rename or a move, it is refused with a message.
 
 If the trash is unavailable, permanent deletion needs a separate confirmation. The tree shows all files, including hidden and ignored ones. It must not loop on symbolic links that point back to a parent folder. v0.1 supports one project folder per window.
 
