@@ -863,7 +863,11 @@ impl App {
             let path = document.path.as_deref();
             let path = path.and_then(|p| moved(p, &real_from, &real_to));
             if let Some(path) = path {
-                document.path = Some(path);
+                let old = document.path.replace(path);
+                if document.saving.is_some() {
+                    // That save was asked for with the old path.
+                    document.moved_from = old;
+                }
                 // The recovery copy must name the new path.
                 document.kept = document.kept.map(|_| u64::MAX);
                 document.keep_soon(Instant::now());

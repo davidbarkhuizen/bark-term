@@ -884,6 +884,25 @@ fn a_file_in_a_linked_folder_is_not_renamed_or_deleted_while_it_is_saved() {
 }
 
 #[test]
+fn saving_just_after_a_rename_or_move_uses_the_new_path() {
+    for (from, to) in [("project/a.txt", "b.txt"), ("project/a.txt", "sub/a.txt")] {
+        let mut run = project(&[("a.txt", "old"), ("sub/c.txt", "")]);
+        let (from, to) = (run.path(from), run.path("project").join(to));
+        run.app.open(from.clone(), false);
+        run.until("open", |app| app.documents[0].path.is_some());
+        run.typed("new ");
+        // The save is asked for before the rename has been answered.
+        let job = disk::TreeJob::Rename(from.clone(), to.clone());
+        run.app.send(Job::Tree(job));
+        run.save();
+        assert!(!from.exists());
+        assert_eq!(fs::read_to_string(&to).unwrap(), "new old");
+        assert_eq!(run.app.document().path.as_ref(), Some(&to));
+        assert!(!run.app.document().modified());
+    }
+}
+
+#[test]
 fn deleting_in_a_linked_folder_marks_the_tab() {
     let mut run = opened_through_a_link();
     let path = run.path("project/link/sub/a.txt");
