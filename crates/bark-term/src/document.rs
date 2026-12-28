@@ -38,6 +38,8 @@ pub struct Document {
     pub lossy: bool,
     /// The contents now being saved.
     pub saving: Option<u64>,
+    /// Where the file was, if it was renamed before the save was answered.
+    pub moved_from: Option<PathBuf>,
     pub save_again: bool,
     pub check_due: Option<Instant>,
 
@@ -78,6 +80,7 @@ impl Document {
             conflict: false,
             lossy: false,
             saving: None,
+            moved_from: None,
             save_again: false,
             check_due: None,
             bom: false,

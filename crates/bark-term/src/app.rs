@@ -927,6 +927,7 @@ impl App {
         let document = &mut self.documents[index];
         document.saving = None;
         let again = std::mem::take(&mut document.save_again);
+        let moved_from = document.moved_from.take();
         match result {
             Ok(print) => {
                 let moved = document.path.as_ref() != Some(&path);
@@ -948,6 +949,12 @@ impl App {
                     self.save(index);
                 }
                 self.advance();
+            }
+            Err(SaveError::Changed(Fingerprint::Absent))
+                if !save_as && moved_from.as_ref() == Some(&path) =>
+            {
+                // Renamed just before the save, so save it where it is now.
+                self.save(index);
             }
             Err(SaveError::Changed(Fingerprint::Absent)) => {
                 // Deleted. There is nothing to overwrite.
