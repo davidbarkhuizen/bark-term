@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use bark_term_project::tree::Kind;
 use bark_term_project::{Copy, Fingerprint};
 use bark_term_tui::Field;
 
@@ -23,6 +24,8 @@ pub enum Action {
     DeleteCopy(Copy),
     /// Carry out the replacements in the results panel.
     ReplaceInProject,
+    /// Run a command of the project tree on this item, whichever is chosen.
+    Tree(Command, PathBuf, Kind),
     Trash(PathBuf),
     DeleteForever(PathBuf),
 }
@@ -34,6 +37,7 @@ pub enum Prompt {
     Find(FindBar),
     Name(Naming, Field),
     List(List),
+    Menu(Menu),
     Choice {
         question: String,
         options: Vec<(char, &'static str, Action)>,
@@ -158,6 +162,26 @@ impl List {
 
     pub fn typed(&mut self) {
         self.chosen = 0;
+    }
+}
+
+/// Actions for the item that was clicked.
+pub struct Menu {
+    /// Where the click was.
+    pub at: (u16, u16),
+    pub items: Vec<(&'static str, Action)>,
+    pub chosen: usize,
+    /// The first item shown, if there is no room for all.
+    pub top: usize,
+}
+
+impl Menu {
+    pub fn step(&mut self, down: bool) {
+        self.chosen = if down {
+            (self.chosen + 1).min(self.items.len().saturating_sub(1))
+        } else {
+            self.chosen.saturating_sub(1)
+        };
     }
 }
 

@@ -19,9 +19,10 @@ Three points shape the design:
 
 ## 2. Requirements
 
+TREE-7, the context menu, is built, so it is now in the v0.1 specification.
+
 | ID | Requirement |
 |---|---|
-| TREE-7 | Right-clicking in the project pane opens a menu of actions for the item under the pointer, or for the project folder if there is none |
 | TREE-8 | Drag a file or folder in the project pane onto another folder to move it there |
 | TREE-9 | Move the chosen file or folder from the keyboard, with a **Project Tree: Move** command |
 
@@ -53,7 +54,7 @@ New items go in the folder that was clicked, in the folder that holds the clicke
 
 ### Appearance
 
-The menu is a box over the pane and, if necessary, the text. Its corner is at the pointer. It opens upwards if there is no room below, and shifts left if there is no room to the right. The chosen item has both the `>` mark and the `chosen` style, because colour must not be the only signal.
+The menu is a box over the pane and, if necessary, the text. Its corner is just below the pointer, so that the clicked row stays in sight. It opens upwards if there is no room below, and shifts left if there is no room to the right. The chosen item has both the `>` mark and the `chosen` style, because colour must not be the only signal.
 
 ```
  ▾ src             │  12 fn main() {

@@ -874,7 +874,7 @@ fn a_file_in_a_linked_folder_is_not_renamed_or_deleted_while_it_is_saved() {
     let mut run = opened_through_a_link();
     run.app.documents[0].saving = Some(0);
     run.app.tree.as_mut().unwrap().chosen = 2;
-    run.app.ask_to_trash();
+    run.app.run_command(Command::TreeDelete);
     assert!(run.app.prompt.is_none());
     assert!(run.app.notice.starts_with("still saving"));
     run.app.notice.clear();
@@ -1395,4 +1395,169 @@ fn the_find_bar_changes_between_file_and_project() {
         assert_eq!(bar(&run), expected, "{key}");
         assert_eq!(run.app.find.pattern, "one");
     }
+}
+
+// ---- the tree's context menu ----
+
+const RIGHT: MouseEventKind = MouseEventKind::Down(MouseButton::Right);
+const LEFT: MouseEventKind = MouseEventKind::Down(MouseButton::Left);
+
+impl Run {
+    /// Draws, so that places are up to date, and then uses the mouse.
+    fn mouse(&mut self, kind: MouseEventKind, column: u16, row: u16) {
+        self.screen();
+        self.event(Event::Mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }));
+    }
+
+    fn menu(&self) -> Vec<&'static str> {
+        match &self.app.prompt {
+            Some(Prompt::Menu(menu)) => menu.items.iter().map(|(name, _)| *name).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Clicks an item of the open menu.
+    #[track_caller]
+    fn pick(&mut self, item: &str) {
+        let index = self.menu().iter().position(|name| *name == item).unwrap();
+        self.screen();
+        let place = self.app.places.menu.as_ref().unwrap().items;
+        self.mouse(LEFT, place.x + 1, place.y + index as u16);
+    }
+
+    fn label(&self) -> String {
+        match &self.app.prompt {
+            Some(Prompt::Name(_, field)) => field.label.clone(),
+            _ => String::new(),
+        }
+    }
+}
+
+#[test]
+fn a_right_click_opens_a_menu_for_what_was_clicked() {
+    let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+    run.app.focus = Focus::Editor;
+    run.mouse(RIGHT, 5, 1);
+    assert_eq!(run.menu(), ["New File", "New Folder", "Rename", "Delete"]);
+    assert_eq!(run.app.focus, Focus::Tree);
+    let screen = run.screen();
+    assert!(screen[1].starts_with(">▸ sub"), "{screen:?}");
+    assert!(screen[3].contains("│>New File   │"), "{screen:?}");
+    assert!(screen[4].contains("│ New Folder │"), "{screen:?}");
+    // The folder was not opened.
+    assert_eq!(run.tree(), ["sub", "a.txt"]);
+    run.pick("New Folder");
+    let sub = shown(&run.path("project/sub"));
+    assert_eq!(run.label(), format!("New folder in {sub}"));
+    run.typed("new");
+    run.press("enter");
+    let new = run.path("project/sub/new");
+    run.until("create", |_| new.is_dir());
+
+    // Beside a file, and in the project folder below the list.
+    let root = shown(&run.path("project"));
+    for row in [2, 8] {
+        run.mouse(RIGHT, 5, row);
+        run.pick("New File");
+        assert_eq!(run.label(), format!("New file in {root}"));
+        run.press("esc");
+    }
+    run.mouse(RIGHT, 5, 8);
+    assert_eq!(run.menu(), ["New File", "New Folder"]);
+    assert_eq!(run.app.tree.as_ref().unwrap().chosen, 1);
+    run.press("esc");
+
+    run.mouse(RIGHT, 5, 2);
+    run.pick("Rename");
+    assert_eq!(run.label(), "Rename to");
+    run.press("esc");
+    // By keyboard, past the end.
+    run.mouse(RIGHT, 5, 2);
+    run.typed("x");
+    for key in ["down", "down", "up", "down", "down", "down", "enter"] {
+        run.press(key);
+    }
+    let file = shown(&run.path("project/a.txt"));
+    assert_eq!(run.question(), format!("Move {file} to the trash?"));
+}
+
+#[test]
+fn a_click_outside_the_menu_only_closes_it() {
+    let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+    for (kind, column, row) in [(LEFT, 3, 1), (LEFT, 50, 5), (LEFT, 1, 0), (RIGHT, 50, 1)] {
+        run.mouse(RIGHT, 5, 2);
+        run.mouse(kind, column, row);
+        assert!(run.app.prompt.is_none());
+        assert_eq!(run.app.focus, Focus::Tree);
+        assert_eq!(run.tree(), ["sub", "a.txt"]);
+        assert!(run.app.wait.is_none());
+    }
+    // Its border and the wheel do nothing.
+    run.mouse(RIGHT, 5, 2);
+    run.mouse(LEFT, 5, 3);
+    run.mouse(RIGHT, 6, 4);
+    run.mouse(MouseEventKind::ScrollDown, 3, 1);
+    run.mouse(MouseEventKind::Up(MouseButton::Right), 3, 1);
+    run.event(Event::Paste("pasted".into()));
+    assert_eq!(run.menu().len(), 4);
+    // Another right-click in the pane moves it.
+    run.mouse(RIGHT, 2, 1);
+    let Some(Prompt::Menu(menu)) = &run.app.prompt else {
+        panic!("closed");
+    };
+    assert_eq!(menu.at, (2, 1));
+    run.press("esc");
+    assert!(run.app.prompt.is_none());
+}
+
+#[test]
+fn the_menu_fits_wherever_the_click_was() {
+    let mut run = project(&[("a.txt", "a")]);
+    run.mouse(RIGHT, 5, 1);
+    for (width, height) in [(80, 24), (9, 5), (3, 2), (1, 1), (0, 0)] {
+        for at in [(0, 0), (79, 0), (0, 23), (79, 23), (26, 12)] {
+            let Some(Prompt::Menu(menu)) = &mut run.app.prompt else {
+                panic!("closed");
+            };
+            menu.at = at;
+            menu.chosen = 3;
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| run.app.draw(frame)).unwrap();
+            let place = run.app.places.menu.as_ref().unwrap();
+            assert!(place.area.right() <= width && place.area.bottom() <= height);
+            if height == 24 {
+                assert_eq!((place.area.width, place.area.height), (14, 6));
+                assert!(place.area.y > 0 && place.area.bottom() < height);
+            }
+            if height >= 5 {
+                let screen = terminal.backend().buffer();
+                let last = (place.items.x, place.items.bottom() - 1);
+                assert_eq!(screen[last].symbol(), ">", "the choice is hidden");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_menu_never_acts_on_another_file() {
+    let mut run = project(&[("a.txt", "a"), ("b.txt", "b"), ("c.txt", "c")]);
+    run.mouse(RIGHT, 5, 2);
+    // Another file takes its row.
+    fs::remove_file(run.path("project/b.txt")).unwrap();
+    run.tree_shows(&["a.txt", "c.txt"]);
+    run.pick("Delete");
+    assert!(run.app.prompt.is_none());
+    assert!(run.app.notice.contains("b.txt is no longer there"));
+
+    // Its own row moves.
+    run.mouse(RIGHT, 5, 2);
+    fs::write(run.path("project/b.txt"), "").unwrap();
+    run.tree_shows(&["a.txt", "b.txt", "c.txt"]);
+    run.pick("Delete");
+    assert!(run.question().contains("c.txt"), "{}", run.question());
 }

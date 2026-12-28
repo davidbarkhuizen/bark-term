@@ -67,7 +67,7 @@ Holding `Shift` while using the mouse gives you the terminal's own selection.
 
 ## Projects
 
-In the tree, `Enter` opens a file or folder and `Delete` moves it to the trash. New files, new folders and renaming are in the palette, under **Project Tree**.
+In the tree, `Enter` opens a file or folder and `Delete` moves it to the trash. Right-click for a menu to create, rename or delete. The same actions are in the palette, under **Project Tree**.
 
 Project search covers the files that Git would track, and uses the unsaved text of open files. When replacing, every change is shown first; `Space` leaves out a match or a file. Files that are open are changed but not saved, so you can undo. Other files are saved at once and cannot be undone.
 

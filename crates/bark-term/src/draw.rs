@@ -4,6 +4,7 @@ use bark_term_tui::ratatui::Frame;
 use bark_term_tui::ratatui::buffer::Buffer as Screen;
 use bark_term_tui::ratatui::layout::Rect;
 use bark_term_tui::ratatui::style::Style;
+use bark_term_tui::ratatui::widgets::{Block, Clear, Widget};
 use bark_term_tui::{Theme, printable};
 use unicode_width::UnicodeWidthStr;
 
@@ -13,7 +14,7 @@ use bark_term_tui::ratatui::style::Modifier;
 
 use crate::app::{Focus, Results, Row, Tree, split};
 use crate::document::Document;
-use crate::prompt::{FindBar, Prompt};
+use crate::prompt::{FindBar, Menu, Prompt};
 
 /// Rows of a list above the bottom line.
 const LIST: u16 = 12;
@@ -46,6 +47,13 @@ pub struct Places {
     pub text: Rect,
     pub preview: Option<Rect>,
     pub results: Rect,
+    pub menu: Option<MenuPlace>,
+}
+
+pub struct MenuPlace {
+    /// All of it, with its border.
+    pub area: Rect,
+    pub items: Rect,
 }
 
 pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
@@ -152,12 +160,16 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         ..area
     };
     match scene.prompt {
-        None => {
+        None | Some(Prompt::Menu(_)) => {
             let text = match link {
                 Some(link) if scene.notice.is_empty() => format!(" link: {link}"),
                 _ => status(document, scene.notice),
             };
             fill(screen, bottom, &text, theme.bar);
+            if let Some(Prompt::Menu(menu)) = scene.prompt {
+                places.menu = Some(draw_menu(screen, above, menu, theme));
+                cursor = None;
+            }
         }
         Some(Prompt::Find(bar)) => {
             cursor = draw_find(
@@ -176,6 +188,54 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         frame.set_cursor_position(at);
     }
     places
+}
+
+/// Draws a box with its corner just below the click, or as near as it fits.
+fn draw_menu(screen: &mut Screen, within: Rect, menu: &mut Menu, theme: &Theme) -> MenuPlace {
+    let names = menu.items.iter().map(|(name, _)| name.width());
+    // The mark, a space at the end, and the border.
+    let width = (names.max().unwrap_or(0) as u16 + 4).min(within.width);
+    let height = (menu.items.len() as u16 + 2).min(within.height);
+    let (x, y) = menu.at;
+    // The clicked row stays in sight.
+    let below = y.saturating_add(1 + height) <= within.bottom();
+    let y = if below {
+        y + 1
+    } else {
+        y.saturating_sub(height)
+    };
+    let area = Rect {
+        x: x.min(within.right() - width).max(within.x),
+        y: y.min(within.bottom() - height).max(within.y),
+        width,
+        height,
+    };
+    // Half of a wide character would push the border aside.
+    if area.x > within.x {
+        for y in area.top()..area.bottom() {
+            let cell = &mut screen[(area.x - 1, y)];
+            if cell.symbol().width() > 1 {
+                cell.set_symbol(" ");
+            }
+        }
+    }
+    Clear.render(area, screen);
+    let block = Block::bordered().style(theme.text);
+    let items = block.inner(area);
+    block.render(area, screen);
+    let rows = usize::from(items.height).max(1);
+    keep_visible(&mut menu.top, menu.chosen, rows);
+    let shown = menu.items.iter().enumerate().skip(menu.top);
+    for ((index, (name, _)), y) in shown.zip(items.top()..items.bottom()) {
+        let (style, mark) = row_style(index == menu.chosen, true, theme);
+        let row = Rect {
+            y,
+            height: 1,
+            ..items
+        };
+        fill(screen, row, &format!("{mark}{name}"), style);
+    }
+    MenuPlace { area, items }
 }
 
 fn draw_find(
@@ -519,6 +579,7 @@ fn draw_prompt(
             return None;
         }
         Prompt::Line(field) | Prompt::Name(_, field) => field,
+        Prompt::Menu(_) => return None,
         Prompt::Find(bar) => &mut bar.pattern,
         Prompt::Open(path) | Prompt::SaveAs(_, path) => {
             let area = above(path.names.len());

@@ -47,6 +47,7 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | TREE-3 | `the_tree_opens_folders_and_files`, `the_mouse_uses_the_tree_and_the_results` | |
 | TREE-4 | `files_and_folders_are_created_and_renamed_with_their_tabs`, `a_file_in_a_linked_folder_is_not_renamed_or_deleted_while_it_is_saved`, `nothing_is_ever_replaced`, `deleting_in_the_tree_uses_the_trash`, `lists_folders_first_and_recognises_loops` | |
 | TREE-5 | `the_tree_opens_folders_and_files` | 5 |
+| TREE-7 | `a_right_click_opens_a_menu_for_what_was_clicked`, `a_click_outside_the_menu_only_closes_it`, `the_menu_fits_wherever_the_click_was`, `a_menu_never_acts_on_another_file` | 9 |
 | MD-1, MD-3 | `a_preview_beside_the_source_follows_edits`, `a_preview_in_a_narrow_window_replaces_the_source`, `a_preview_scrolls_with_the_source_and_by_itself` | |
 | MD-2, MD-5 | `the_page_looks_as_stored`, `styles`, `commonmark_examples` | |
 | MD-4 | `links_open_files_beside_the_document`, `web_links_open_in_the_browser_or_show_their_address` | 6 |
@@ -87,3 +88,4 @@ Do these in Ptyxis, and again in tmux.
 6. In the Markdown preview, open a web link. It opens in the browser.
 7. Run `bark-term --check` and press every key that it lists.
 8. Over SSH, repeat checks 4 and 7, and open a web link. Its address is shown.
+9. Right-click a folder in the project pane, and create a folder with the menu. The terminal's own menu does not appear.
