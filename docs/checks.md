@@ -16,7 +16,7 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | FILE-9 | `text_survives_being_killed_and_is_offered_again`, `two_editors_do_not_lose_each_others_text`, `abandoned_copies_are_offered_when_their_file_opens`, `copies_are_private_and_come_back_whole` | |
 | FILE-10 | `edits_saves_resizes_and_quits` | 1 |
 | FILE-11 | `signals_restore_the_terminal_and_keep_the_text`, `a_crash_restores_the_terminal_and_keeps_the_text` | |
-| FILE-13 | `files_and_folders_are_created_and_renamed_with_their_tabs`, `deleting_forever_asks_again_and_keeps_open_text`, `paths_resolve_before_the_file_exists` | |
+| FILE-13 | `files_and_folders_are_created_and_renamed_with_their_tabs`, `tabs_follow_renames_inside_a_linked_folder`, `deleting_in_a_linked_folder_marks_the_tab`, `deleting_forever_asks_again_and_keeps_open_text`, `paths_resolve_before_the_file_exists` | |
 | FILE-14 | `save_all_saves_every_modified_buffer`, `closing_and_quitting_ask_about_each_modified_buffer` | |
 | EDIT-1 | `opens_edits_and_saves`, `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs` | |
 | EDIT-2 | `random_edits_undo_to_the_original`, `words_and_runs_of_deleting_are_undo_steps` | |
@@ -45,7 +45,7 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | Replacing across files | `replaces_safely_and_reports`, `text_that_changed_after_the_search_is_not_replaced`, `a_file_opened_after_the_search_is_replaced_in_its_tab`, `a_file_opened_and_edited_after_the_search_is_skipped`, `quitting_waits_until_every_file_is_replaced` | |
 | TREE-1, TREE-2, TREE-6 | `the_tree_opens_folders_and_files` | |
 | TREE-3 | `the_tree_opens_folders_and_files`, `the_mouse_uses_the_tree_and_the_results` | |
-| TREE-4 | `files_and_folders_are_created_and_renamed_with_their_tabs`, `nothing_is_ever_replaced`, `deleting_in_the_tree_uses_the_trash`, `lists_folders_first_and_recognises_loops` | |
+| TREE-4 | `files_and_folders_are_created_and_renamed_with_their_tabs`, `a_file_in_a_linked_folder_is_not_renamed_or_deleted_while_it_is_saved`, `nothing_is_ever_replaced`, `deleting_in_the_tree_uses_the_trash`, `lists_folders_first_and_recognises_loops` | |
 | TREE-5 | `the_tree_opens_folders_and_files` | 5 |
 | MD-1, MD-3 | `a_preview_beside_the_source_follows_edits`, `a_preview_in_a_narrow_window_replaces_the_source`, `a_preview_scrolls_with_the_source_and_by_itself` | |
 | MD-2, MD-5 | `the_page_looks_as_stored`, `styles`, `commonmark_examples` | |
