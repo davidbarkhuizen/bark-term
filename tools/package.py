@@ -23,7 +23,7 @@ def licences():
     data = json.loads(run("cargo", "metadata", "--locked", "--format-version=1", f"--filter-platform={TARGET}"))
     packages = {p["id"]: p for p in data["packages"]}
     nodes = {n["id"]: n for n in data["resolve"]["nodes"]}
-    waiting = [p["id"] for p in data["packages"] if p["name"] == "glyphed"]
+    waiting = [p["id"] for p in data["packages"] if p["name"] == "bark-term"]
     used = set()
     while waiting:
         package = waiting.pop()
@@ -59,18 +59,18 @@ def owned_by_root(entry):
 
 def main():
     version = json.loads(run("cargo", "metadata", "--locked", "--no-deps", "--format-version=1"))
-    version = next(p["version"] for p in version["packages"] if p["name"] == "glyphed")
-    subprocess.run(["cargo", "build", "--release", "--locked", "--package=glyphed"], cwd=ROOT, check=True)
+    version = next(p["version"] for p in version["packages"] if p["name"] == "bark-term")
+    subprocess.run(["cargo", "build", "--release", "--locked", "--package=bark-term"], cwd=ROOT, check=True)
     folder = os.path.join(ROOT, "target/package")
     os.makedirs(folder, exist_ok=True)
     text, missing = licences()
     third = os.path.join(folder, "THIRD-PARTY-LICENCES")
     with open(third, "w", encoding="utf-8") as f:
         f.write(text)
-    name = f"glyphed-{version}-x86_64-linux"
+    name = f"bark-term-{version}-x86_64-linux"
     archive = os.path.join(folder, name + ".tar.gz")
     with tarfile.open(archive, "w:gz") as tar:
-        for path in ["target/release/glyphed", "README.md", "LICENSE", third]:
+        for path in ["target/release/bark-term", "README.md", "LICENSE", third]:
             tar.add(os.path.join(ROOT, path), f"{name}/{os.path.basename(path)}", filter=owned_by_root)
     print(f"{archive}: {os.path.getsize(archive) / 1e6:.1f} MB")
     for title in missing:

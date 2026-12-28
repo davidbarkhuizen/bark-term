@@ -1,0 +1,21 @@
+[package]
+name = "bark-term-project"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bark-term-core = { path = "../bark-term-core" }
+ignore = "0.4"
+rustix = { version = "1.1", features = ["fs", "process"] }
+tempfile = "3.27"
+trash = "5"
+
+[dev-dependencies]
+tempfile = "3.27"

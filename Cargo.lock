@@ -72,6 +72,66 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
+name = "bark-term"
+version = "0.1.0"
+dependencies = [
+ "bark-term-core",
+ "bark-term-project",
+ "bark-term-syntax",
+ "bark-term-tui",
+ "notify",
+ "rustix",
+ "tempfile",
+ "toml",
+ "unicode-width",
+ "vt100",
+]
+
+[[package]]
+name = "bark-term-core"
+version = "0.1.0"
+dependencies = [
+ "grep-matcher",
+ "grep-regex",
+ "ropey",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "bark-term-project"
+version = "0.1.0"
+dependencies = [
+ "bark-term-core",
+ "ignore",
+ "rustix",
+ "tempfile",
+ "trash",
+]
+
+[[package]]
+name = "bark-term-syntax"
+version = "0.1.0"
+dependencies = [
+ "bark-term-core",
+ "pulldown-cmark",
+]
+
+[[package]]
+name = "bark-term-tui"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "bark-term-core",
+ "bark-term-syntax",
+ "crossterm",
+ "ratatui",
+ "rustix",
+ "signal-hook 0.4.6",
+ "unicode-segmentation",
+ "unicode-width",
+]
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -574,66 +634,6 @@ dependencies = [
  "log",
  "regex-automata",
  "regex-syntax",
-]
-
-[[package]]
-name = "glyphed"
-version = "0.1.0"
-dependencies = [
- "glyphed-core",
- "glyphed-project",
- "glyphed-syntax",
- "glyphed-tui",
- "notify",
- "rustix",
- "tempfile",
- "toml",
- "unicode-width",
- "vt100",
-]
-
-[[package]]
-name = "glyphed-core"
-version = "0.1.0"
-dependencies = [
- "grep-matcher",
- "grep-regex",
- "ropey",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "glyphed-project"
-version = "0.1.0"
-dependencies = [
- "glyphed-core",
- "ignore",
- "rustix",
- "tempfile",
- "trash",
-]
-
-[[package]]
-name = "glyphed-syntax"
-version = "0.1.0"
-dependencies = [
- "glyphed-core",
- "pulldown-cmark",
-]
-
-[[package]]
-name = "glyphed-tui"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "crossterm",
- "glyphed-core",
- "glyphed-syntax",
- "ratatui",
- "rustix",
- "signal-hook 0.4.6",
- "unicode-segmentation",
- "unicode-width",
 ]
 
 [[package]]
