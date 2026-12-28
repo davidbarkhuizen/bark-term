@@ -2,10 +2,40 @@
 
 A lightweight, fast text editor for the Linux terminal, written in Rust. It works like a desktop editor: type to insert, `Shift` and the arrows to select, `Ctrl+S` to save.
 
+## Quick install
+
+bark-term runs on Linux only. There is no release to download yet, so build it, or copy it from a machine that has it.
+
+**From GitHub.** This needs [Rust](https://rustup.rs) 1.96 or newer, git and a C compiler (`build-essential` on Debian and Ubuntu). Run it again to update.
+
+```
+cargo install --locked --git https://github.com/davidbarkhuizen/bark-term bark-term
+```
+
+**From a checkout**, to change the code as well:
+
+```
+git clone https://github.com/davidbarkhuizen/bark-term
+cd bark-term
+cargo install --locked --path crates/bark-term
+```
+
+**By copying the program**, for a machine without Rust, such as a server. It is a single file. The other machine needs the same processor type and a glibc at least as new as the build needs: 2.39 (as in Ubuntu 24.04) if built on a current system. `ldd --version` shows what it has.
+
+```
+ssh HOST mkdir -p .local/bin
+scp ~/.cargo/bin/bark-term HOST:.local/bin/
+```
+
+To pass it on with its licences, `python3 tools/package.py` in a checkout makes an archive in `target/package`.
+
+Then run `bark-term --version`. If the command is not found, add `~/.cargo/bin` (or `~/.local/bin` if you copied it) to your `PATH`. To remove it, run `cargo uninstall bark-term`, or delete the copied file.
+
+## Use
+
 Status: every feature in the [specification](docs/spec-v0.1.md) works. Version 0.1 is not released yet: we are still [checking it](docs/checks.md) in daily use.
 
 ```
-cargo install --path crates/bark-term
 bark-term FILE      # edit a file
 bark-term FOLDER    # open a project
 ```
