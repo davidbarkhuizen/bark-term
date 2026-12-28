@@ -174,6 +174,9 @@ There is no single undo across unopened files in v0.1, and the confirmation says
 | TREE-4 | Create, rename and delete files and folders; create and rename never replace an existing item; delete goes to the system trash |
 | TREE-5 | Reflect changes made outside the editor, automatically where the filesystem reports them, and through a refresh command |
 | TREE-6 | Toggle the panel (`F6`) |
+| TREE-7 | Right-clicking in the project pane opens a menu of actions for the item under the pointer, or for the project folder if there is none |
+
+[The project pane specification](spec-project-pane.md) describes the menu in detail.
 
 Create and rename use an operation that fails if the target exists, rather than checking first. If the filesystem cannot do this for a rename, the rename is refused with a message.
 

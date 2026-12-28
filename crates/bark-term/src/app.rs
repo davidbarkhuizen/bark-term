@@ -1106,10 +1106,21 @@ impl App {
     }
 
     fn mouse(&mut self, mouse: MouseEvent) {
+        if matches!(self.prompt, Some(Prompt::Menu(_))) {
+            self.mouse_with_menu(mouse);
+            return;
+        }
         if self.prompt.is_some() {
             return;
         }
         let (x, y) = (mouse.column, mouse.row);
+        if mouse.kind == MouseEventKind::Down(MouseButton::Right)
+            && self.places.tree.contains((x, y).into())
+        {
+            self.dragging = false;
+            self.open_menu(x, y);
+            return;
+        }
         let tab = self.places.tabs.iter();
         let tab = tab.clone().find(|(place, _)| place.contains(&x));
         let tab = tab
@@ -1369,9 +1380,9 @@ impl App {
             Command::ToggleTree => self.toggle_tree(),
             Command::RefreshTree => self.refresh_tree(),
             Command::TreeNewFile | Command::TreeNewFolder | Command::TreeRename => {
-                self.ask_tree_name(command);
+                self.ask_tree_name(command, self.tree_choice());
             }
-            Command::TreeDelete => self.ask_to_trash(),
+            Command::TreeDelete => self.ask_to_trash(self.tree_choice()),
             Command::Palette => self.prompt = Some(Prompt::List(List::palette(&self.keys))),
             Command::GoToLine => {
                 self.prompt = Some(Prompt::Line(Field::new("Go to line", "")));
@@ -1485,7 +1496,7 @@ impl App {
     /// Pastes, with line endings changed to match the document.
     fn insert_pieces(&mut self, pieces: &[String]) {
         match &mut self.prompt {
-            Some(Prompt::Choice { .. }) => {}
+            Some(Prompt::Choice { .. } | Prompt::Menu(_)) => {}
             Some(prompt) => {
                 if let Some(field) = field(prompt) {
                     field.insert(&pieces.concat());
@@ -1549,6 +1560,10 @@ impl App {
             }
             (KeyCode::Up | KeyCode::Down, Prompt::List(list)) => {
                 list.step(code == KeyCode::Down);
+                return;
+            }
+            (KeyCode::Up | KeyCode::Down, Prompt::Menu(menu)) => {
+                menu.step(code == KeyCode::Down);
                 return;
             }
             (KeyCode::Tab, Prompt::Open(path) | Prompt::SaveAs(_, path)) => {
@@ -1694,6 +1709,11 @@ impl App {
                     self.act(action);
                 }
             }
+            Some(Prompt::Menu(menu)) => {
+                if let Some((_, action)) = menu.items.into_iter().nth(menu.chosen) {
+                    self.act(action);
+                }
+            }
             other => self.prompt = other,
         }
     }
@@ -1741,6 +1761,7 @@ impl App {
                 self.wait = Some(Wait::Restore);
             }
             Action::ReplaceInProject => self.replace_in_project(),
+            Action::Tree(command, path, kind) => self.act_on_clicked(command, path, kind),
             Action::Trash(path) => self.send(Job::Tree(disk::TreeJob::Trash(path))),
             Action::DeleteForever(path) => self.send(Job::Tree(disk::TreeJob::Delete(path))),
             Action::DeleteCopy(copy) => {
@@ -1762,7 +1783,7 @@ fn field(prompt: &mut Prompt) -> Option<&mut Field> {
         }) => field,
         Prompt::Find(bar) => &mut bar.pattern,
         Prompt::List(list) => &mut list.field,
-        Prompt::Choice { .. } => return None,
+        Prompt::Choice { .. } | Prompt::Menu(_) => return None,
     })
 }
 

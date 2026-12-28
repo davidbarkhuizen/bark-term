@@ -7,12 +7,13 @@ use std::time::{Duration, Instant};
 
 use bark_term_core::Motion;
 use bark_term_project::tree::{Entry, Kind};
+use bark_term_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use bark_term_tui::{Field, printable};
 
 use super::{App, Focus, shown};
 use crate::command::{Command, Movement};
 use crate::disk::{Job, TreeJob};
-use crate::prompt::{Action, Naming, Prompt};
+use crate::prompt::{Action, Menu, Naming, Prompt};
 
 /// Lets a burst of changes finish before listing a folder again.
 const SETTLE: Duration = Duration::from_millis(150);
@@ -273,7 +274,7 @@ impl App {
                 return true;
             }
             Command::DeleteRight => {
-                self.ask_to_trash();
+                self.ask_to_trash(self.tree_choice());
                 return true;
             }
             _ => return false,
@@ -309,22 +310,94 @@ impl App {
         }
     }
 
+    // ---- context menu ----
+
+    /// Opens a menu for the item at this place in the tree, or for the
+    /// project folder if there is none.
+    pub(super) fn open_menu(&mut self, x: u16, y: u16) {
+        let Some(tree) = &mut self.tree else { return };
+        let row = tree.top + usize::from(y.saturating_sub(self.places.tree.y));
+        let mut commands = vec![
+            ("New File", Command::TreeNewFile),
+            ("New Folder", Command::TreeNewFolder),
+        ];
+        // The tree may change while the menu is open, so remember the path
+        // and not the row.
+        let (path, kind) = if let Some(clicked) = tree.rows.get(row) {
+            tree.chosen = row;
+            commands.push(("Rename", Command::TreeRename));
+            commands.push(("Delete", Command::TreeDelete));
+            (clicked.path.clone(), clicked.kind)
+        } else {
+            (tree.root.clone(), Kind::Folder)
+        };
+        let action = |command| Action::Tree(command, path.clone(), kind);
+        let items = commands.into_iter().map(|(name, c)| (name, action(c)));
+        self.focus = Focus::Tree;
+        // Until it is drawn, it is nowhere, and an earlier place is wrong.
+        self.places.menu = None;
+        self.prompt = Some(Prompt::Menu(Menu {
+            at: (x, y),
+            items: items.collect(),
+            chosen: 0,
+            top: 0,
+        }));
+    }
+
+    pub(super) fn mouse_with_menu(&mut self, mouse: MouseEvent) {
+        let Some(Prompt::Menu(menu)) = &mut self.prompt else {
+            return;
+        };
+        let MouseEventKind::Down(button) = mouse.kind else {
+            return;
+        };
+        let at = (mouse.column, mouse.row).into();
+        let place = self.places.menu.as_ref();
+        if let Some(place) = place.filter(|place| place.area.contains(at)) {
+            let item = menu.top + usize::from(mouse.row.saturating_sub(place.items.y));
+            if button == MouseButton::Left && place.items.contains(at) && item < menu.items.len() {
+                menu.chosen = item;
+                self.notice.clear();
+                self.accept();
+            }
+            return;
+        }
+        if button == MouseButton::Right && self.places.tree.contains(at) {
+            self.open_menu(mouse.column, mouse.row);
+        } else {
+            self.prompt = None;
+        }
+    }
+
+    /// Runs a command from the menu, unless the item has gone meanwhile.
+    pub(super) fn act_on_clicked(&mut self, command: Command, path: PathBuf, kind: Kind) {
+        let Some(tree) = &self.tree else { return };
+        if path != tree.root && !tree.rows.iter().any(|row| row.path == path) {
+            self.notice = format!("{} is no longer there", shown(&path));
+            return;
+        }
+        let target = Some((path, kind));
+        match command {
+            Command::TreeDelete => self.ask_to_trash(target),
+            _ => self.ask_tree_name(command, target),
+        }
+    }
+
     // ---- changing ----
 
-    fn tree_choice(&mut self) -> Option<(PathBuf, Kind)> {
+    pub(super) fn tree_choice(&self) -> Option<(PathBuf, Kind)> {
         let tree = self.tree.as_ref()?;
         let row = tree.rows.get(tree.chosen)?;
         Some((row.path.clone(), row.kind))
     }
 
-    pub(super) fn ask_tree_name(&mut self, command: Command) {
+    pub(super) fn ask_tree_name(&mut self, command: Command, target: Option<(PathBuf, Kind)>) {
         let Some(root) = self.tree.as_ref().map(|tree| tree.root.clone()) else {
             self.notice = "no project: open a folder with Open File".into();
             return;
         };
-        let choice = self.tree_choice();
         let (naming, label, text) = if command == Command::TreeRename {
-            let Some((path, _)) = choice else { return };
+            let Some((path, _)) = target else { return };
             let name = path.file_name().unwrap_or_default();
             let Some(name) = name.to_str().map(str::to_owned) else {
                 self.notice = "this name is not valid UTF-8, so it cannot be edited here".into();
@@ -332,7 +405,7 @@ impl App {
             };
             (Naming::Rename(path), "Rename to".to_owned(), name)
         } else {
-            let folder = match choice {
+            let folder = match target {
                 Some((path, Kind::Folder)) => path,
                 Some((path, _)) => path.parent().map_or(root, Path::to_owned),
                 None => root,
@@ -388,8 +461,8 @@ impl App {
         saving
     }
 
-    pub(super) fn ask_to_trash(&mut self) {
-        let Some((path, kind)) = self.tree_choice() else {
+    pub(super) fn ask_to_trash(&mut self, target: Option<(PathBuf, Kind)>) {
+        let Some((path, kind)) = target else {
             self.notice = "nothing is chosen in the project tree".into();
             return;
         };
