@@ -1,4 +1,5 @@
 use super::*;
+use crate::prompt::Naming;
 use bark_term_project::Details;
 use bark_term_tui::ratatui::Terminal;
 use bark_term_tui::ratatui::backend::TestBackend;
@@ -810,6 +811,86 @@ fn files_and_folders_are_created_and_renamed_with_their_tabs() {
     run.press("enter");
     run.until("refusal", |app| app.notice.contains("exists"));
     assert_eq!(run.file("project/a.txt"), "a");
+}
+
+/// A project with `link` leading to `real`, and `real/sub/a.txt` opened through it.
+fn opened_through_a_link() -> Run {
+    let mut run = project(&[("real/sub/a.txt", "a")]);
+    std::os::unix::fs::symlink("real", run.path("project/link")).unwrap();
+    run.tree_shows(&["link", "real"]);
+    run.app.tree.as_mut().unwrap().chosen = 0;
+    run.press("enter");
+    run.tree_shows(&["link", "  sub", "real"]);
+    run.press("down");
+    run.press("enter");
+    run.tree_shows(&["link", "  sub", "    a.txt", "real"]);
+    run.press("down");
+    run.press("enter");
+    run.until("open", |app| app.documents[0].path.is_some());
+    let real = run.path("project/real/sub/a.txt");
+    assert_eq!(run.app.document().path, Some(real));
+    run
+}
+
+#[test]
+fn tabs_follow_renames_inside_a_linked_folder() {
+    let mut run = opened_through_a_link();
+    run.typed("unsaved ");
+    // First the file, then the folder that holds it.
+    for (row, name, now) in [
+        (2, "b.txt", "project/real/sub/b.txt"),
+        (1, "moved", "project/real/moved/b.txt"),
+    ] {
+        run.app.tree.as_mut().unwrap().chosen = row;
+        run.app.run_command(Command::TreeRename);
+        let Some(Prompt::Name(_, field)) = &mut run.app.prompt else {
+            panic!("did not ask");
+        };
+        field.set(name);
+        run.press("enter");
+        let now = run.path(now);
+        run.until("follow", |app| app.documents[0].path.as_ref() == Some(&now));
+    }
+    run.tree_shows(&["link", "  moved", "    b.txt", "real"]);
+    run.save();
+    assert_eq!(run.file("project/real/moved/b.txt"), "unsaved a");
+    assert!(!run.path("project/real/sub").exists());
+
+    // Renaming the link itself moves nothing that it leads to.
+    run.app.tree.as_mut().unwrap().chosen = 0;
+    run.app.run_command(Command::TreeRename);
+    let Some(Prompt::Name(_, field)) = &mut run.app.prompt else {
+        panic!("did not ask");
+    };
+    field.set("other");
+    run.press("enter");
+    run.tree_shows(&["other", "  moved", "    b.txt", "real"]);
+    let still = run.path("project/real/moved/b.txt");
+    assert_eq!(run.app.document().path, Some(still));
+}
+
+#[test]
+fn a_file_in_a_linked_folder_is_not_renamed_or_deleted_while_it_is_saved() {
+    let mut run = opened_through_a_link();
+    run.app.documents[0].saving = Some(0);
+    run.app.tree.as_mut().unwrap().chosen = 2;
+    run.app.ask_to_trash();
+    assert!(run.app.prompt.is_none());
+    assert!(run.app.notice.starts_with("still saving"));
+    run.app.notice.clear();
+    let shown = run.path("project/link/sub/a.txt");
+    run.app.accept_name(Naming::Rename(shown), "b.txt");
+    assert!(run.app.notice.starts_with("still saving"));
+}
+
+#[test]
+fn deleting_in_a_linked_folder_marks_the_tab() {
+    let mut run = opened_through_a_link();
+    let path = run.path("project/link/sub/a.txt");
+    fs::remove_file(&path).unwrap();
+    // Without waiting for the change to be noticed on disk.
+    run.app.tree_changed(disk::TreeJob::Delete(path), Ok(()));
+    assert!(run.app.document().gone);
 }
 
 #[test]

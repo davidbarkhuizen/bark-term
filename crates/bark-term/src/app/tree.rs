@@ -127,6 +127,26 @@ impl Tree {
     }
 }
 
+/// Where something in the tree really is, as tabs hold it. If it is a link
+/// itself, that is the link and not what it leads to.
+fn real(path: &Path) -> PathBuf {
+    let folder = path.parent().and_then(|folder| folder.canonicalize().ok());
+    match (folder, path.file_name()) {
+        (Some(folder), Some(name)) => folder.join(name),
+        _ => path.to_owned(),
+    }
+}
+
+/// The new place of a path that was renamed, or that is inside a renamed folder.
+fn moved(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+    let rest = path.strip_prefix(from).ok()?;
+    Some(if rest.as_os_str().is_empty() {
+        to.to_owned()
+    } else {
+        to.join(rest)
+    })
+}
+
 impl App {
     pub(super) fn open_folder(&mut self, root: PathBuf) {
         self.notice = format!("opened {}", shown(&root));
@@ -356,9 +376,10 @@ impl App {
 
     /// Moving a file while it is written could leave its tab with the wrong path.
     fn is_saving_below(&mut self, path: &Path) -> bool {
+        let path = real(path);
         let mut documents = self.documents.iter();
         let saving = documents.any(|d| {
-            let below = d.path.as_ref().is_some_and(|p| p.starts_with(path));
+            let below = d.path.as_ref().is_some_and(|p| p.starts_with(&path));
             below && d.saving.is_some()
         });
         if saving {
@@ -425,6 +446,7 @@ impl App {
             TreeJob::Rename(from, to) => self.renamed(&from, &to),
             TreeJob::Trash(path) | TreeJob::Delete(path) => {
                 self.notice = format!("deleted {}", shown(&path));
+                let path = real(&path);
                 for document in &mut self.documents {
                     if document.path.as_ref().is_some_and(|p| p.starts_with(&path)) {
                         document.print = bark_term_project::Fingerprint::Absent;
@@ -437,18 +459,12 @@ impl App {
     }
 
     fn renamed(&mut self, from: &Path, to: &Path) {
-        // The path itself, or anything inside a renamed folder.
-        let moved = |path: &Path| {
-            let rest = path.strip_prefix(from).ok()?;
-            Some(if rest.as_os_str().is_empty() {
-                to.to_owned()
-            } else {
-                to.join(rest)
-            })
-        };
+        let (real_from, real_to) = (real(from), real(to));
         for index in 0..self.documents.len() {
             let document = &mut self.documents[index];
-            if let Some(path) = document.path.as_deref().and_then(moved) {
+            let path = document.path.as_deref();
+            let path = path.and_then(|p| moved(p, &real_from, &real_to));
+            if let Some(path) = path {
                 document.path = Some(path);
                 // The recovery copy must name the new path.
                 document.kept = document.kept.map(|_| u64::MAX);
@@ -458,10 +474,11 @@ impl App {
         }
         if let Some(tree) = &mut self.tree {
             tree.wanted = Some(to.to_owned());
-            let expanded = tree.expanded.drain().map(|p| moved(&p).unwrap_or(p));
+            let expanded = tree.expanded.drain();
+            let expanded = expanded.map(|p| moved(&p, from, to).unwrap_or(p));
             tree.expanded = expanded.collect();
             let listings = tree.listings.drain();
-            let listings = listings.map(|(p, entries)| (moved(&p).unwrap_or(p), entries));
+            let listings = listings.map(|(p, entries)| (moved(&p, from, to).unwrap_or(p), entries));
             tree.listings = listings.collect();
         }
         self.watch();
