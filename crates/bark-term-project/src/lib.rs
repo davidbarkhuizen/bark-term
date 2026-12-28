@@ -7,7 +7,8 @@ mod search;
 pub mod tree;
 
 pub use file::{Fingerprint, LARGEST, LoadError, Loaded, SaveError, Saved, load, resolve, save};
-pub use recovery::{Contents, Copy, Details, Store};
+pub use recovery::{Contents, Copy, Details, Store, absolute_var};
 pub use search::{
-    FileMatches, LineMatch, OpenText, Replace, Report, Search, SearchEvent, replace_files,
+    CHANGED, FileMatches, LineMatch, NOT_UTF8, OpenText, Replace, Report, Search, SearchEvent,
+    replace_files,
 };

@@ -14,6 +14,29 @@ pub enum Movement {
     PageDown,
 }
 
+/// How far a page goes: one row stays in sight.
+pub fn page(height: usize) -> usize {
+    height.saturating_sub(1).max(1)
+}
+
+impl Movement {
+    /// Where this leads in a list, of which `height` rows are in sight. None
+    /// if it means nothing in a list.
+    pub fn in_list(self, chosen: usize, len: usize, height: usize) -> Option<usize> {
+        let last = len.saturating_sub(1);
+        let to = match self {
+            Self::Up => chosen.saturating_sub(1),
+            Self::Down => chosen + 1,
+            Self::PageUp => chosen.saturating_sub(page(height)),
+            Self::PageDown => chosen + page(height),
+            Self::Step(Motion::LineStart | Motion::FileStart) => 0,
+            Self::Step(Motion::LineEnd | Motion::FileEnd) => last,
+            Self::Step(_) => return None,
+        };
+        Some(to.min(last))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     New,
@@ -75,28 +98,42 @@ pub enum Command {
 }
 
 impl Command {
-    /// Acts on the text at the cursors.
-    pub fn is_for_text(self) -> bool {
+    /// Changes the text at the cursors, so must not run on read-only text.
+    pub fn changes_text(self) -> bool {
         matches!(
             self,
             Self::Undo
                 | Self::Redo
                 | Self::Cut
-                | Self::Copy
                 | Self::Paste
-                | Self::SelectAll
-                | Self::SelectNext
-                | Self::CursorAbove
-                | Self::CursorBelow
-                | Self::Cancel
                 | Self::Newline
                 | Self::Indent
                 | Self::Outdent
                 | Self::DeleteLeft
                 | Self::DeleteRight
-                | Self::Move(_)
-                | Self::Select(_)
         )
+    }
+
+    /// Acts on the text at the cursors.
+    pub fn is_for_text(self) -> bool {
+        self.changes_text()
+            || matches!(
+                self,
+                Self::Copy
+                    | Self::SelectAll
+                    | Self::SelectNext
+                    | Self::CursorAbove
+                    | Self::CursorBelow
+                    | Self::Cancel
+                    | Self::Move(_)
+                    | Self::Select(_)
+            )
+    }
+
+    /// Its name in the palette.
+    pub fn title(self) -> &'static str {
+        let entry = COMMANDS.iter().find(|entry| entry.command == self);
+        entry.map_or("", |entry| entry.title)
     }
 }
 
@@ -431,7 +468,6 @@ impl Key {
         }
     }
 
-    #[cfg(test)]
     pub fn event(self) -> KeyEvent {
         KeyEvent::new(self.code, self.modifiers)
     }
@@ -507,6 +543,12 @@ impl Key {
         }
         name
     }
+}
+
+/// Every default shortcut, in the order of the commands.
+pub fn default_keys() -> impl Iterator<Item = Key> {
+    let keys = COMMANDS.iter().flat_map(|entry| entry.keys);
+    keys.map(|key| Key::parse(key).expect("the default keys are valid"))
 }
 
 /// Which command each key runs.
@@ -601,5 +643,30 @@ mod tests {
             let error = Keymap::with(&changes).err().unwrap();
             assert!(error.contains(expected), "{error}");
         }
+    }
+
+    #[test]
+    fn every_default_key_is_checked() {
+        let keys: Vec<Key> = default_keys().collect();
+        assert_eq!(keys.len(), Keymap::default().0.len());
+        let back_tab = KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT);
+        assert!(keys.iter().any(|key| key.event() == back_tab));
+    }
+
+    #[test]
+    fn movements_stay_inside_a_list() {
+        let to = |movement: Movement, chosen| movement.in_list(chosen, 10, 4);
+        assert_eq!((to(Up, 0), to(Up, 5)), (Some(0), Some(4)));
+        assert_eq!((to(Down, 9), to(Down, 5)), (Some(9), Some(6)));
+        assert_eq!((to(PageUp, 2), to(PageUp, 5)), (Some(0), Some(2)));
+        assert_eq!((to(PageDown, 8), to(PageDown, 5)), (Some(9), Some(8)));
+        assert_eq!(
+            (to(Step(FileStart), 5), to(Step(LineEnd), 5)),
+            (Some(0), Some(9))
+        );
+        assert_eq!(to(Step(Left), 5), None);
+        // Nothing in it, or no room to show more than one row.
+        assert_eq!(Down.in_list(0, 0, 4), Some(0));
+        assert_eq!(PageDown.in_list(0, 10, 1), Some(1));
     }
 }

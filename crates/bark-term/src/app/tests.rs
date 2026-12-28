@@ -1990,3 +1990,74 @@ fn moving_works_through_links() {
     let link = fs::symlink_metadata(run.path("project/real/out")).unwrap();
     assert!(link.is_symlink() && run.path("outside/b.txt").exists());
 }
+
+// ---- rules that are kept in one place ----
+
+#[test]
+fn a_file_that_goes_before_it_is_reloaded_leaves_a_copy() {
+    let mut run = start(&[("a.txt", "a")], &["a.txt"]);
+    let path = run.path("a.txt");
+    fs::remove_file(&path).unwrap();
+    let loaded = bark_term_project::load(&path).unwrap();
+    let format = Format::of(&loaded.text);
+    let document = run.app.document();
+    let (id, contents) = (document.id, document.buffer.contents());
+    assert!(document.keep_due().is_none());
+    run.app.reloaded(id, &path, contents, Ok((loaded, format)));
+    assert!(run.app.document().gone);
+    assert!(run.app.document().keep_due().is_some());
+    run.until("copy", |app| app.documents[0].kept.is_some());
+}
+
+#[test]
+fn commands_in_the_tree_say_what_is_missing() {
+    let commands = [Command::TreeRename, Command::TreeMove, Command::TreeDelete];
+    let mut run = start(&[], &[]);
+    for command in commands {
+        run.app.notice.clear();
+        run.app.run_command(command);
+        assert_eq!(run.app.notice, "no project: open a folder with Open File");
+    }
+    let folder = tempfile::tempdir().unwrap();
+    fs::create_dir(folder.path().join("empty")).unwrap();
+    let mut run = start_in(folder, &["empty"]);
+    for command in commands {
+        run.app.notice.clear();
+        run.app.run_command(command);
+        assert_eq!(run.app.notice, "nothing is chosen in the project tree");
+    }
+    // This needs only the project.
+    run.app.run_command(Command::TreeNewFile);
+    assert!(matches!(run.app.prompt, Some(Prompt::Name(..))));
+}
+
+#[test]
+fn text_that_is_not_utf8_is_never_replaced_and_says_so() {
+    let mut run = project(&[("a.txt", "")]);
+    let path = run.path("project/a.txt");
+    fs::write(&path, b"word \xff").unwrap();
+    run.app.open(path, false);
+    run.until("open", |app| app.documents[0].lossy);
+    let (id, version) = (run.app.document().id, run.app.document().buffer.version());
+    assert_eq!(run.app.replaceable(id, version), Err("not valid UTF-8"));
+    // Whatever else is wrong, the reason is the same.
+    assert_eq!(run.app.replaceable(id, version + 1), Err("not valid UTF-8"));
+    run.app.documents[0].lossy = false;
+    assert_eq!(run.app.replaceable(id, version), Ok(0));
+    let changed = run.app.replaceable(id, version + 1);
+    assert_eq!(changed, Err("changed since the search"));
+}
+
+#[test]
+fn a_preview_one_row_high_still_moves_by_a_page() {
+    let mut run = start(&[("a.md", "a\n\nb\n\nc\n")], &["a.md"]);
+    run.press("f8");
+    run.screen();
+    run.app.ask_for_preview();
+    run.until("preview", |app| {
+        app.documents[0].preview.as_ref().unwrap().sheet.height() > 0
+    });
+    run.app.document().preview.as_mut().unwrap().area.height = 1;
+    run.app.preview_key(Command::Move(Movement::PageDown));
+    assert_eq!(run.app.document().preview.as_ref().unwrap().top, 1);
+}

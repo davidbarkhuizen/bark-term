@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use bark_term_core::Buffer;
+use bark_term_core::{Buffer, Rope};
 use bark_term_syntax::Highlights;
 use ratatui::buffer::Buffer as Screen;
 use ratatui::layout::Rect;
@@ -269,6 +269,15 @@ impl View {
         self.columns(&buffer.rope().slice(row.start..pos).to_string())
     }
 
+    /// The column of a position, counted from the start of its line.
+    pub fn line_column(&self, rope: &Rope, pos: usize) -> usize {
+        let start = rope.line_to_char(rope.char_to_line(pos));
+        if pos - start > LONG_LINE {
+            return pos - start;
+        }
+        self.columns(&rope.slice(start..pos).to_string())
+    }
+
     /// Where a cursor goes when it moves by some rows, keeping its column.
     pub fn vertical(&self, buffer: &Buffer, pos: usize, rows: isize, column: usize) -> usize {
         let from = self.row_at(buffer, pos);
@@ -474,10 +483,7 @@ impl View {
 
     /// How one character appears at a column.
     fn shown(&self, grapheme: &str, column: usize) -> String {
-        if grapheme == "\t" {
-            return " ".repeat(self.tab - column % self.tab);
-        }
-        shown(grapheme)
+        shown_at(grapheme, column, self.tab)
     }
 
     fn columns(&self, text: &str) -> usize {
@@ -500,6 +506,14 @@ fn segment(buffer: &Buffer, line_start: usize, pos: usize) -> usize {
     } else {
         found
     }
+}
+
+/// How one character appears at a column, where a tab fills to the next stop.
+pub(crate) fn shown_at(grapheme: &str, column: usize, tab: usize) -> String {
+    if grapheme == "\t" {
+        return " ".repeat(tab - column % tab);
+    }
+    shown(grapheme)
 }
 
 /// How one character appears. Never contains a control character.

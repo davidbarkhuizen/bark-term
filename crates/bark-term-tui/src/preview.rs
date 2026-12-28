@@ -14,7 +14,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::Theme;
-use crate::view::shown;
+use crate::view::{shown, shown_at};
 
 /// Indentation stops when it would leave less room than this.
 const NARROWEST: usize = 10;
@@ -23,6 +23,8 @@ pub struct PageRequest {
     pub version: u64,
     pub rope: Rope,
     pub width: u16,
+    /// How wide a tab looks.
+    pub tab: usize,
     pub theme: Theme,
 }
 
@@ -64,19 +66,30 @@ pub fn start_preview(respond: impl Fn(Sheet) + Send + 'static) -> Sender<PageReq
                 parsed = Some((request.version, parse(&request.rope.to_string())));
             }
             if let Some((version, page)) = &parsed {
-                respond(Sheet::new(page, *version, request.width, &request.theme));
+                let look = Look {
+                    tab: request.tab,
+                    theme: &request.theme,
+                };
+                respond(Sheet::new(page, *version, request.width, look));
             }
         }
     });
     sender
 }
 
+/// What the settings say about how a page looks.
+#[derive(Clone, Copy)]
+pub struct Look<'a> {
+    pub tab: usize,
+    pub theme: &'a Theme,
+}
+
 impl Sheet {
-    pub fn new(page: &Page, version: u64, width: u16, theme: &Theme) -> Self {
+    pub fn new(page: &Page, version: u64, width: u16, look: Look) -> Self {
         Self {
             version,
             width,
-            rows: blocks(&page.blocks, width.into(), true, theme),
+            rows: blocks(&page.blocks, width.into(), true, look),
             links: page.links.clone(),
         }
     }
@@ -182,7 +195,7 @@ fn piece(text: impl Into<String>, style: Style) -> Piece {
     }
 }
 
-fn blocks(all: &[Block], width: usize, spaced: bool, theme: &Theme) -> Vec<Row> {
+fn blocks(all: &[Block], width: usize, spaced: bool, look: Look) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     for (i, block) in all.iter().enumerate() {
         let list = matches!(block.kind, BlockKind::List { .. });
@@ -196,12 +209,13 @@ fn blocks(all: &[Block], width: usize, spaced: bool, theme: &Theme) -> Vec<Row> 
                 pieces: Vec::new(),
             });
         }
-        rows.append(&mut block_rows(block, width, theme));
+        rows.append(&mut block_rows(block, width, look));
     }
     rows
 }
 
-fn block_rows(block: &Block, width: usize, theme: &Theme) -> Vec<Row> {
+fn block_rows(block: &Block, width: usize, look: Look) -> Vec<Row> {
+    let theme = look.theme;
     let line = block.line;
     let row = |pieces| Row { line, pieces };
     match &block.kind {
@@ -215,16 +229,16 @@ fn block_rows(block: &Block, width: usize, theme: &Theme) -> Vec<Row> {
         }
         BlockKind::Quote(inside) => {
             let bar = piece("│ ", theme.dim);
-            let mut rows = indented(width, 2, |width| blocks(inside, width, true, theme));
-            if width >= NARROWEST + 2 {
+            let mut rows = indented(width, 2, |width| blocks(inside, width, true, look));
+            if has_room(width, 2) {
                 for row in &mut rows {
                     row.pieces.insert(0, bar.clone());
                 }
             }
             rows
         }
-        BlockKind::List { start, items } => list(*start, items, line, width, theme),
-        BlockKind::Code(code) => code_rows(code, line, width, theme),
+        BlockKind::List { start, items } => list(*start, items, line, width, look),
+        BlockKind::Code(code) => code_rows(code, line, width, look),
         BlockKind::Table { columns, rows } => table(columns, rows, width, theme)
             .into_iter()
             .map(row)
@@ -241,16 +255,22 @@ fn block_rows(block: &Block, width: usize, theme: &Theme) -> Vec<Row> {
     }
 }
 
+/// Whether a margin leaves enough. If not, it must not be drawn either.
+fn has_room(width: usize, margin: usize) -> bool {
+    width >= NARROWEST + margin
+}
+
 /// Lays out in the width left after a margin, or in all of it if that is tiny.
 fn indented(width: usize, margin: usize, rows: impl Fn(usize) -> Vec<Row>) -> Vec<Row> {
-    if width >= NARROWEST + margin {
+    if has_room(width, margin) {
         rows(width - margin)
     } else {
         rows(width)
     }
 }
 
-fn list(start: Option<u64>, items: &[Item], line: usize, width: usize, theme: &Theme) -> Vec<Row> {
+fn list(start: Option<u64>, items: &[Item], line: usize, width: usize, look: Look) -> Vec<Row> {
+    let theme = look.theme;
     let mut all = Vec::new();
     // Numbers line up on the right.
     let last = start.map(|n| n.saturating_add(items.len().saturating_sub(1) as u64));
@@ -267,7 +287,7 @@ fn list(start: Option<u64>, items: &[Item], line: usize, width: usize, theme: &T
             None => "",
         };
         let margin = mark.width();
-        let mut rows = indented(width, margin, |w| blocks(&item.blocks, w, false, theme));
+        let mut rows = indented(width, margin, |w| blocks(&item.blocks, w, false, look));
         if rows.is_empty() {
             let line = all.last().map_or(line, |row: &Row| row.line);
             rows.push(Row {
@@ -275,7 +295,7 @@ fn list(start: Option<u64>, items: &[Item], line: usize, width: usize, theme: &T
                 pieces: Vec::new(),
             });
         }
-        let fits = width >= NARROWEST + margin;
+        let fits = has_room(width, margin);
         for (i, row) in rows.iter_mut().enumerate() {
             if i == 0 {
                 row.pieces.insert(0, piece(mark.clone(), theme.text));
@@ -288,7 +308,7 @@ fn list(start: Option<u64>, items: &[Item], line: usize, width: usize, theme: &T
     all
 }
 
-fn code_rows(code: &str, line: usize, width: usize, theme: &Theme) -> Vec<Row> {
+fn code_rows(code: &str, line: usize, width: usize, look: Look) -> Vec<Row> {
     let mut rows = Vec::new();
     for (i, text) in code.lines().enumerate() {
         let mut row = String::new();
@@ -297,15 +317,12 @@ fn code_rows(code: &str, line: usize, width: usize, theme: &Theme) -> Vec<Row> {
             row.extend(iter::repeat_n(' ', width.saturating_sub(*used)));
             rows.push(Row {
                 line: line + 1 + i,
-                pieces: vec![piece(std::mem::take(row), theme.code)],
+                pieces: vec![piece(std::mem::take(row), look.theme.code)],
             });
             *used = 0;
         };
         for grapheme in text.graphemes(true) {
-            let shown = match grapheme {
-                "\t" => " ".repeat(4 - used % 4),
-                _ => shown(grapheme),
-            };
+            let shown = shown_at(grapheme, used, look.tab);
             let columns = shown.width();
             if used > 0 && used + columns > width {
                 push(&mut row, &mut used);

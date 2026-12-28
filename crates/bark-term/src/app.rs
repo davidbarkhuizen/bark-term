@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bark_term_core::{Format, Motion, Rope, Selection};
 use bark_term_project::{
-    Contents, Copy, Fingerprint, LoadError, Loaded, SaveError, SearchEvent, Store,
+    Contents, Copy, Fingerprint, LoadError, Loaded, SaveError, SearchEvent, Store, absolute_var,
 };
 use bark_term_syntax::Highlights;
 use bark_term_tui::crossterm::event::{
@@ -26,7 +26,7 @@ use bark_term_tui::{
     Clipboard, ClipboardReply, Event, Field, Input, Session, Sheet, printable, send_to_terminal,
 };
 
-use crate::command::{Command, Key, Keymap, Movement};
+use crate::command::{Command, Key, Keymap, Movement, page};
 use crate::config::{self, Files, Settings};
 use crate::disk::{self, Done, Id, Job, Keep, Opened, Save, Watched};
 use crate::document::Document;
@@ -63,6 +63,11 @@ pub enum Message {
     /// An address that could not be opened.
     NoBrowser(String),
 }
+
+/// Rows for each step of the mouse wheel.
+const WHEEL: isize = 3;
+
+const SAVING: &str = "still saving: try again";
 
 /// Where key presses go, unless a prompt is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -576,11 +581,9 @@ impl App {
                 self.copies = copies;
                 if !self.copies.is_empty() && self.notice.is_empty() {
                     self.notice = format!(
-                        "{} with unsaved text: use Recover Unsaved Text in the palette ({})",
-                        match self.copies.len() {
-                            1 => "1 recovery copy".into(),
-                            n => format!("{n} recovery copies"),
-                        },
+                        "{} with unsaved text: use {} in the palette ({})",
+                        project::count(self.copies.len(), "recovery copy", "recovery copies"),
+                        Command::Recover.title(),
                         self.keys.keys(Command::Palette)
                     );
                 }
@@ -794,9 +797,7 @@ impl App {
             return;
         }
         if found == Fingerprint::Absent {
-            document.print = found;
-            document.gone = true;
-            document.keep_soon(Instant::now());
+            document.file_deleted(Instant::now());
             self.notice = format!("{} was deleted on disk", document.name());
             return;
         }
@@ -857,8 +858,7 @@ impl App {
             return;
         }
         if loaded.print == Fingerprint::Absent {
-            document.print = loaded.print;
-            document.gone = true;
+            document.file_deleted(Instant::now());
             self.notice = format!("{name} was deleted on disk");
             return;
         }
@@ -963,7 +963,7 @@ impl App {
                 document.conflict = false;
                 document.path = Some(path.clone());
                 // What was typed meanwhile needs a copy that knows this file.
-                document.kept = document.kept.map(|_| u64::MAX);
+                document.copy_is_outdated();
                 self.notice = format!("saved {}", shown(&path));
                 self.keep(index);
                 if moved {
@@ -1212,7 +1212,7 @@ impl App {
                 document.follow = false;
                 document
                     .view
-                    .scroll(&document.buffer, if up { -3 } else { 3 });
+                    .scroll(&document.buffer, if up { -WHEEL } else { WHEEL });
             }
             _ => {}
         }
@@ -1230,8 +1230,8 @@ impl App {
                 (MouseEventKind::Down(MouseButton::Left), _) => {
                     self.click_in_preview(mouse.column, mouse.row);
                 }
-                (MouseEventKind::ScrollUp, Some(preview)) => preview.scroll(-3),
-                (MouseEventKind::ScrollDown, Some(preview)) => preview.scroll(3),
+                (MouseEventKind::ScrollUp, Some(preview)) => preview.scroll(-WHEEL),
+                (MouseEventKind::ScrollDown, Some(preview)) => preview.scroll(WHEEL),
                 _ => {}
             }
             return true;
@@ -1268,8 +1268,10 @@ impl App {
                     }
                 }
             }
-            MouseEventKind::ScrollUp => *chosen = chosen.saturating_sub(3),
-            MouseEventKind::ScrollDown => *chosen = (*chosen + 3).min(rows.saturating_sub(1)),
+            MouseEventKind::ScrollUp => *chosen = chosen.saturating_sub(WHEEL as usize),
+            MouseEventKind::ScrollDown => {
+                *chosen = (*chosen + WHEEL as usize).min(rows.saturating_sub(1))
+            }
             _ => {}
         }
         true
@@ -1347,7 +1349,8 @@ impl App {
         if !document.lossy {
             return true;
         }
-        self.notice = "read-only: use Edit Read-Only File Anyway in the palette".into();
+        let title = Command::EditAnyway.title();
+        self.notice = format!("read-only: use {title} in the palette");
         false
     }
 
@@ -1471,24 +1474,12 @@ impl App {
 
     /// Commands that act on the text at the cursors.
     fn edit(&mut self, command: Command) {
-        let changes = matches!(
-            command,
-            Command::Undo
-                | Command::Redo
-                | Command::Cut
-                | Command::Paste
-                | Command::Newline
-                | Command::Indent
-                | Command::Outdent
-                | Command::DeleteLeft
-                | Command::DeleteRight
-        );
-        if changes && !self.may_edit() {
+        if command.changes_text() && !self.may_edit() {
             return;
         }
         let document = self.document();
         document.follow = true;
-        let page = document.view.height().saturating_sub(1).max(1) as isize;
+        let page = page(document.view.height()) as isize;
         let (movement, extend) = match command {
             Command::Move(movement) => (Some(movement), false),
             Command::Select(movement) => (Some(movement), true),
@@ -1753,7 +1744,7 @@ impl App {
                 match self.index(id) {
                     Some(index) if !text.is_empty() && !text.ends_with('/') => {
                         if self.documents[index].saving.is_some() {
-                            self.notice = "still saving: try again".into();
+                            self.notice = SAVING.into();
                             self.flow = None;
                             return;
                         }
@@ -1865,8 +1856,7 @@ fn field(prompt: &mut Prompt) -> Option<&mut Field> {
 }
 
 fn home() -> Option<PathBuf> {
-    let home = env::var_os("HOME").map(PathBuf::from)?;
-    home.is_absolute().then_some(home)
+    absolute_var("HOME")
 }
 
 /// A typed path, where `~` may stand for the home folder.

@@ -14,7 +14,7 @@ use bark_term_tui::ratatui::layout::Rect;
 use bark_term_tui::{PageRequest, Sheet, Theme, is_remote, printable, start_preview};
 
 use super::{App, Focus, Message};
-use crate::command::{Command, Movement};
+use crate::command::{Command, Movement, page};
 use crate::disk::Id;
 
 /// Larger texts have no preview.
@@ -25,8 +25,8 @@ const BESIDE: u16 = 80;
 
 pub struct Preview {
     worker: Sender<PageRequest>,
-    /// The version, width and colours last asked for.
-    asked: Option<(u64, u16, Theme)>,
+    /// The version, width, tab width and colours last asked for.
+    asked: Option<(u64, u16, usize, Theme)>,
     pub sheet: Sheet,
     pub top: usize,
     pub area: Rect,
@@ -118,12 +118,12 @@ impl App {
 
     /// Asks for the preview that belongs on screen, unless it is there.
     pub fn ask_for_preview(&mut self) {
-        let theme = self.settings.theme;
+        let (tab, theme) = (self.settings.tab_width, self.settings.theme);
         let document = self.document();
         let Some(preview) = &mut document.preview else {
             return;
         };
-        let wanted = (document.buffer.version(), preview.area.width, theme);
+        let wanted = (document.buffer.version(), preview.area.width, tab, theme);
         if preview.area.width == 0 || preview.asked == Some(wanted) {
             return;
         }
@@ -139,6 +139,7 @@ impl App {
             version: wanted.0,
             rope,
             width: wanted.1,
+            tab,
             theme,
         };
         if preview.worker.send(request).is_err() {
@@ -166,7 +167,7 @@ impl App {
             return false;
         };
         let height = usize::from(preview.area.height);
-        let page = height.saturating_sub(1) as isize;
+        let page = page(height) as isize;
         match command {
             Command::Move(movement) => match movement {
                 Movement::Up => preview.scroll(-1),

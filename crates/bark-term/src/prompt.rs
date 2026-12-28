@@ -4,7 +4,7 @@ use bark_term_project::tree::Kind;
 use bark_term_project::{Copy, Fingerprint};
 use bark_term_tui::Field;
 
-use crate::command::{COMMANDS, Command, Keymap};
+use crate::command::{COMMANDS, Command, Keymap, Movement};
 use crate::disk::Id;
 
 /// What a prompt can lead to.
@@ -155,13 +155,7 @@ impl List {
     }
 
     pub fn step(&mut self, down: bool) {
-        let last = self.matching().len().saturating_sub(1);
-        let chosen = self.chosen();
-        self.chosen = if down {
-            (chosen + 1).min(last)
-        } else {
-            chosen.saturating_sub(1)
-        };
+        self.chosen = step(self.chosen(), self.matching().len(), down);
     }
 
     pub fn typed(&mut self) {
@@ -181,12 +175,13 @@ pub struct Menu {
 
 impl Menu {
     pub fn step(&mut self, down: bool) {
-        self.chosen = if down {
-            (self.chosen + 1).min(self.items.len().saturating_sub(1))
-        } else {
-            self.chosen.saturating_sub(1)
-        };
+        self.chosen = step(self.chosen, self.items.len(), down);
     }
+}
+
+fn step(chosen: usize, len: usize, down: bool) -> usize {
+    let movement = if down { Movement::Down } else { Movement::Up };
+    movement.in_list(chosen, len, 1).unwrap_or(chosen)
 }
 
 /// Lower is better. None if the letters are not all there in order.

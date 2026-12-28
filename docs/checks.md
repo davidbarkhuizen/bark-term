@@ -13,7 +13,7 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | FILE-6 | `a_failed_save_keeps_the_buffer_modified`, `a_failed_rename_save_changes_nothing`, `a_failed_save_in_place_never_loses_the_old_contents`, `a_read_only_file_is_not_replaced`, `permissions_links_and_attributes_are_kept`, `hard_links_stay_together` | |
 | FILE-7 | `changes_by_other_programs_are_noticed`, `a_deleted_file_keeps_its_buffer`, `changes_by_others_are_noticed`, `checking_or_reloading_just_after_a_rename_uses_the_new_path` | |
 | FILE-8 | `bytes_survive_loading_and_saving`, `line_endings_are_kept_and_matched` | |
-| FILE-9 | `text_survives_being_killed_and_is_offered_again`, `two_editors_do_not_lose_each_others_text`, `abandoned_copies_are_offered_when_their_file_opens`, `copies_are_private_and_come_back_whole` | |
+| FILE-9 | `text_survives_being_killed_and_is_offered_again`, `two_editors_do_not_lose_each_others_text`, `abandoned_copies_are_offered_when_their_file_opens`, `copies_are_private_and_come_back_whole`, `a_file_that_goes_before_it_is_reloaded_leaves_a_copy` | |
 | FILE-10 | `edits_saves_resizes_and_quits` | 1 |
 | FILE-11 | `signals_restore_the_terminal_and_keep_the_text`, `a_crash_restores_the_terminal_and_keeps_the_text` | |
 | FILE-13 | `files_and_folders_are_created_and_renamed_with_their_tabs`, `tabs_follow_renames_inside_a_linked_folder`, `saving_just_after_a_rename_or_move_uses_the_new_path`, `deleting_in_a_linked_folder_marks_the_tab`, `deleting_forever_asks_again_and_keeps_open_text`, `paths_resolve_before_the_file_exists`, `a_file_is_not_renamed_to_the_path_of_another_tab` | |
@@ -24,7 +24,7 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | EDIT-4 | `next_match_selects_the_word_then_adds_matches`, `cursors_added_past_a_short_line_keep_the_column`, `typing_is_one_undo_step_at_every_cursor` | |
 | EDIT-5, EDIT-13 | `closing_and_quitting_ask_about_each_modified_buffer`, `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs` | |
 | EDIT-6 | `long_lines_wrap_or_scroll_sideways`, `rows_cover_a_wrapped_text_once_in_both_directions` | 3 |
-| EDIT-7 | `finds_the_indentation`, `new_lines_keep_the_indentation_and_line_ending`, `tab_fills_to_the_next_stop_or_indents_lines` | |
+| EDIT-7 | `finds_the_indentation`, `new_lines_keep_the_indentation_and_line_ending`, `tab_fills_to_the_next_stop_or_indents_lines`, `tab_stops_are_counted_in_columns` | |
 | EDIT-8 | `edits_give_the_same_result_as_starting_again`, `a_second_edit_does_not_trust_states_from_before_the_first`, `any_text_is_safe_and_spans_fit`, and one test for each language | 3 |
 | EDIT-9 | `moves_over_whole_characters_and_line_endings`, `character_boundaries_do_not_split_joined_emoji`, `rows_with_uncertain_widths_are_drawn_again_in_full` | 4 |
 | EDIT-10 | `the_palette_runs_commands`, `line_numbers` | |
@@ -41,21 +41,21 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | PROJ-3 | `a_search_can_be_stopped_or_replaced_by_another`, `a_cancelled_search_reports_nothing` | |
 | PROJ-4 | `searches_what_git_would_track` | |
 | PROJ-5 | `open_buffers_are_searched_instead_of_their_files` | |
-| PROJ-6 | `replaces_in_open_buffers_and_files` | |
+| PROJ-6 | `replaces_in_open_buffers_and_files`, `text_that_is_not_utf8_is_never_replaced_and_says_so` | |
 | Replacing across files | `replaces_safely_and_reports`, `text_that_changed_after_the_search_is_not_replaced`, `a_file_opened_after_the_search_is_replaced_in_its_tab`, `a_file_opened_and_edited_after_the_search_is_skipped`, `quitting_waits_until_every_file_is_replaced` | |
 | TREE-1, TREE-2, TREE-6 | `the_tree_opens_folders_and_files` | |
 | TREE-3 | `the_tree_opens_folders_and_files`, `the_mouse_uses_the_tree_and_the_results` | |
-| TREE-4 | `files_and_folders_are_created_and_renamed_with_their_tabs`, `a_file_in_a_linked_folder_is_not_renamed_or_deleted_while_it_is_saved`, `nothing_is_ever_replaced`, `nothing_is_moved_to_another_disk`, `deleting_in_the_tree_uses_the_trash`, `lists_folders_first_and_recognises_loops` | |
+| TREE-4 | `files_and_folders_are_created_and_renamed_with_their_tabs`, `a_file_in_a_linked_folder_is_not_renamed_or_deleted_while_it_is_saved`, `nothing_is_ever_replaced`, `nothing_is_moved_to_another_disk`, `deleting_in_the_tree_uses_the_trash`, `lists_folders_first_and_recognises_loops`, `commands_in_the_tree_say_what_is_missing` | |
 | TREE-5 | `the_tree_opens_folders_and_files` | 5 |
 | TREE-7 | `a_right_click_opens_a_menu_for_what_was_clicked`, `a_click_outside_the_menu_only_closes_it`, `the_menu_fits_wherever_the_click_was`, `a_menu_never_acts_on_another_file` | 9 |
 | TREE-8 | `a_file_is_dragged_to_a_folder_with_its_tab`, `a_folder_is_moved_with_the_tabs_inside_it`, `drops_that_cannot_be_done_say_why`, `a_drag_that_is_cancelled_does_nothing`, `selecting_text_and_dragging_in_the_tree_stay_apart`, `a_drag_scrolls_a_long_list`, `moving_works_through_links` | 10, 11 |
 | TREE-9 | `the_move_command_asks_for_a_folder`, `moving_works_through_links` | |
 | MD-1, MD-3 | `a_preview_beside_the_source_follows_edits`, `a_preview_in_a_narrow_window_replaces_the_source`, `a_preview_scrolls_with_the_source_and_by_itself` | |
-| MD-2, MD-5 | `the_page_looks_as_stored`, `styles`, `commonmark_examples` | |
+| MD-2, MD-5 | `the_page_looks_as_stored`, `styles`, `commonmark_examples`, `tabs_are_as_wide_as_the_setting_says` | |
 | MD-4 | `links_open_files_beside_the_document`, `web_links_open_in_the_browser_or_show_their_address` | 6 |
 | CONF-1, CONF-2 | `settings_and_keys_apply_when_saved`, `mistakes_are_explained` | |
 | CONF-3 | `each_theme_colours_the_screen` | 3 |
-| KEY-1 | `everything_at_once` | 7 |
+| KEY-1 | `everything_at_once`, `every_default_key_is_checked` | 7 |
 | KEY-2 | `names_and_default_keys_are_unique` | |
 | KEY-3 | `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs`, `the_mouse_uses_the_tree_and_the_results`, `the_move_command_asks_for_a_folder` | |
 | SSH-1 | | 8 |
