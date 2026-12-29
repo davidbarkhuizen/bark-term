@@ -61,7 +61,7 @@ KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse a
 ```
 
 - **Header.** One row, with what matters most first, as a narrow window cuts off the end. While waiting it shows what is happening and for how long: `loading the model 0:42`, `reading the messages 0:12`, `thinking 0:08`, `replying`.
-- **Messages.** The user's own are shown exactly as written, not as Markdown, so that pasted code stays as it is. Replies are shown as Markdown. Each message is laid out by itself: a code block that is never closed then cannot swallow the messages after it, and new text means laying out one message, not the whole dialog.
+- **Messages.** The user's own are shown exactly as written, not as Markdown, so that pasted code stays as it is. Replies are shown as Markdown, except that single line breaks are kept: models often write one item per line without making a list. Each message is laid out by itself: a code block that is never closed then cannot swallow the messages after it, and new text means laying out one message, not the whole dialog.
 - **Thinking** is shown while it arrives. Once the answer begins, one row gives its length. That row is a link: a click on it, or `Tab` and `Enter`, shows the text below it or hides it again. The rows above stay where they are. The text is also in the dialog's file.
 - **Scrolling.** The messages stay at the end while a reply arrives, unless the user has scrolled up. Scrolling to the end takes them along again.
 - **Message box.** At least 3 rows, and as many as the text needs up to a third of the tab.

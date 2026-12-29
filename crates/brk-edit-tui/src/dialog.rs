@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
 
-use brk_edit_syntax::markdown::{Span, parse};
+use brk_edit_syntax::markdown::{Span, parse_lines};
 use ratatui::style::{Modifier, Style};
 
 use crate::preview::{Look, Row, Sheet, wrap};
@@ -86,7 +86,7 @@ fn lay_out(part: &Part, request: &DialogRequest) -> Sheet {
                 tab: request.tab,
                 theme,
             };
-            Sheet::new(&parse(&part.text), 0, request.width, look)
+            Sheet::new(&parse_lines(&part.text), 0, request.width, look)
         }
         Show::Name => {
             let mut sheet = plain(
@@ -228,5 +228,11 @@ mod tests {
             ["You", "# not a", "heading", "", "  a    b"]
         );
         assert_eq!(lay_out(&[], 10).height(), 0);
+        // Models often write one item per line without making a list.
+        let reply = "one\n**two**\nthree\n\n- a\n  b";
+        let sheet = lay_out(&[part(Show::Name, "x"), part(Show::Markdown, reply)], 20);
+        let rows = text(&sheet);
+        assert_eq!(rows[1..5], ["one", "two", "three", ""], "{rows:?}");
+        assert!(rows[5].ends_with(" a") && rows[6] == "  b", "{rows:?}");
     }
 }
