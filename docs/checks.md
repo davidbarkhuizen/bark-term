@@ -126,3 +126,21 @@ Made at `b02d8ec` with Ptyxis (VTE 0.84). "Passed" was seen by a person; "by scr
 | The connection is lost with unsaved text (SSH-3) | | | By script: the editor ends, the file is unchanged, and the text is offered and restored |
 
 The scripts for tmux ran in a private tmux that was not shown in Ptyxis. The two widths that differ in Ptyxis are those of joined emoji and ❤️, as in [the M0 results](m0-results.md).
+
+## Checks of language models
+
+Do these with `brk-edit --ask ollama` and `brk-edit --ask deepseek` in every pull request that touches `brk-edit-llm`. The list is in [the specification](spec-llm-dialog.md#10-tests).
+
+### Results on 29 December 2026
+
+By script. Ollama 0.40.25 ran on another machine in the local network, with `qwen3.6:35b-a3b`.
+
+| Check | Ollama | DeepSeek |
+|---|---|---|
+| 1 A short question | Passed, also while the model had to be loaded | Not done |
+| 2 A second question that refers to the first | Passed | Not done |
+| 3 Stopping | Passed: 2 to 5 ms while waiting, reading, thinking and replying | Not done |
+| 4 A wrong key, or no server | Passed: "cannot reach Ollama" | Passed: "the API key is wrong" |
+| 5 A long question | Passed: 2,032 tokens read, 32 s in all | Not done |
+| Thinking | Passed: 657 tokens for a reply of one word, 149 s | Not done |
+| Whether stopping also stops the charges | | Not done |
