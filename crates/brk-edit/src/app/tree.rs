@@ -392,6 +392,8 @@ impl App {
         // and not the row.
         let (path, kind) = if let Some(clicked) = tree.rows.get(row) {
             tree.chosen = row;
+            commands.push(("Copy File Path", Command::TreeCopyPath));
+            commands.push(("Copy Relative File Path", Command::TreeCopyRelativePath));
             commands.push(("Rename", Command::TreeRename));
             commands.push(("Move", Command::TreeMove));
             commands.push(("Delete", Command::TreeDelete));
@@ -420,8 +422,28 @@ impl App {
         match command {
             Command::TreeMove => self.ask_where_to_move(target),
             Command::TreeDelete => self.ask_to_trash(target),
+            Command::TreeCopyPath | Command::TreeCopyRelativePath => {
+                self.copy_path(command, target);
+            }
             _ => self.ask_tree_name(command, target),
         }
+    }
+
+    /// Copies the whole path, or the part after the project folder.
+    pub(super) fn copy_path(&mut self, command: Command, target: Option<(PathBuf, Kind)>) {
+        let Some((path, _)) = self.need_target(target) else {
+            return;
+        };
+        let root = self.tree.as_ref().map(|tree| &tree.root);
+        let path = match root.and_then(|root| path.strip_prefix(root).ok()) {
+            Some(inside) if command == Command::TreeCopyRelativePath => inside,
+            _ => &path,
+        };
+        let Some(path) = path.to_str() else {
+            self.notice = "this path is not valid UTF-8, so it cannot be copied".into();
+            return;
+        };
+        self.clipboard.copy(vec![path.to_owned()]);
     }
 
     // ---- dragging ----

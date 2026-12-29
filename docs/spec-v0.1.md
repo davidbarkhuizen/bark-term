@@ -183,6 +183,7 @@ There is no single undo across unopened files in v0.1, and the confirmation says
 | TREE-7 | Right-clicking in the project pane opens a menu of actions for the item under the pointer, or for the project folder if there is none |
 | TREE-8 | Drag a file or folder in the project pane onto another folder to move it there |
 | TREE-9 | Move the chosen file or folder from the keyboard, with a **Project Tree: Move** command |
+| TREE-10 | Copy the path of a file or folder, in full or relative to the project folder, from the menu or the palette |
 
 [The project pane specification](spec-project-pane.md) describes the menu and moving in detail.
 

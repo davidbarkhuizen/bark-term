@@ -1682,13 +1682,27 @@ fn a_right_click_opens_a_menu_for_what_was_clicked() {
     run.mouse(RIGHT, 5, 1);
     assert_eq!(
         run.menu(),
-        ["New File", "New Folder", "Rename", "Move", "Delete"]
+        [
+            "New File",
+            "New Folder",
+            "Copy File Path",
+            "Copy Relative File Path",
+            "Rename",
+            "Move",
+            "Delete"
+        ]
     );
     assert_eq!(run.app.focus, Focus::Tree);
     let screen = run.screen();
     assert!(screen[1].starts_with(">▸ sub"), "{screen:?}");
-    assert!(screen[3].contains("│>New File   │"), "{screen:?}");
-    assert!(screen[4].contains("│ New Folder │"), "{screen:?}");
+    assert!(
+        screen[3].contains("│>New File                │"),
+        "{screen:?}"
+    );
+    assert!(
+        screen[4].contains("│ New Folder              │"),
+        "{screen:?}"
+    );
     // The folder was not opened.
     assert_eq!(run.tree(), ["sub", "a.txt"]);
     run.pick("New Folder");
@@ -1719,7 +1733,11 @@ fn a_right_click_opens_a_menu_for_what_was_clicked() {
     // By keyboard, past the end.
     run.mouse(RIGHT, 5, 2);
     run.typed("x");
-    for key in ["down", "down", "up", "down", "down", "down", "enter"] {
+    for key in ["down", "up"]
+        .into_iter()
+        .chain(["down"; 7])
+        .chain(["enter"])
+    {
         run.press(key);
     }
     let file = shown(&run.path("project/a.txt"));
@@ -1744,7 +1762,7 @@ fn a_click_outside_the_menu_only_closes_it() {
     run.mouse(MouseEventKind::ScrollDown, 3, 1);
     run.mouse(MouseEventKind::Up(MouseButton::Right), 3, 1);
     run.event(Event::Paste("pasted".into()));
-    assert_eq!(run.menu().len(), 5);
+    assert_eq!(run.menu().len(), 7);
     // Another right-click in the pane moves it.
     run.mouse(RIGHT, 2, 1);
     let Some(Prompt::Menu(menu)) = &run.app.prompt else {
@@ -1765,13 +1783,13 @@ fn the_menu_fits_wherever_the_click_was() {
                 panic!("closed");
             };
             menu.at = at;
-            menu.chosen = 4;
+            menu.chosen = 6;
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| run.app.draw(frame)).unwrap();
             let place = run.app.places.menu.as_ref().unwrap();
             assert!(place.area.right() <= width && place.area.bottom() <= height);
             if height == 24 {
-                assert_eq!((place.area.width, place.area.height), (14, 7));
+                assert_eq!((place.area.width, place.area.height), (27, 9));
                 assert!(place.area.y > 0 && place.area.bottom() < height);
             }
             if height >= 5 {
@@ -1781,6 +1799,40 @@ fn the_menu_fits_wherever_the_click_was() {
             }
         }
     }
+}
+
+#[test]
+fn paths_are_copied_from_the_tree() {
+    let mut run = project(&[("sub/b c.txt", "b")]);
+    run.mouse(LEFT, 5, 1);
+    run.mouse(UP, 5, 1);
+    run.tree_shows(&["sub", "  b c.txt"]);
+    let full = |run: &Run, name: &str| {
+        let path = run.path("project").join(name);
+        path.to_str().unwrap().to_owned()
+    };
+    for (row, name) in [(1, "sub"), (2, "sub/b c.txt")] {
+        run.mouse(RIGHT, 5, row);
+        run.pick("Copy File Path");
+        assert_eq!(run.app.clipboard.paste(None), [full(&run, name)]);
+        run.mouse(RIGHT, 5, row);
+        run.pick("Copy Relative File Path");
+        assert_eq!(run.app.clipboard.paste(None), [name]);
+    }
+    // From the palette, for what is chosen.
+    run.app.run_command(Command::TreeCopyPath);
+    assert_eq!(run.app.clipboard.paste(None), [full(&run, "sub/b c.txt")]);
+    run.app.run_command(Command::TreeCopyRelativePath);
+    assert_eq!(run.app.clipboard.paste(None), ["sub/b c.txt"]);
+
+    // Another name would be worse than none.
+    let bad = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff.txt");
+    fs::write(run.path("project").join(bad), "").unwrap();
+    run.tree_shows(&["sub", "  b c.txt", "\u{fffd}.txt"]);
+    run.mouse(RIGHT, 5, 3);
+    run.pick("Copy File Path");
+    assert!(run.app.notice.contains("not valid UTF-8"));
+    assert_eq!(run.app.clipboard.paste(None), ["sub/b c.txt"]);
 }
 
 #[test]
@@ -2689,7 +2741,13 @@ fn a_file_that_goes_before_it_is_reloaded_leaves_a_copy() {
 
 #[test]
 fn commands_in_the_tree_say_what_is_missing() {
-    let commands = [Command::TreeRename, Command::TreeMove, Command::TreeDelete];
+    let commands = [
+        Command::TreeRename,
+        Command::TreeMove,
+        Command::TreeDelete,
+        Command::TreeCopyPath,
+        Command::TreeCopyRelativePath,
+    ];
     let mut run = start(&[], &[]);
     for command in commands {
         run.app.notice.clear();

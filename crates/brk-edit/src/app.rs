@@ -1741,6 +1741,9 @@ impl App {
             }
             Command::TreeMove => self.ask_where_to_move(self.tree_choice()),
             Command::TreeDelete => self.ask_to_trash(self.tree_choice()),
+            Command::TreeCopyPath | Command::TreeCopyRelativePath => {
+                self.copy_path(command, self.tree_choice());
+            }
             Command::Palette => self.prompt = Some(Prompt::List(List::palette(&self.keys))),
             Command::GoToLine => {
                 self.prompt = Some(Prompt::Line(Field::new("Go to line", "")));
