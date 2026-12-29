@@ -59,6 +59,7 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | CONF-4 | `the_settings_file_is_created_once`, `the_first_start_creates_settings_and_quitting_keeps_a_change` | |
 | CONF-5 | `a_command_changes_one_setting_in_the_file`, `changing_a_setting_changes_nothing_else`, `a_setting_that_cannot_be_kept_says_why`, `a_deleted_settings_file_returns_with_the_settings_in_use`, `quitting_does_not_wait_for_ever_for_a_setting` | |
 | CONF-6 | `a_theme_changes_only_what_it_lists`, `every_name_has_its_own_effect`, `colours_go_where_they_are_expected`, `the_template_shows_the_dark_theme`, `mistakes_in_a_theme_are_explained`, `a_theme_of_ones_own_is_made_repaired_and_followed`, `saving_settings_or_an_unused_theme_says_what_happened`, `a_theme_that_is_found_late_is_dropped` | 3 |
+| CONF-7 | `change_theme_applies_and_keeps_a_valid_theme` | |
 | CONF-8 | `lines_wrap_unless_the_settings_say_otherwise` | |
 | CONF-9 | `a_changed_settings_file_reaches_every_editor`, `a_read_from_before_a_change_does_not_undo_it` | |
 | KEY-1 | `everything_at_once`, `every_default_key_is_checked` | 7 |

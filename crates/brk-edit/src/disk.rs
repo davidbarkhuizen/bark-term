@@ -60,6 +60,8 @@ pub enum Job {
     Watch(Watched),
     List(PathBuf),
     Tree(TreeJob),
+    /// Lists the user's own themes.
+    ListThemes(Option<PathBuf>),
     ReadSettings(PathBuf),
     FindTheme {
         request: u64,
@@ -175,6 +177,7 @@ pub enum Done {
         name: String,
         found: Found,
     },
+    Themes(Vec<String>),
     /// The settings file's new text, after a change.
     SettingChanged {
         notice: String,
@@ -308,6 +311,9 @@ fn work(job: Job, store: Option<&Store>) -> Option<Done> {
             found: themes::find(folder.as_deref(), &name),
             name,
         },
+        Job::ListThemes(folder) => {
+            Done::Themes(folder.map(|f| themes::list(&f)).unwrap_or_default())
+        }
         Job::ReadSettings(path) => Done::Settings(config::read(&path)),
         Job::ChangeSetting(change) => Done::SettingChanged {
             result: config::change_setting(

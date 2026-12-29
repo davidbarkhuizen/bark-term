@@ -30,6 +30,7 @@ pub enum Action {
     Move(PathBuf, PathBuf),
     Trash(PathBuf),
     DeleteForever(PathBuf),
+    Theme(String),
 }
 
 pub enum Prompt {

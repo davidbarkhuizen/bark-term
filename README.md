@@ -81,9 +81,11 @@ Images, diagrams, mathematics and HTML blocks appear as labels such as `[image: 
 
 Run **Open Settings** or **Open Key Bindings** from the palette. Changes apply when you save the file. Both are kept in `~/.config/brk-edit/`.
 
-`settings.toml` is created at the first start and lists every setting: the theme, soft wrap, the width of a tab and the indentation. **Turn Soft Wrap On or Off** changes the file too, and nothing else in it. A change to the file, by you or by another program, reaches every running brk-edit at once.
+`settings.toml` is created at the first start and lists every setting: the theme, soft wrap, the width of a tab and the indentation. **Turn Soft Wrap On or Off** and **Change Theme** change the file too, and nothing else in it. A change to the file, by you or by another program, reaches every running brk-edit at once.
 
-### Your own theme
+### Themes
+
+**Change Theme** in the palette lists the built-in themes and your own, and keeps the one you choose in the settings.
 
 The setting `theme` is `"terminal"`, `"dark"`, `"light"`, or the name of a file in `~/.config/brk-edit/themes/`, without `.toml`. To make one, open a new file there, such as `~/.config/brk-edit/themes/mine.toml`. It begins as a template that lists everything you can change. This one changes three things in the dark theme:
 
