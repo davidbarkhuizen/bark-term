@@ -251,7 +251,9 @@ For each server, at least 20 tasks. Recorded are how many changes fit at the fir
 
 **The limit:** at least 80% with the right effect. If the local model stays below that, the form in section 3 is reconsidered before anything else is built.
 
-Also tried here: a question that directly follows a result (section 5).
+**Result:** DeepSeek got 20 of 20 right, and the local model 19 of 20. [checks.md](checks.md#results-on-29-december-2026-1) has the details.
+
+Also tried here: a question that directly follows a result (section 5). Both servers accept it. DeepSeek saw that the change was made. The local model often proposed the same change again, in 2 of 3 tries, and a note that the change was made did not reliably prevent it. So there is no such note. The user sees the change again, and can refuse it.
 
 ## 10. Tests
 

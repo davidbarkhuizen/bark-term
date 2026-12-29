@@ -179,7 +179,7 @@ The tab, for both servers:
 12. Quit, and open that dialog again. The steps are there, and tools are on `ask`.
 13. Drag over a part of a message that goes over two rows, and copy it with the right-click menu. Then use Copy All.
 14. With tools on `ask`, allow edits, and ask for changes in two files. Look at them, press `c`, look at the tabs, and undo one. Refuse another change.
-15. Stop the reply after a change was made, and send the question again. The model does not make the change twice.
+15. Stop the reply after a change was made, and send the question again. The model is told about its change. If it proposes the same one again, refuse it.
 
 ### Results on 29 December 2026
 
@@ -245,6 +245,15 @@ For 6 with Ollama, the script itself reported a failure twice: it first waited o
 | Steps in all | 45 | 49 |
 
 In the task that went wrong, the text was there twice. The model corrected that after the error, but also added an empty line. Ollama ran without a GPU, and took 42 to 109 seconds for a task when nothing else used it.
+
+**Changing files in the tab.** By script on the same day, with debug builds, real keys in tmux and a small made-up project:
+
+| Check | Ollama | DeepSeek |
+|---|---|---|
+| 14 Two files, then refusing | Passed. Nothing was changed on disk, and both tabs had recovery copies | Passed, the same |
+| 15 Stopping after a change | Passed. The model saw that it was made | Passed, the same |
+
+Undoing was not tried there, only by the tests. Check 15 was done once with each server. In a separate script with the same question, the local model proposed the finished change again in 2 of 3 tries.
 
 Found on the way: single line breaks in replies were shown as spaces. They are now kept.
 

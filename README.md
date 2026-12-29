@@ -110,7 +110,7 @@ Each call is a row that shows, when you open it, exactly what the model got. Too
 
 **Allow or Stop LLM Edits** lets the model also propose changes to those files, if tools are on. It does so for one dialog, and is off at first. You see each change in full, and nothing happens until you agree: `c` makes all changes of the step, `r` refuses them, and `Esc` lets you look first. There is no way to agree in advance.
 
-Changes are made in tabs and are **not saved**. `Ctrl+Z` in the tab takes them back, one step for each file. The path in a row opens the file at the change. Look closely at files that are run later, such as build scripts: a file that the model has read can mislead it. Files that tools cannot reach cannot be changed, and neither can `.gitignore`, which says what the model may see. Nothing can be created, moved, deleted or run.
+Changes are made in tabs and are **not saved**. `Ctrl+Z` in the tab takes them back, one step for each file. If you stop a reply after a change was made and ask again, a small model may propose the same change once more: refuse it, or a line may be there twice. The path in a row opens the file at the change. Look closely at files that are run later, such as build scripts: a file that the model has read can mislead it. Files that tools cannot reach cannot be changed, and neither can `.gitignore`, which says what the model may see. Nothing can be created, moved, deleted or run.
 
 To copy a part of the messages, drag over it and press `Ctrl+C`, or right-click for a menu with **Copy** and **Copy All**. By keyboard, press `F9`, move with `Left` and `Right`, and select with `Shift` and the arrows. **Copy All**, or **Copy LLM Dialog** in the palette, takes the whole dialog without what is folded.
 
