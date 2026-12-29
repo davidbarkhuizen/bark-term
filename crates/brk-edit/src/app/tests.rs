@@ -41,6 +41,7 @@ fn start_at(folder: &Path, open: &[&str]) -> Run {
         paths: open.iter().map(|name| path(name)).collect(),
         files: Files {
             folder: Some(path("config")),
+            llm: Some(path("config/llm.toml")),
             settings: Some(path("config/settings.toml")),
             keys: Some(path("config/keys.toml")),
             themes: Some(path("config/themes")),

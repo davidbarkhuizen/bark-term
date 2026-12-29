@@ -7,8 +7,8 @@ use std::path::Path;
 use std::sync::mpsc::channel;
 use std::{env, fs, thread};
 
+use brk_edit_llm::{Details, ask, details, models};
 use brk_edit_llm::{Ending, Event, From, Key, Kind, Message, Phase, Request, Server, Stop};
-use brk_edit_llm::{ask, models};
 use brk_edit_tui::printable;
 use signal_hook::consts::SIGINT;
 use signal_hook::iterator::Signals;
@@ -135,57 +135,63 @@ impl Start {
         }
     }
 
-    /// Whether messages may leave the user's network, or none if the server
-    /// does not say. Waits for its answer.
-    pub fn is_remote(&self) -> Option<bool> {
-        if self.server.is_remote() {
-            return Some(true);
-        }
-        let latest = format!("{}:latest", self.model);
-        let models = models(&self.server).ok()?;
-        let mut models = models.iter();
-        let model = models.find(|model| model.name == self.model || model.name == latest);
-        model.map(|model| model.remote)
+    /// What the server says about the model. Waits for its answer.
+    pub fn details(&self) -> Option<Details> {
+        let mut details = details(&self.server, &self.model).ok()?;
+        // Ollama is told to use this size instead.
+        details.context = self.context.map(u64::from).or(details.context);
+        Some(details)
     }
 }
 
-/// Reads what is needed to ask the server in the settings, or to go on as
-/// before with a server, model and thinking.
-pub fn start(
-    folder: &Path,
-    before: Option<(Kind, String, Option<String>)>,
-) -> Result<Start, String> {
-    let settings = Settings::read(folder)?;
-    let kind = before.as_ref().map_or(settings.server, |(kind, ..)| *kind);
-    let start = start_with(settings, kind, folder)?;
-    Ok(match before {
-        Some((_, model, think)) => Start {
-            model,
-            think,
-            ..start
-        },
-        None => start,
-    })
-}
+/// The server that a dialog is to use, and perhaps the model and thinking.
+pub type Want = (Kind, Option<(String, Option<String>)>);
 
-/// Lists the models if none is set, which waits for the server.
-fn start_with(settings: Settings, kind: Kind, folder: &Path) -> Result<Start, String> {
+/// Reads what is needed to ask the server that is wanted, or else the one in
+/// the settings. The model is empty if none is set.
+pub fn start(folder: &Path, want: Option<Want>) -> Result<Start, String> {
+    let settings = Settings::read(folder)?;
+    let (kind, wanted) = want.unwrap_or((settings.server, None));
     let server = settings.server(kind, folder)?;
     let (choice, context) = match kind {
         Kind::Ollama => (settings.ollama, settings.context),
         Kind::DeepSeek => (settings.deepseek, None),
     };
-    if choice.model.is_empty() {
-        let names: Vec<_> = models(&server)?.into_iter().map(|m| m.name).collect();
-        let names = names.join(", ");
-        return Err(format!("set the model in llm.toml, to one of: {names}"));
-    }
+    let (model, think) = wanted.unwrap_or((choice.model, choice.think));
     Ok(Start {
         server,
-        model: choice.model,
-        think: choice.think,
+        model,
+        think,
         context,
     })
+}
+
+/// What `llm.toml` begins with.
+pub const TEMPLATE: &str = "\
+# Settings for dialogs with language models. New dialogs use them.
+
+# The server: \"deepseek\", or \"ollama\" for your own.
+server = \"deepseek\"
+
+[deepseek]
+# The key does not go here, but in deepseek.key beside this file, which only
+# you may be able to read, or in the variable DEEPSEEK_API_KEY.
+model = \"deepseek-flash\"
+# off, low, high or max
+think = \"high\"
+
+[ollama]
+address = \"http://localhost:11434\"
+# Leave out to choose from the models that the server has.
+# model = \"\"
+# off, on, or a level that the model has. Leave out for the model's own default.
+# think = \"on\"
+# The size of the context, in tokens. Leave out for the model's own.
+# num-ctx = 32768
+";
+
+pub fn check(text: &str) -> Result<(), String> {
+    Settings::parse(text).map(drop)
 }
 
 pub fn kind_name(kind: Kind) -> &'static str {
@@ -261,9 +267,15 @@ pub fn ask_each_line(server: &str) -> io::Result<()> {
     let kind = kind(server);
     let kind = kind.ok_or_else(|| io::Error::other("the server must be ollama or deepseek"))?;
     let folder = config::folder().ok_or_else(|| io::Error::other("HOME is not set"))?;
-    let settings = Settings::read(&folder).map_err(io::Error::other)?;
-    let start = start_with(settings, kind, &folder);
-    let start = start.map_err(|e| io::Error::other(printable(&e)))?;
+    let failed = |error: String| io::Error::other(printable(&error));
+    let start = start(&folder, Some((kind, None))).map_err(failed)?;
+    if start.model.is_empty() {
+        let names = models(&start.server).map_err(failed)?.into_iter();
+        let names = names.map(|m| m.name).collect::<Vec<_>>().join(", ");
+        return Err(failed(format!(
+            "set the model in llm.toml, to one of: {names}"
+        )));
+    }
     let remote = if start.server.is_remote() {
         " (remote)"
     } else {
@@ -399,6 +411,7 @@ mod tests {
     #[test]
     fn the_settings_for_models_are_read_and_mistakes_explained() {
         assert_eq!(Settings::parse(""), Ok(Settings::default()));
+        assert_eq!(Settings::parse(TEMPLATE), Ok(Settings::default()));
         let text = "[deepseek]\nmodel = 'x'\nthink = 'off'\n\
             [ollama]\naddress = 'http://jebel.local:11434'\nmodel = 'y'\nthink = 'on'\nnum-ctx = 8192";
         let settings = Settings::parse(text).unwrap();

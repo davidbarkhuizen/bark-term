@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::ask::{Limits, ask_within};
+use crate::{Details, Stop, details, models};
 use crate::{Ending, Event, From, Key, Kind, Message, Model, Phase, Request, Server, Usage};
-use crate::{Stop, models};
 
 const BOTH: [Kind; 2] = [Kind::Ollama, Kind::DeepSeek];
 
@@ -529,25 +529,62 @@ fn models_are_listed() {
         let server = fake(vec![Send(whole(200, &body.to_string()))], None);
         models(&Server::fake(kind, server.address)).unwrap()
     };
-    let model = |name: &str, remote, context| Model {
+    let model = |name: &str, remote| Model {
         name: name.into(),
         remote,
-        context,
     };
     let ollama = json!({ "models": [
         { "name": "small:latest" },
         { "name": "huge:cloud", "remote_host": "https://ollama.com" },
     ] });
-    assert_eq!(
-        list(Kind::Ollama, ollama),
-        [
-            model("small:latest", false, None),
-            model("huge:cloud", true, None)
-        ]
+    let expected = [model("small:latest", false), model("huge:cloud", true)];
+    assert_eq!(list(Kind::Ollama, ollama), expected);
+    let deepseek = json!({ "data": [{ "id": "deepseek-flash" }] });
+    let expected = [model("deepseek-flash", true)];
+    assert_eq!(list(Kind::DeepSeek, deepseek), expected);
+}
+
+#[test]
+fn servers_describe_their_models() {
+    let ask = |kind, body: Value| {
+        let server = fake(vec![Send(whole(200, &body.to_string()))], None);
+        let details = details(&Server::fake(kind, server.address), "small").unwrap();
+        (details, server.asked.recv().unwrap())
+    };
+    let words = |all: &[&str]| all.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    let effort = json!({ "supported_levels": ["low", "max"] });
+    let (found, _) = ask(
+        Kind::DeepSeek,
+        json!({ "data": [{ "id": "other" },
+            { "id": "small", "context_window": 1000, "effort": effort }] }),
     );
-    let deepseek = json!({ "data": [{ "id": "deepseek-flash", "context_window": 1_048_576 }] });
-    assert_eq!(
-        list(Kind::DeepSeek, deepseek),
-        [model("deepseek-flash", true, Some(1_048_576))]
-    );
+    let expected = Details {
+        remote: Some(true),
+        context: Some(1000),
+        think: words(&["off", "low", "max"]),
+    };
+    assert_eq!(found, expected);
+    // Both of Ollama's answers are in one here.
+    for (thinking, remote, think) in [
+        (json!({ "values": [false, true] }), "", &["off", "on"][..]),
+        (json!({ "values": ["low", "high"] }), "x", &["low", "high"]),
+        (json!({ "values": [false] }), "", &[]),
+        (Value::Null, "", &["off", "on"]),
+    ] {
+        let (found, asked) = ask(
+            Kind::Ollama,
+            json!({ "thinking": thinking, "capabilities": ["thinking"],
+                "serving_context_length": 2000,
+                "models": [{ "name": "small:latest", "remote_host": remote }] }),
+        );
+        assert_eq!(asked.1, r#"{"model":"small"}"#);
+        let expected = Details {
+            remote: Some(!remote.is_empty()),
+            context: Some(2000),
+            think: words(think),
+        };
+        assert_eq!(found, expected);
+    }
+    let (found, _) = ask(Kind::Ollama, json!({}));
+    assert_eq!(found, Details::default());
 }

@@ -5,10 +5,10 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::Value;
-use ureq::http::Uri;
+use serde_json::{Value, json};
+use ureq::http::{Response, Uri};
 use ureq::tls::TlsConfig;
-use ureq::{Agent, Error};
+use ureq::{Agent, Body, Error};
 
 use crate::wire;
 
@@ -63,8 +63,17 @@ pub struct Model {
     pub name: String,
     /// It runs elsewhere, although the server may be near.
     pub remote: bool,
+}
+
+/// What a server says about one model.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Details {
+    /// None if the server does not say.
+    pub remote: Option<bool>,
     /// The size of its context in tokens, if the server says.
     pub context: Option<u64>,
+    /// `on`, `off` or levels. Empty if there is nothing to choose.
+    pub think: Vec<String>,
 }
 
 impl Server {
@@ -148,7 +157,19 @@ impl Server {
             request = request.header("Authorization", authorization);
         }
         let request = request.config().timeout_global(Some(QUICK)).build();
-        let mut response = request.call().map_err(|e| self.explain(&e))?;
+        self.answer(request.call())
+    }
+
+    /// The same for a question with a body. No key goes with it.
+    fn post(&self, agent: &Agent, path: &str, body: &Value) -> Result<Value, String> {
+        let request = agent.post(self.url(path));
+        let request = request.header("Content-Type", "application/json");
+        let request = request.config().timeout_global(Some(QUICK)).build();
+        self.answer(request.send(body.to_string()))
+    }
+
+    fn answer(&self, response: Result<Response<Body>, Error>) -> Result<Value, String> {
+        let mut response = response.map_err(|e| self.explain(&e))?;
         self.check(&mut response)?;
         let text = response.body_mut().read_to_string();
         let text = text.map_err(|e| self.explain(&e))?;
@@ -156,10 +177,7 @@ impl Server {
     }
 
     /// Turns an error status into words.
-    pub(crate) fn check(
-        &self,
-        response: &mut ureq::http::Response<ureq::Body>,
-    ) -> Result<(), String> {
+    pub(crate) fn check(&self, response: &mut Response<Body>) -> Result<(), String> {
         let status = response.status();
         if status.is_success() {
             return Ok(());
@@ -242,4 +260,25 @@ pub fn models(server: &Server) -> Result<Vec<Model>, String> {
     };
     let answer = server.get(&server.agent(), path)?;
     Ok(wire::models(server.kind, &answer))
+}
+
+/// Asks a server about one of its models, and waits for the answer.
+pub fn details(server: &Server, model: &str) -> Result<Details, String> {
+    let agent = server.agent();
+    if server.kind == Kind::DeepSeek {
+        let models = server.get(&agent, "/models")?;
+        return Ok(wire::deepseek_details(&models, model));
+    }
+    let shown = server.post(&agent, "/api/show", &json!({ "model": model }))?;
+    let mut details = wire::ollama_details(&shown);
+    details.remote = if server.is_remote() {
+        Some(true)
+    } else {
+        // Not saying is not the same as being near.
+        let latest = format!("{model}:latest");
+        let all = models(server).unwrap_or_default();
+        let model = all.iter().find(|m| m.name == model || m.name == latest);
+        model.map(|model| model.remote)
+    };
+    Ok(details)
 }

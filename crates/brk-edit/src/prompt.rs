@@ -33,6 +33,10 @@ pub enum Action {
     Theme(String),
     OpenDialog(PathBuf),
     ClearDialogs,
+    /// For the dialog in front.
+    LlmServer(brk_edit_llm::Kind),
+    LlmModel(String),
+    LlmThinking(Option<String>),
 }
 
 pub enum Prompt {

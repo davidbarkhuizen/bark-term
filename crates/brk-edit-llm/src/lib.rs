@@ -7,7 +7,7 @@ mod server;
 mod wire;
 
 pub use ask::{Stop, ask};
-pub use server::{Key, Kind, Model, Server, models};
+pub use server::{Details, Key, Kind, Model, Server, details, models};
 
 /// One question, with the dialog before it.
 pub struct Request {
