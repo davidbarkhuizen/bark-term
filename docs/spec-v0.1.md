@@ -126,6 +126,10 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 | EDIT-16 | Show control characters as visible symbols, and never send them to the terminal; this applies to file names, search results and the preview too |
 | EDIT-17 | A command that redraws the whole screen |
 | EDIT-18 | In a window smaller than 80 by 24, the status bar asks the user to enlarge it, until the next key press; it asks again only after the window has been large enough |
+| EDIT-19 | A right-click in the text opens a menu of actions for the text: Cut, Copy, Paste and Select All, as far as they apply |
+| EDIT-20 | Paste is in that menu if there is text to paste, from the desktop's clipboard or copied in brk-edit |
+
+[The editor menu specification](spec-editor-menu.md) has the details.
 
 **Clipboard.** Copying always sets the editor's internal clipboard. In a local session it also sets the desktop clipboard, and the copied text stays available after the editor exits where the desktop supports it. Over SSH it sends the text with the OSC 52 terminal sequence. Terminals do not confirm this, and Ptyxis and tmux's default settings ignore it, so the status bar says "copy sent to terminal" without claiming success. The documentation explains the tmux setting. To paste from the desktop over SSH, use the terminal's own paste command.
 

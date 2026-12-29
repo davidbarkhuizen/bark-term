@@ -35,6 +35,8 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | EDIT-16 | `shows_controls_tabs_and_wide_characters`, `hostile_names_are_shown_safely`, `control_characters_are_not_sent` | |
 | EDIT-17 | `redrawing_does_not_ask_the_terminal_anything` | 4 |
 | EDIT-18 | `a_window_that_is_too_small_is_mentioned_once`, `edits_saves_resizes_and_quits` | |
+| EDIT-19 | `a_right_click_in_the_text_offers_what_applies`, `the_text_menu_leaves_out_what_is_not_allowed`, `a_right_click_elsewhere_changes_to_the_other_menu` | 12 |
+| EDIT-20 | `the_text_menu_waits_a_moment_for_the_clipboard` | 12 |
 | FIND-1, FIND-2, FIND-3 | `finds_while_typing_and_steps_through`, `matches_do_not_span_lines`, `the_start_and_end_of_the_text_are_not_those_of_a_block`, `a_line_pasted_into_a_prompt_loses_its_ending` | |
 | FIND-4, FIND-5 | `replaces_one_or_all_with_groups`, `a_great_many_replacements_are_one_quick_step` | |
 | FIND-6 | `patterns_are_checked_and_shown` | |
@@ -100,3 +102,4 @@ Do these in Ptyxis, and again in tmux.
 9. Right-click a folder in the project pane, and create a folder with the menu. The terminal's own menu does not appear.
 10. Drag a file in the project pane to another folder, and press `m`. The file is in that folder, and its tab still works.
 11. In tmux with two panes, begin to drag a file, release over the other pane, and move back. Nothing moves, and nothing is asked.
+12. Right-click in the text with text, then with an image, on the desktop's clipboard. Paste is in the menu only for text. Over SSH, it is there only for text copied in brk-edit, and `Shift` with a right-click opens the terminal's own menu.
