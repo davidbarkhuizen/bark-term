@@ -84,7 +84,11 @@ Right-click in the text for a menu with Cut, Copy, Paste and Select All, as far 
 
 `F4` opens a tab for a dialog with a model on DeepSeek or on your own [Ollama](https://ollama.com) server. Write in the box at the bottom. `Enter` sends, `Alt+Enter` adds a line, and `Esc` stops a reply. A question that was stopped or failed comes back to the box, and is not part of what is sent next.
 
-The row at the top names the server and the model. It says `remote` if messages leave your network, and `remote?` if that is not known. Only what you write in dialogs is sent.
+The row at the top names the server and the model. It says `remote` if messages leave your network, and `remote?` if that is not known. Only what you write or attach in dialogs is sent.
+
+**Attach Selection or File to LLM Dialog**, in the palette, takes what is selected in a file, or all of it, as it is in the tab. Use it in the file, or in the dialog for the file that you were in last. What is attached is listed above the box and goes with the next message; `Backspace` at the start of the box removes the last one.
+
+**Copy Reply** copies the last reply, and **Open Reply in a Tab** opens it as text, to take out a part.
 
 Dialogs are kept as you go, in `~/.local/state/brk-edit/dialogs/`, readable only by you. **Open LLM Dialog** in the palette lists them, those of the current project first. A dialog goes on with the server and model that it had. **Clear LLM Dialog Logs** deletes them all, after asking, except those that are open.
 

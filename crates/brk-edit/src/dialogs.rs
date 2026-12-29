@@ -24,10 +24,19 @@ const EXTENSION: &str = "jsonl";
 /// Raised when an older brk-edit could not read the files.
 const VERSION: u64 = 1;
 
+/// Text from a file, as it was when it was attached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attachment {
+    /// The file and the lines.
+    pub name: String,
+    pub text: String,
+}
+
 /// A question and what came back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Exchange {
     pub question: String,
+    pub attached: Vec<Attachment>,
     pub kind: Kind,
     pub model: String,
     pub think: Option<String>,
@@ -47,7 +56,22 @@ pub enum End {
 }
 
 impl Exchange {
+    /// The question as the model gets it, after what is attached.
+    pub fn sent(&self) -> String {
+        let mut sent = String::new();
+        for Attachment { name, text } in &self.attached {
+            // Longer than any fence in the text, so that it cannot end early.
+            let runs = text.split(|c| c != '`').map(str::len);
+            let fence = "`".repeat(runs.max().unwrap_or(0).max(2) + 1);
+            let end = if text.ends_with('\n') { "" } else { "\n" };
+            sent += &format!("{name}:\n{fence}\n{text}{end}{fence}\n\n");
+        }
+        sent + &self.question
+    }
+
     pub fn question_line(&self) -> String {
+        let attached = self.attached.iter();
+        let attached = attached.map(|a| json!({ "name": a.name, "text": a.text }));
         let line = json!({
             "from": "user",
             "time": time(SystemTime::now()),
@@ -55,6 +79,7 @@ impl Exchange {
             "model": self.model,
             "think": self.think,
             "text": self.question,
+            "attached": attached.collect::<Vec<_>>(),
         });
         format!("{line}\n")
     }
@@ -80,8 +105,16 @@ impl Exchange {
     }
 
     fn from_question(line: &Value) -> Option<Self> {
+        let attached = line["attached"].as_array().into_iter().flatten();
+        let attached = attached.map(|a| {
+            Some(Attachment {
+                name: a["name"].as_str()?.to_owned(),
+                text: a["text"].as_str()?.to_owned(),
+            })
+        });
         Some(Self {
             question: line["text"].as_str()?.to_owned(),
+            attached: attached.collect::<Option<_>>()?,
             kind: llm::kind(line["server"].as_str()?)?,
             model: line["model"].as_str()?.to_owned(),
             think: line["think"].as_str().map(str::to_owned),
@@ -407,6 +440,10 @@ mod tests {
     fn exchange(question: &str, reply: &str, end: End) -> Exchange {
         Exchange {
             question: question.into(),
+            attached: vec![Attachment {
+                name: "a.rs, line 2".into(),
+                text: "x\n".into(),
+            }],
             kind: Kind::Ollama,
             model: "small".into(),
             think: Some("low".into()),
@@ -574,6 +611,19 @@ mod tests {
         keeper.add(1, &exchange("a", "b", End::Whole));
         assert!(matches!(keeper.1.try_recv(), Ok(Done::NotKept(1, _))));
         assert!(keeper.1.try_recv().is_err());
+    }
+
+    #[test]
+    fn attachments_come_before_the_question() {
+        let mut exchange = exchange("why?", "", End::Whole);
+        let text = "```\ncode\n````".into();
+        let name = "b.md".into();
+        exchange.attached.push(Attachment { name, text });
+        assert_eq!(
+            exchange.sent(),
+            "a.rs, line 2:\n```\nx\n```\n\n\
+             b.md:\n`````\n```\ncode\n````\n`````\n\nwhy?"
+        );
     }
 
     #[test]

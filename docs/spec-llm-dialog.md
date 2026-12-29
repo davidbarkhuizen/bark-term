@@ -79,7 +79,7 @@ KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse a
 | Add Line to Message | `Alt+Enter` | Only in the box |
 | Stop Reply | `Esc` | No key of its own: Return to One Cursor does this first |
 | Change LLM Server, Change LLM Model, Change LLM Thinking | | For this dialog |
-| Attach Selection or File | | From the tab that was in front before the dialog |
+| Attach Selection or File to LLM Dialog | | In a file: to the dialog that was in front last, or a new one. In a dialog: from the file that was in front last |
 | Copy Reply, Open Reply in a Tab | | The last one |
 | Open LLM Settings | | |
 | Clear LLM Dialog Logs | | |
@@ -257,9 +257,10 @@ Nothing is deleted by age. The files are small.
 
 ## 8. Attachments and privacy
 
-- Attach Selection or File adds the text to the message box's list of attachments, shown as `[attached: src/app.rs, lines 10-42]` with its size. `Backspace` at the start of the box removes the last one.
+- What is attached is listed with its size in the line above the message box, and below the question once it is sent. Several selections are attached one by one. `Backspace` at the start of the box removes the last one.
 - The text is taken from the open tab, so unsaved changes are included. It is copied when it is attached, and later changes do not alter it.
-- It is sent as a code block with the file's name, relative to the project.
+- It is sent before the question, as a code block with the file's name relative to the project. For a file outside the project, that is only its name.
+- If a question comes back to the box, so does what was attached to it.
 - More than 256 KB is refused. On a slow local server even 16 KB, some 4,000 tokens, takes about a minute to read at the 70 tokens a second measured for yoke.
 
 The v0.1 specification says that the editor "makes no network requests". From PR 1 on it says: "makes no network request unless the user starts an LLM dialog" and points here.
