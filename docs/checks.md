@@ -94,6 +94,13 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | TOOL-8 | `a_question_ends_after_a_number_of_steps`, `results_that_do_not_fit_are_not_sent`, `results_must_leave_room_in_the_context` | |
 | TOOL-9 | `calls_arrive_whole_or_in_pieces`, `tools_and_results_are_sent_as_each_server_wants_them` | Tab 11 |
 | TOOL-10 | `steps_come_back_as_they_were_sent`, `steps_are_shown_folded_and_sent_again` | Tab 12 |
+| TOOL-11 | `a_change_is_worked_out_but_not_made`, `a_change_that_does_not_fit_is_explained`, `edits_are_only_offered_if_they_are_allowed`, `edits_are_allowed_for_a_dialog`, `stopping_edits_counts_before_the_question_about_them`, `a_model_can_read_a_project` | Tab 14 |
+| TOOL-12 | `a_change_is_made_in_a_tab_if_the_user_agrees`, `sending_and_changing_are_two_questions`, `an_error_about_what_is_in_a_file_is_not_sent_without_asking`, `errors_about_what_is_in_a_file_are_known` | Tab 14 |
+| TOOL-13 | `a_change_is_made_in_a_tab_if_the_user_agrees`, `changes_to_one_file_are_one_replacement` | Tab 14 |
+| TOOL-14 | `a_change_is_made_only_to_the_text_it_was_shown_for` | |
+| TOOL-15 | `changes_of_a_step_belong_together`, `a_change_is_made_only_to_the_text_it_was_shown_for` | |
+| TOOL-16 | `what_is_private_or_read_only_is_not_changed`, `a_file_with_unsaved_text_from_earlier_is_not_changed` | |
+| TOOL-17 | `a_question_after_a_stopped_change_knows_of_it`, `a_question_that_changed_files_is_sent_even_if_it_was_stopped`, `a_change_that_was_not_made_never_looks_made` | Tab 15 |
 | Web links in dialogs that used tools | `a_web_link_asks_if_tools_were_used` | |
 | Endings, errors and settings of dialogs | `replies_that_are_not_whole_say_why`, `servers_that_cannot_be_reached_are_named`, `a_dead_server_is_noticed`, `mistakes_in_the_settings_can_be_corrected`, `the_settings_begin_as_a_template_and_apply_when_saved` | |
 
@@ -171,6 +178,8 @@ The tab, for both servers:
 11. Change the server, and ask about what the other model has read.
 12. Quit, and open that dialog again. The steps are there, and tools are on `ask`.
 13. Drag over a part of a message that goes over two rows, and copy it with the right-click menu. Then use Copy All.
+14. With tools on `ask`, allow edits, and ask for changes in two files. Look at them, press `c`, look at the tabs, and undo one. Refuse another change.
+15. Stop the reply after a change was made, and send the question again. The model does not make the change twice.
 
 ### Results on 29 December 2026
 

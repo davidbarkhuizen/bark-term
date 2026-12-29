@@ -21,11 +21,11 @@ Four points shape the design:
 1. **A server can be silent for minutes.** Ollama sends nothing while it loads a model and reads the messages. Stopping must work during that time.
 2. **Some of the servers are on the internet.** What is sent to DeepSeek leaves the machine, costs money, and needs a secret key. Ollama is not always local either: it can pass messages on to cloud models.
 3. **A dialog is not a file.** Save, close, quit and "modified" need rules of their own.
-4. **Replies are not trusted.** They are shown, and nothing in them is ever run or written to a file by itself.
+4. **Replies are not trusted.** They are shown, and nothing in them is ever run or written to a file by itself. Changes that a model proposes are made in a tab, if the user agrees, and are left unsaved.
 
 Tools came later, and have [a specification of their own](spec-llm-tools.md).
 
-**Not included:** letting the model change files, workflows based on specifications, images, other services, a panel beside the code, and searching old dialogs. Changing files comes next, and has [a specification of its own](spec-llm-edits.md).
+**Not included:** workflows based on specifications, images, other services, a panel beside the code, and searching old dialogs. Changing files came later too, and has [a specification of its own](spec-llm-edits.md).
 
 ## 2. Requirements
 
@@ -350,7 +350,7 @@ PR 4 was built before PR 3. Later came showing past thinking (#42), keeping sing
 | 5 | Tools? | Not at first. They came before the release, with [a specification of their own](spec-llm-tools.md) |
 | 6 | What was left out after the review? | A header that can be clicked, copying single code blocks, and clearing one project's dialogs only |
 | 7 | What does `Enter` do in the box? | It sends. `Alt+Enter` adds a line without sending |
-| 8 | Is an exchange that was stopped or failed sent again as part of the dialog? | No, as in yoke-python-poc. It stays on screen, marked |
+| 8 | Is an exchange that was stopped or failed sent again as part of the dialog? | No, as in yoke-python-poc. It stays on screen, marked. If it changed files, it is sent: the model could otherwise change them again |
 | 9 | Which cryptography for TLS? | `ring`, for its size (section 9) |
 
 There are no open questions.
