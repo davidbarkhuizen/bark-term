@@ -169,9 +169,8 @@ fn a_dialog_goes_on() {
     run.header("7 tokens");
     run.press("enter");
     let second = next(&asked);
-    let reply = r##"{"content":"# Heading\n\nmore","role":"assistant"}"##;
+    let reply = r##"{"content":"# Heading\n\nmore","role":"assistant","thinking":"let me see"}"##;
     assert!(second.body.contains(reply), "{}", second.body);
-    assert!(!second.body.contains("let me see"));
     second.end();
     run.header("7 tokens");
 }
@@ -680,11 +679,11 @@ fn past_thinking_can_be_shown() {
     run.press("shift+tab");
     run.press("enter");
     run.shows("step 0.");
-    // It is not sent, shown or not, and new messages are followed again.
+    // It is sent, shown or not, and new messages are followed again.
     run.typed("two");
     run.press("enter");
     let mut second = next(&asked);
-    assert!(!second.body.contains("step"));
+    assert!(second.body.contains("step 19."));
     second.reply("last");
     run.shows("last");
     second.end();

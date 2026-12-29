@@ -1,0 +1,352 @@
+use super::*;
+use std::fs;
+use std::os::unix::fs::symlink;
+
+struct Place {
+    folder: tempfile::TempDir,
+    open: Vec<(&'static str, &'static str)>,
+}
+
+impl Place {
+    /// A Git repository with these files, in a folder with others.
+    fn new(files: &[(&str, &[u8])]) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        fs::create_dir_all(folder.path().join("project/.git")).unwrap();
+        let place = Self {
+            folder,
+            open: Vec::new(),
+        };
+        for (name, text) in files {
+            let path = place.path(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        place
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.folder.path().join("project").join(name)
+    }
+
+    fn call(&self, name: &str, arguments: &str) -> Outcome {
+        let open = self.open.iter().map(|(name, text)| {
+            let path = self.folder.path().canonicalize().unwrap();
+            let text = OpenText {
+                text: Rope::from_str(text),
+                id: 1,
+                version: 1,
+                lossy: false,
+            };
+            (path.join("project").join(name), text)
+        });
+        let private = [self.path("private")];
+        let project = Project::new(&self.path(""), &private, open.collect()).unwrap();
+        let call = Call {
+            id: "x".into(),
+            name: name.into(),
+            arguments: arguments.into(),
+        };
+        project.run(&call, &AtomicBool::new(false))
+    }
+
+    #[track_caller]
+    fn good(&self, name: &str, arguments: &str) -> String {
+        let outcome = self.call(name, arguments);
+        assert!(!outcome.failed, "{outcome:?}");
+        outcome.result
+    }
+
+    #[track_caller]
+    fn bad(&self, name: &str, arguments: &str) -> String {
+        let outcome = self.call(name, arguments);
+        assert!(outcome.failed, "{outcome:?}");
+        outcome.result
+    }
+}
+
+#[test]
+fn files_are_listed_read_and_searched() {
+    let mut place = Place::new(&[
+        ("b.txt", b"one\ntwo\r\nTwo two\n"),
+        ("src/deep/a.rs", b"fn two() {}"),
+        ("empty", b""),
+        (".hidden", b"x"),
+    ]);
+    assert_eq!(
+        place.good("list_files", ""),
+        ".hidden\nb.txt\nempty\nsrc/deep/a.rs\n"
+    );
+    assert_eq!(
+        place.good("list_files", r#"{"folder":"./src/"}"#),
+        "src/deep/a.rs\n"
+    );
+    let read = |arguments| place.good("read_file", arguments);
+    assert_eq!(read(r#"{"path":"b.txt"}"#), "1: one\n2: two\n3: Two two\n");
+    // Some models send numbers in odd ways, and null for nothing.
+    let part = read(r#"{"path":"src/../b.txt","first_line":"2","line_count":1.0}"#);
+    assert_eq!(part, "2: two\n[lines 2-2 of 3]\n");
+    assert_eq!(
+        read(r#"{"path":"empty","first_line":null}"#),
+        "[the file is empty]\n"
+    );
+    let search = |arguments| place.good("search_files", arguments);
+    assert_eq!(
+        search(r#"{"pattern":"two"}"#),
+        "b.txt:2: two\nb.txt:3: Two two\nsrc/deep/a.rs:1: fn two() {}\n"
+    );
+    assert_eq!(
+        search(r#"{"pattern":"^T.o","regex":true,"match_case":"true"}"#),
+        "b.txt:3: Two two\n"
+    );
+    assert_eq!(
+        search(r#"{"pattern":"two","folder":"src"}"#),
+        "src/deep/a.rs:1: fn two() {}\n"
+    );
+    assert_eq!(search(r#"{"pattern":"T.o"}"#), "[nothing found]\n");
+
+    // Text that is not saved yet counts.
+    place.open.push(("b.txt", "new two"));
+    assert_eq!(
+        place.good("read_file", r#"{"path":"b.txt"}"#),
+        "1: new two\n"
+    );
+    assert_eq!(
+        place.good("search_files", r#"{"pattern":"TWO"}"#),
+        "b.txt:1: new two\nsrc/deep/a.rs:1: fn two() {}\n"
+    );
+}
+
+#[test]
+fn a_call_that_makes_no_sense_is_explained() {
+    let place = Place::new(&[
+        ("a", b"one\n"),
+        ("zero", b"a\0b"),
+        ("latin", b"caf\xe9\n"),
+        ("folder/b", b""),
+    ]);
+    for (name, arguments, expected) in [
+        (
+            "grep",
+            "{}",
+            "no tool named grep; available: list_files, read_file, search_files",
+        ),
+        ("read_file", "[1]", "the arguments must be a JSON object"),
+        (
+            "read_file",
+            "{\"path",
+            "the arguments must be a JSON object",
+        ),
+        ("read_file", "", "path is missing"),
+        ("read_file", r#"{"path":1}"#, "path must be text, not 1"),
+        (
+            "read_file",
+            r#"{"path":"a","line":1}"#,
+            "read_file has no argument line",
+        ),
+        (
+            "read_file",
+            r#"{"path":"a","first_line":"abc"}"#,
+            "first_line must be a whole number of at least 1, not \"abc\"",
+        ),
+        (
+            "read_file",
+            r#"{"path":"a","first_line":true}"#,
+            "first_line must be a whole number of at least 1, not true",
+        ),
+        (
+            "read_file",
+            r#"{"path":"a","line_count":0}"#,
+            "line_count must be a whole number of at least 1, not 0",
+        ),
+        (
+            "read_file",
+            r#"{"path":"a","first_line":2}"#,
+            "a has only 1 lines",
+        ),
+        ("read_file", r#"{"path":"zero"}"#, "zero is a binary file"),
+        (
+            "read_file",
+            r#"{"path":"folder"}"#,
+            "folder is a folder: use list_files",
+        ),
+        (
+            "list_files",
+            r#"{"folder":"a"}"#,
+            "a is a file, not a folder",
+        ),
+        (
+            "search_files",
+            r#"{"pattern":"x","regex":1}"#,
+            "regex must be true or false, not 1",
+        ),
+        (
+            "search_files",
+            r#"{"pattern":"(","regex":true}"#,
+            "unclosed group",
+        ),
+    ] {
+        let expected = format!("error: {expected}");
+        assert_eq!(place.bad(name, arguments), expected, "{name} {arguments}");
+    }
+    let latin = place.good("read_file", r#"{"path":"latin"}"#);
+    assert_eq!(
+        latin,
+        "1: caf\u{fffd}\n[not valid UTF-8: some characters are replaced]"
+    );
+}
+
+#[test]
+fn nothing_private_is_reached() {
+    let mut place = Place::new(&[
+        (".gitignore", b"/.env\ntarget/\n"),
+        (".env", b"secret"),
+        ("target/out", b"secret"),
+        ("sub/.gitignore", b"local\n"),
+        ("sub/local", b"secret"),
+        ("sub/seen", b"public"),
+        (".git/config", b"secret"),
+        ("private/deepseek.key", b"secret"),
+        ("../outside", b"secret"),
+    ]);
+    symlink("../outside", place.path("link")).unwrap();
+    symlink("..", place.path("up")).unwrap();
+    symlink(".env", place.path("alias")).unwrap();
+    symlink("sub/seen", place.path("fine")).unwrap();
+    // Being open in a tab does not make a file less private, nor does being gone.
+    place.open.push((".env", "secret"));
+    place.open.push(("gone", "secret"));
+
+    let listed = place.good("list_files", "{}");
+    assert_eq!(listed, ".gitignore\nsub/.gitignore\nsub/seen\n");
+    let found = place.good("search_files", r#"{"pattern":"secret"}"#);
+    assert_eq!(found, "[nothing found]\n");
+    // One rule for all three.
+    for file in listed.lines() {
+        place.good("read_file", &format!(r#"{{"path":"{file}"}}"#));
+    }
+    assert_eq!(place.good("read_file", r#"{"path":"fine"}"#), "1: public\n");
+
+    let outside = place.folder.path().join("outside");
+    let outside = outside.to_str().unwrap();
+    for path in [
+        ".env",
+        "./sub/../.env",
+        "alias",
+        "target/out",
+        "sub/local",
+        ".git/config",
+        "private/deepseek.key",
+        "../outside",
+        outside,
+        "link",
+        "up/outside",
+        "gone",
+        "/etc/passwd",
+    ] {
+        // The same as for a file that does not exist.
+        assert_eq!(
+            place.bad("read_file", &format!(r#"{{"path":"{path}"}}"#)),
+            format!("error: there is no file {path} in the project")
+        );
+    }
+    for folder in ["target", ".git", "private", "..", "up", "/", "nowhere"] {
+        let expected = format!("error: there are no files in {folder} in the project");
+        let folder = format!(r#""folder":"{folder}""#);
+        assert_eq!(place.bad("list_files", &format!("{{{folder}}}")), expected);
+        let search = format!(r#"{{"pattern":"secret",{folder}}}"#);
+        assert_eq!(place.bad("search_files", &search), expected);
+    }
+    // Only the user gets the reason.
+    let outcome = place.call("read_file", r#"{"path":"link"}"#);
+    assert_eq!(outcome.why, Some("outside the project"));
+}
+
+#[test]
+fn long_results_are_cut_and_say_how_to_go_on() {
+    let long: String = (1..=5_000).map(|i| format!("line {i}\n")).collect();
+    let wide = "é".repeat(50_000) + "\nnext\n";
+    let mut place = Place::new(&[("long", long.as_bytes()), ("wide", wide.as_bytes())]);
+    let first = place.good("read_file", r#"{"path":"long"}"#);
+    assert!(first.chars().count() < LONGEST + 200);
+    let (text, note) = first.trim_end().rsplit_once('\n').unwrap();
+    let last = text.lines().count();
+    assert_eq!(
+        note,
+        format!(
+            "[lines 1-{last} of 5000. Call read_file again with first_line {} for more]",
+            last + 1
+        )
+    );
+    let second = format!(r#"{{"path":"long","first_line":{}}}"#, last + 1);
+    let second = place.good("read_file", &second);
+    assert!(second.starts_with(&format!("{0}: line {0}\n", last + 1)));
+    let cut = place.good("read_file", r#"{"path":"wide"}"#);
+    assert!(cut.starts_with("1: éé") && cut.chars().count() < LONGEST + 200);
+    assert!(cut.ends_with(
+        "[this line is cut off: it is too long]\n\
+         [lines 1-1 of 2. Call read_file again with first_line 2 for more]\n"
+    ));
+
+    let found = place.good("search_files", r#"{"pattern":"line"}"#);
+    assert_eq!(found.lines().count(), 101);
+    assert!(found.ends_with(
+        "long:100: line 100\n\
+         [the first 100 of 5000 lines. Use a longer pattern, or a folder]\n"
+    ));
+
+    for i in 0..FILES {
+        let folder = place.path("many/deep");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(format!("{i}")), "").unwrap();
+    }
+    fs::create_dir(place.path("one")).unwrap();
+    fs::write(place.path("one/x"), "").unwrap();
+    assert_eq!(
+        place.good("list_files", "{}"),
+        "long\nmany/ (300 files)\none/ (1 file)\nwide\n\
+         [303 files in all. Use a folder to see what is in it]"
+    );
+    let many = place.good("list_files", r#"{"folder":"many"}"#);
+    assert_eq!(many.lines().count(), FILES);
+    place.open.clear();
+}
+
+#[test]
+fn calls_have_short_labels() {
+    let label = |name: &str, arguments: &str| {
+        label(&Call {
+            id: String::new(),
+            name: name.into(),
+            arguments: arguments.into(),
+        })
+    };
+    assert_eq!(label("list_files", ""), "list_files");
+    assert_eq!(
+        label("search_files", r#"{"pattern":"a b","folder":"src"}"#),
+        "search_files \"a b\" src"
+    );
+    let read = |rest: &str| label("read_file", &format!(r#"{{"path":"a"{rest}}}"#));
+    assert_eq!(read(""), "read_file a");
+    assert_eq!(read(r#","first_line":5"#), "read_file a, from line 5");
+    assert_eq!(read(r#","line_count":5"#), "read_file a, lines 1-5");
+    assert_eq!(
+        read(r#","first_line":"5","line_count":2"#),
+        "read_file a, lines 5-6"
+    );
+    assert_eq!(label(&"é".repeat(99), "{bad").chars().count(), 61);
+}
+
+#[test]
+fn results_must_leave_room_in_the_context() {
+    let outcome = Outcome {
+        label: String::new(),
+        result: "é".repeat(3_000),
+        failed: false,
+        why: None,
+    };
+    let used = |read| Usage { read, written: 100 };
+    let outcomes = [outcome.clone(), outcome];
+    assert!(fits(Some(10_000), used(5_900), &outcomes));
+    assert!(!fits(Some(10_000), used(5_901), &outcomes));
+    assert!(fits(None, used(1_000_000), &outcomes));
+}

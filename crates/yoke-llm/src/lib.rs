@@ -6,6 +6,8 @@ mod ask;
 mod server;
 mod wire;
 
+use serde_json::Value;
+
 pub use ask::{Stop, ask};
 pub use server::{Details, Key, Kind, Model, Server, details, models};
 
@@ -18,18 +20,44 @@ pub struct Request {
     /// The size of the context in tokens, for Ollama. None for the model's own.
     pub context: Option<u32>,
     pub messages: Vec<Message>,
+    /// What the model may call. The caller runs the calls, and asks again.
+    pub tools: Vec<Tool>,
+    /// The model is to answer now, without more calls. Not every server can
+    /// make it. The tools stay in the request, for the server's cache.
+    pub last: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Tool {
+    pub name: &'static str,
+    pub description: &'static str,
+    /// A JSON schema.
+    pub parameters: Value,
+}
+
+/// The model wants a tool to be run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+    pub id: String,
+    pub name: String,
+    /// Should be a JSON object, but nobody has checked.
+    pub arguments: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Message {
-    pub from: From,
-    pub text: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum From {
-    User,
-    Model,
+pub enum Message {
+    User(String),
+    Model {
+        text: String,
+        thinking: String,
+        calls: Vec<Call>,
+    },
+    /// What came of a call. Each has one, in order, right after the calls.
+    Result {
+        id: String,
+        name: String,
+        text: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +66,8 @@ pub enum Event {
     Waiting(Phase),
     Thinking(String),
     Text(String),
+    /// Only from a whole reply, just before its end.
+    Call(Call),
     /// The last event is this, `Stopped` or `Failed`.
     Done(Usage, Ending),
     Stopped,
@@ -61,6 +91,8 @@ pub struct Usage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
     Whole,
+    /// Whole, and it waits for the results of its calls.
+    Calls,
     /// It reached a limit on its length.
     CutOff,
 }

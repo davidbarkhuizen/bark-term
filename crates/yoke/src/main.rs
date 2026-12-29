@@ -8,6 +8,7 @@ mod draw;
 mod llm;
 mod prompt;
 mod themes;
+mod tools;
 
 use std::collections::HashMap;
 use std::env;
@@ -32,7 +33,8 @@ A text editor for the terminal.
   yoke [FILE]...               open files, or an empty one
   yoke --check                 check this terminal's keys, mouse and clipboard
   yoke --search PATTERN PATH   time a regular expression search of a file or folder
-  yoke --ask SERVER            ask ollama or deepseek each line of the input
+  yoke --ask SERVER [FOLDER]   ask ollama or deepseek each line of the input. It
+                               may read the files in the folder
   yoke --version
 
 Use -- before a file name that starts with a dash.";
@@ -54,7 +56,8 @@ fn main() -> ExitCode {
             yoke_tui::check(&keys)
         }),
         ["--search", pattern, _] => search(pattern, Path::new(&args[2])),
-        ["--ask", server] => llm::ask_each_line(server),
+        ["--ask", server] => llm::ask_each_line(server, None),
+        ["--ask", server, _] => llm::ask_each_line(server, Some(Path::new(&args[2]))),
         ["--", ..] => edit(args[1..].iter().map(PathBuf::from).collect()),
         _ if words.iter().any(|w| w.starts_with('-')) => {
             eprintln!("{USAGE}");

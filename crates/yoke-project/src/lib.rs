@@ -10,5 +10,5 @@ pub use file::{Fingerprint, LARGEST, LoadError, Loaded, SaveError, Saved, load, 
 pub use recovery::{Contents, Copy, Details, Store, absolute_var};
 pub use search::{
     CHANGED, FileMatches, LineMatch, NOT_UTF8, OpenText, Replace, Report, Search, SearchEvent,
-    replace_files,
+    files, replace_files,
 };

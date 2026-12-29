@@ -1,6 +1,6 @@
 # Tools in LLM dialogs
 
-For release 0.1. Proposed on 29 December 2026, and partly agreed the same day: [section 13](#13-decisions) says what is still open. Nothing here is built yet. "Today" means the code at `b992728`.
+For release 0.1. Proposed on 29 December 2026, and partly agreed the same day: [section 13](#13-decisions) says what is still open. Built so far: the first pull request of [section 14](#14-order-of-work). "Today" means the code at `b992728`.
 
 ## 1. Summary
 
@@ -80,7 +80,7 @@ Three, as each does something the others cannot. More tools take up context in e
 
 ```
 [lines 1-412 of 1980. Call read_file again with first_line 413 for more]
-[the first 100 of 731 matches. Use a longer pattern, or a folder]
+[the first 100 of 731 lines. Use a longer pattern, or a folder]
 ```
 
 If a single line is longer than the limit, it is cut inside the line, and the note says so. There is no way to read the rest of it.
@@ -128,7 +128,7 @@ The arguments come from a model, so yoke checks them itself. DeepSeek's `strict`
 - **Links are resolved first**, and the real path must be inside the real project folder. `../`, absolute paths and links that lead out therefore all fail. Links are not followed when listing or searching, as in project search.
 - **Files that Git ignores are left out**, with the rules of project search, and so is everything in `.git`. This matters most for `.env` and similar files with secrets. `read_file` must apply the same rules, or it would be the way around them: it walks from the project folder down to the file, entering only the folders on the way, with the same `WalkBuilder` settings.
 - **yoke's own folders** for settings and state are always refused, even if the project contains them, as when somebody keeps their whole configuration in Git. They hold the DeepSeek key and all other dialogs.
-- **A refused file does not exist**, as far as the model is told. Otherwise a model that is curious, or misled, would talk the user into opening it. The row on screen gives the user the real reason.
+- **A refused file does not exist**, as far as the model is told. Otherwise a model that is curious, or misled, would talk the user into opening it. The row on screen gives the user the real reason. The description of `list_files` says that ignored files are left out, without naming any. In the first test, DeepSeek had concluded from the list that a hidden `.env` did not exist, and told the user so. Ollama's model still did, with that sentence.
 
 There is no list of names that look secret. It would never be complete, and would seem to promise that it is. A secret in a file that Git does not ignore can be sent. When tools are turned on in a folder without Git, nothing is ignored, and yoke says so: `tools on: this is not a Git repository, so every file in it can be read`.
 
@@ -168,7 +168,7 @@ question ─► request ─► calls? ── no ──► reply: the exchange en
 - **The context.** The size of the next request is estimated: the tokens read and written by the last one, and one for every 3 characters of the new results. If that is more than 80% of the context, the results are not sent. Each gets `error: not sent: the context is nearly full. Answer with what you have`, and the last request goes out as above. If the size of the context is not known, this check is skipped.
 - **Ollama must not drop the question.** By default it removes the oldest messages when a request is too long. In a tool loop, that is the user's question, and the model goes on without knowing what for. So requests with tools have `truncate: false`, which makes Ollama refuse with an error instead.
 
-The last request still lists the tools. Leaving them out would change the start of the request, and DeepSeek's cache would then not know the rest either. For DeepSeek it has `"tool_choice": "none"`, which works with thinking too. Ollama has no such option, so the errors must do.
+The last request still lists the tools. Leaving them out would change the start of the request, and DeepSeek's cache would then not know the rest either. For DeepSeek it has `"tool_choice": "none"`, which works with thinking too. Ollama has no such option, so the errors must do. DeepSeek needs both: in a test with the error, it answered 8 times of 8 with `none`, and without it called a tool again once in 8. With `none` but no error, it once wrote its call as text in the reply.
 
 **Endings.** The table in section 5 of [the dialog specification](spec-llm-dialog.md#5-the-two-servers) applies, with these additions:
 
@@ -268,9 +268,9 @@ From the documentation of [DeepSeek](https://api-docs.deepseek.com/guides/tool_c
 | Tools for a model without them | Status 400, with "does not support tools" * | Does not arise |
 | Request too long | Drops the oldest messages, unless `truncate` is false * | Not looked up |
 
-**Thinking is always sent back**, for every earlier reply and step in the request, to both servers, with or without tools. Today it is left out. One rule is simpler than one for each case, and the server knows best what its model needs:
+**Thinking is always sent back**, for every earlier reply and step in the request, to both servers, with or without tools. One rule is simpler than one for each case, and the server knows best what its model needs:
 
-- *DeepSeek:* if a request lists tools, the thinking of **all** earlier replies must be in it, as `reasoning_content`, also for replies without calls. Otherwise the answer is status 400. Without tools it is ignored, so sending it does no harm.
+- *DeepSeek:* if a request lists tools, the thinking of **all** earlier replies must be in it, as `reasoning_content`, also for replies without calls. Otherwise the answer is status 400. In practice only a step with calls was refused, and an empty `reasoning_content` is enough. So yoke always sends the field, empty if there was no thinking. Without tools it is ignored, so sending it does no harm.
 - *Ollama:* it goes in `thinking`, and the model's own template decides what to use. Within a loop, the model needs it: yoke-python-poc found that without it, the server writes an empty thought into the prompt. For earlier questions it differs. The template of Qwen 3.5 leaves it out. That of Qwen 3.8 keeps it, so there a dialog fills the context sooner, which the header shows.
 - After a change of server or model, the thinking of the earlier one is sent too.
 - What is not sent today stays unsent: an exchange that was stopped or failed, with its thinking.
@@ -288,12 +288,12 @@ Leaving out the steps when tools are off avoids a case that DeepSeek's documenta
 - Each assistant message with calls is followed at once by one result for each call, in the same order. DeepSeek checks this.
 - **After a change of server,** the calls made with the other one are sent in the new one's form. Arguments are kept as the text that arrived. For Ollama they are parsed; text that is not a JSON object is sent as `{}`, which fits the error that the call got. A call without an `id` gets one from yoke, which is kept with it.
 
-**To be found out in the first pull request**, with the real servers, as the documentation does not say:
+**Found out in the first pull request**, with the real servers on 29 December 2026, as the documentation does not say. The models were `deepseek-flash` and `qwen3.6:35b-a3b`:
 
-1. Does DeepSeek accept an earlier reply that has no thinking, because it was written with thinking off or by an Ollama model? If not, does an empty `reasoning_content` do?
-2. Does DeepSeek send several calls in one reply? The code allows it either way.
-3. Is `tool_choice: "none"` accepted when the history has calls?
-4. Do the Ollama models in use call the tools sensibly at all? If not, this is a feature for DeepSeek, and the owner should know before the rest is built.
+1. *Does DeepSeek accept an earlier reply without thinking?* A plain reply, yes. A step with calls, no: status 400. With an empty `reasoning_content`, yes.
+2. *Does DeepSeek send several calls in one reply?* Yes, often two.
+3. *Is `tool_choice: "none"` accepted when the history has calls?* Yes, but it is only reliable together with the errors of section 6.
+4. *Do the Ollama models call the tools sensibly?* This one does. It listed, searched and read what was needed, also with several calls at once.
 
 ## 10. Structure
 

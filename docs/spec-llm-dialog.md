@@ -172,7 +172,7 @@ Each request has an `Agent` of its own, as shutting one down is final.
 
 The facts are from the documentation of [DeepSeek](https://api-docs.deepseek.com) and [Ollama](https://docs.ollama.com) on 29 December 2026. Its models are `deepseek-flash` and `deepseek-v4-pro`, both with a context of 1,048,576 tokens. Model names, prices and limits change, so none is written into the program except the default model.
 
-**What is sent.** The whole dialog, each time: both servers keep nothing between requests. Earlier thinking is left out. DeepSeek ignores it in a dialog without tools, and for Ollama it would only fill the context.
+**What is sent.** The whole dialog, each time: both servers keep nothing between requests. Earlier thinking is sent too, to both servers. DeepSeek needs it in a dialog [with tools](spec-llm-tools.md#9-the-servers), and ignores it in others. For Ollama, the model's template decides what to use.
 
 **Stopping.** `ureq` 3.6 can shut down a connection from another thread. A test program did this while the server was silent before the reply, silent in the middle of it, and silent over TLS. The blocked thread came back in under 1 ms each time, and in the two cases without TLS the server was seen to lose the connection. Looking up a name and connecting cannot be interrupted, so each has a limit of 10 seconds; the tab does not wait for them, and a late answer is dropped.
 

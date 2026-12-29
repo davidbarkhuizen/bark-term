@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
@@ -28,6 +29,8 @@ fn ollama() -> (String, Receiver<String>) {
 fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let (mut line, mut length) = (String::new(), 0);
+    let mut heading = String::new();
+    reader.read_line(&mut heading).unwrap();
     while reader.read_line(&mut line).unwrap() > 2 {
         let lower = line.to_lowercase();
         if let Some(value) = lower.strip_prefix("content-length:") {
@@ -39,7 +42,28 @@ fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
     reader.read_exact(&mut body).unwrap();
     let body = String::from_utf8(body).unwrap();
     let wait = body.contains("wait");
+    // What the model can do. This is not a question.
+    if !heading.starts_with("POST /api/chat ") {
+        let shown = r#"{"capabilities":["tools"],"serving_context_length":100000}"#;
+        let length = shown.len();
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n{shown}"
+        );
+        return;
+    }
+    let calls = body.contains("for ever") || body.contains("look") && !body.contains("tool_name");
     asked(body);
+    if calls {
+        let function = r#"{"name":"read_file","arguments":{"path":"a.txt"}}"#;
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n\
+             {{\"message\":{{\"thinking\":\"hm\",\"tool_calls\":[{{\"function\":{function}}}]}}}}\n\
+             {{\"done\":true,\"done_reason\":\"stop\"}}\n"
+        );
+        return;
+    }
     if wait {
         let _ = reader.read(&mut [0]);
         return;
@@ -52,13 +76,18 @@ fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
     );
 }
 
-fn start(folder: &std::path::Path, address: &str, proxy: &str) -> Child {
+fn start(folder: &Path, address: &str, proxy: &str) -> Child {
+    start_in(folder, address, proxy, None)
+}
+
+fn start_in(folder: &Path, address: &str, proxy: &str, project: Option<&Path>) -> Child {
     let settings = folder.join("yoke");
     fs::create_dir_all(&settings).unwrap();
     let text = format!("[ollama]\naddress = \"{address}\"\nmodel = \"small\"\n");
     fs::write(settings.join("llm.toml"), text).unwrap();
     Command::new(env!("CARGO_BIN_EXE_yoke"))
         .args(["--ask", "ollama"])
+        .args(project)
         .env("XDG_CONFIG_HOME", folder)
         .env("ALL_PROXY", proxy)
         .env("HTTP_PROXY", proxy)
@@ -125,5 +154,52 @@ fn an_interrupt_stops_the_reply_and_not_the_dialog() {
         String::from_utf8(output.stderr)
             .unwrap()
             .contains("[stopped]")
+    );
+}
+
+#[test]
+fn a_model_can_read_a_project() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("a.txt"), "from the file\n").unwrap();
+    let ask = |questions: &str| {
+        let (address, sent) = ollama();
+        let mut child = start_in(folder.path(), &address, "", Some(&project));
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(questions.as_bytes()).unwrap();
+        drop(input);
+        let output = child.wait_with_output().unwrap();
+        let errors = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{errors}");
+        let sent: Vec<String> = sent.try_iter().collect();
+        (String::from_utf8(output.stdout).unwrap(), errors, sent)
+    };
+    let (reply, errors, sent) = ask("look\nagain\n");
+    assert!(reply.contains("yes"), "{reply}");
+    assert!(
+        errors.contains("[read_file a.txt: 17 characters]"),
+        "{errors}"
+    );
+    // The question, the result, and then the next question with all of it.
+    assert_eq!(sent.len(), 3);
+    assert!(sent[0].contains("search_files") && !sent[0].contains("from the file"));
+    for later in &sent[1..] {
+        assert!(
+            later.contains(r#""content":"1: from the file\n""#),
+            "{later}"
+        );
+        assert!(later.contains(r#""thinking":"hm""#), "{later}");
+    }
+
+    // It would never end by itself.
+    let (_, errors, sent) = ask("for ever\n");
+    assert_eq!(sent.len(), 22);
+    let results = |body: &str, text: &str| body.matches(text).count();
+    assert_eq!(results(&sent[21], "1: from the file"), 20);
+    assert_eq!(results(&sent[21], "error: no more tools"), 1);
+    assert!(
+        errors.contains("stopped as it still wanted tools"),
+        "{errors}"
     );
 }

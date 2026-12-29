@@ -1,20 +1,24 @@
 //! The settings and the key for language models, and `--ask`.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, Write, stdin, stdout};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 use std::{env, fs, thread};
 
 use signal_hook::consts::SIGINT;
 use signal_hook::iterator::Signals;
 use toml::{Table, Value};
+use yoke_llm::{Call, Ending, Event, Key, Kind, Message, Phase, Request, Server, Stop, Usage};
 use yoke_llm::{Details, ask, details, models};
-use yoke_llm::{Ending, Event, From, Key, Kind, Message, Phase, Request, Server, Stop};
+use yoke_project::Store;
 use yoke_tui::printable;
 
 use crate::config;
+use crate::tools::{self, Outcome, Project};
 
 const KEY_VARIABLE: &str = "DEEPSEEK_API_KEY";
 const KEY_FILE: &str = "deepseek.key";
@@ -132,6 +136,8 @@ impl Start {
             think: self.think.clone(),
             context: self.context,
             messages,
+            tools: Vec::new(),
+            last: false,
         }
     }
 
@@ -258,16 +264,39 @@ enum Next {
     Question(String),
     NoMore,
     Reply(Event),
+    /// What came of the calls in the question with this number.
+    Results(usize, Vec<Outcome>),
     Interrupt,
 }
 
+/// What `--ask` is doing about a question.
+enum Doing {
+    Asking(Stop),
+    /// Set to stop the tools.
+    Running(Arc<AtomicBool>),
+}
+
+/// yoke's own files, which no model may see.
+pub fn private(folder: &Path) -> Vec<PathBuf> {
+    // The key may be a link to somewhere else.
+    let mut private = vec![folder.to_owned(), folder.join(KEY_FILE)];
+    private.extend(Store::place());
+    private
+}
+
 /// Asks each line of the input, as one dialog. This tries a server without the
-/// editor.
-pub fn ask_each_line(server: &str) -> io::Result<()> {
+/// editor. The model may use tools in the folder, if there is one.
+pub fn ask_each_line(server: &str, project: Option<&Path>) -> io::Result<()> {
     let kind = kind(server);
     let kind = kind.ok_or_else(|| io::Error::other("the server must be ollama or deepseek"))?;
     let folder = config::folder().ok_or_else(|| io::Error::other("HOME is not set"))?;
     let failed = |error: String| io::Error::other(printable(&error));
+    let project = match project {
+        Some(path) if !path.is_dir() => return Err(failed("the project must be a folder".into())),
+        Some(path) => Some(Project::new(path, &private(&folder), HashMap::new())?),
+        None => None,
+    };
+    let project = project.map(Arc::new);
     let start = start(&folder, Some((kind, None))).map_err(failed)?;
     if start.model.is_empty() {
         let names = models(&start.server).map_err(failed)?.into_iter();
@@ -282,6 +311,11 @@ pub fn ask_each_line(server: &str) -> io::Result<()> {
         ""
     };
     eprintln!("{}{remote}, {}", start.server, printable(&start.model));
+    let details = project.as_ref().and_then(|_| start.details());
+    let context = details.as_ref().and_then(|details| details.context);
+    if details.is_some_and(|details| details.tools == Some(false)) {
+        return Err(failed(format!("{} cannot use tools", start.model)));
+    }
 
     let (send, next) = channel();
     let mut signals = Signals::new([SIGINT])?;
@@ -299,25 +333,34 @@ pub fn ask_each_line(server: &str) -> io::Result<()> {
         let _ = questions.send(Next::NoMore);
     });
 
+    let ask = |dialog: &[Message], last| {
+        let mut request = start.request(dialog.to_vec());
+        if project.is_some() {
+            request.tools = tools::all();
+            request.last = last;
+        }
+        let events = send.clone();
+        Doing::Asking(ask(request, move |event| {
+            events.send(Next::Reply(event)).is_ok()
+        }))
+    };
     let mut dialog = Vec::new();
     let mut questions = VecDeque::new();
     let mut more = true;
-    let mut reply = String::new();
-    let mut running: Option<Stop> = None;
+    let mut doing: Option<Doing> = None;
     let mut failed = false;
     let mut out = stdout();
+    // About the present question.
+    let (mut number, mut begun, mut steps, mut last) = (0, 0, 0, false);
+    let (mut reply, mut thinking) = (String::new(), String::new());
+    let mut calls: Vec<Call> = Vec::new();
+    let mut used = Usage::default();
     loop {
-        if running.is_none() {
+        if doing.is_none() {
             if let Some(text) = questions.pop_front() {
-                dialog.push(Message {
-                    from: From::User,
-                    text,
-                });
-                let request = start.request(dialog.clone());
-                let events = send.clone();
-                running = Some(ask(request, move |event| {
-                    events.send(Next::Reply(event)).is_ok()
-                }));
+                (number, begun, steps, last) = (number + 1, dialog.len(), 0, false);
+                dialog.push(Message::User(text));
+                doing = Some(ask(&dialog, last));
             } else if !more {
                 break;
             }
@@ -333,13 +376,43 @@ pub fn ask_each_line(server: &str) -> io::Result<()> {
                 more = false;
                 continue;
             }
-            Next::Interrupt => match &running {
-                Some(stop) => {
+            Next::Interrupt => match &doing {
+                Some(Doing::Asking(stop)) => {
                     stop.stop();
                     continue;
                 }
+                Some(Doing::Running(cancel)) => {
+                    cancel.store(true, Ordering::Relaxed);
+                    Event::Stopped
+                }
                 None => break,
             },
+            // They may be for a question that was stopped.
+            Next::Results(of, _) if of != number || doing.is_none() => continue,
+            Next::Results(_, mut outcomes) => {
+                if !last && !tools::fits(context, used, &outcomes) {
+                    last = true;
+                    let all = calls.iter();
+                    outcomes = all.map(|c| Outcome::refused(c, tools::FULL)).collect();
+                }
+                for (call, outcome) in calls.drain(..).zip(outcomes) {
+                    let why = outcome.why.map(|why| format!(" ({why})"));
+                    let size = outcome.result.chars().count();
+                    let what = if outcome.failed {
+                        printable(outcome.result.trim_end()) + &why.unwrap_or_default()
+                    } else {
+                        format!("{size} characters")
+                    };
+                    eprintln!("[{}: {what}]", printable(&outcome.label));
+                    dialog.push(Message::Result {
+                        id: call.id,
+                        name: call.name,
+                        text: outcome.result,
+                    });
+                }
+                doing = Some(ask(&dialog, last));
+                continue;
+            }
             Next::Reply(event) => event,
         };
         let ended = match event {
@@ -355,6 +428,7 @@ pub fn ask_each_line(server: &str) -> io::Result<()> {
             // Not part of the reply, so it can be left out with 2>/dev/null.
             Event::Thinking(text) => {
                 eprint!("{}", lines(&text));
+                thinking += &text;
                 continue;
             }
             Event::Text(text) => {
@@ -366,16 +440,48 @@ pub fn ask_each_line(server: &str) -> io::Result<()> {
                 reply += &text;
                 continue;
             }
+            Event::Call(call) => {
+                calls.push(call);
+                continue;
+            }
             Event::Done(usage, ending) => {
-                dialog.push(Message {
-                    from: From::Model,
+                used = usage;
+                let again = ending == Ending::Calls && !last;
+                if !again {
+                    calls.clear();
+                }
+                dialog.push(Message::Model {
                     text: std::mem::take(&mut reply),
+                    thinking: std::mem::take(&mut thinking),
+                    calls: calls.clone(),
                 });
                 let cut = match ending {
                     Ending::Whole => "",
+                    Ending::Calls if again => ", tools wanted",
+                    Ending::Calls => ", stopped as it still wanted tools",
                     Ending::CutOff => ", cut off by a limit on its length",
                 };
-                format!("{} tokens read, {} written{cut}", usage.read, usage.written)
+                let count = format!("{} tokens read, {} written{cut}", usage.read, usage.written);
+                if !again {
+                    count
+                } else {
+                    writeln!(out)?;
+                    eprintln!("[{count}]");
+                    steps += 1;
+                    last = steps > tools::STEPS;
+                    let cancel = Arc::new(AtomicBool::new(false));
+                    doing = Some(Doing::Running(Arc::clone(&cancel)));
+                    let (send, calls, project) = (send.clone(), calls.clone(), project.clone());
+                    thread::spawn(move || {
+                        let run = |call: &Call| match &project {
+                            Some(project) if !last => project.run(call, &cancel),
+                            _ => Outcome::refused(call, tools::NO_MORE),
+                        };
+                        let outcomes = calls.iter().map(run).collect();
+                        let _ = send.send(Next::Results(number, outcomes));
+                    });
+                    continue;
+                }
             }
             Event::Stopped => "stopped".into(),
             Event::Failed(why) => {
@@ -383,14 +489,18 @@ pub fn ask_each_line(server: &str) -> io::Result<()> {
                 printable(&why)
             }
         };
-        if dialog.last().is_some_and(|last| last.from == From::User) {
+        let replied =
+            matches!(dialog.last(), Some(Message::Model { calls, .. }) if calls.is_empty());
+        if !replied {
             // What has no whole reply is not part of the dialog.
-            dialog.pop();
+            dialog.truncate(begun);
             reply.clear();
+            thinking.clear();
+            calls.clear();
         }
         writeln!(out)?;
         eprintln!("[{ended}]");
-        running = None;
+        doing = None;
     }
     if failed {
         return Err(io::Error::other("not every question was answered"));

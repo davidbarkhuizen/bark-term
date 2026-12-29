@@ -1,14 +1,15 @@
 //! Sends a question, and reports the reply as it arrives.
 
 use std::io::{BufRead, BufReader, Read};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ureq::Agent;
 
 use crate::wire::{self, Part};
-use crate::{Ending, Event, Kind, Phase, Request, Usage};
+use crate::{Call, Ending, Event, Kind, Phase, Request, Usage};
 
 /// The longest line of a reply. Real ones are far shorter.
 const LONGEST: u64 = 16 << 20;
@@ -188,6 +189,8 @@ fn read(
 struct Reply {
     usage: Usage,
     reason: Option<String>,
+    /// With the server's numbers, by which it goes on with one.
+    calls: Vec<(Option<u64>, Call)>,
 }
 
 impl Reply {
@@ -199,10 +202,17 @@ impl Reply {
             match part {
                 Part::Thinking(text) => events.push(Event::Thinking(text)),
                 Part::Text(text) => events.push(Event::Text(text)),
+                Part::Call(number, piece) => self.add(number, piece),
                 Part::Usage(usage) => self.usage = usage,
                 Part::Reason(reason) => self.reason = Some(reason),
                 Part::End => {
+                    let calls = std::mem::take(&mut self.calls);
                     last = Some(match self.reason.as_deref() {
+                        // Ollama has no reason of its own for calls.
+                        Some("stop" | "tool_calls") if !calls.is_empty() => {
+                            events.extend(calls.into_iter().map(|(_, c)| Event::Call(named(c))));
+                            Event::Done(self.usage, Ending::Calls)
+                        }
                         Some("stop") => Event::Done(self.usage, Ending::Whole),
                         Some("length") => Event::Done(self.usage, Ending::CutOff),
                         Some(reason) => {
@@ -215,4 +225,27 @@ impl Reply {
         }
         (events, last)
     }
+
+    fn add(&mut self, number: Option<u64>, piece: Call) {
+        let same = |(n, _): &&mut (Option<u64>, Call)| number.is_some() && *n == number;
+        match self.calls.iter_mut().find(same) {
+            Some((_, call)) => {
+                call.id += &piece.id;
+                call.name += &piece.name;
+                call.arguments += &piece.arguments;
+            }
+            None => self.calls.push((number, piece)),
+        }
+    }
+}
+
+/// Gives a call an id if the server did not, as another one may need it.
+fn named(mut call: Call) -> Call {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    if call.id.is_empty() {
+        let time = SystemTime::now().duration_since(UNIX_EPOCH);
+        let time = time.unwrap_or_default().as_nanos();
+        call.id = format!("yoke_{time}_{}", COUNT.fetch_add(1, Ordering::Relaxed));
+    }
+    call
 }
