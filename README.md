@@ -84,7 +84,9 @@ Right-click in the text for a menu with Cut, Copy, Paste and Select All, as far 
 
 `F4` opens a tab for a dialog with a model on DeepSeek or on your own [Ollama](https://ollama.com) server. Write in the box at the bottom. `Enter` sends, `Alt+Enter` adds a line, and `Esc` stops a reply. A question that was stopped or failed comes back to the box, and is not part of what is sent next.
 
-The row at the top names the server and the model. It says `remote` if messages leave your network, and `remote?` if that is not known. Only what you write in dialogs is sent. Dialogs are not kept yet: they are gone when you close the tab.
+The row at the top names the server and the model. It says `remote` if messages leave your network, and `remote?` if that is not known. Only what you write in dialogs is sent.
+
+Dialogs are kept as you go, in `~/.local/state/brk-edit/dialogs/`, readable only by you. **Open LLM Dialog** in the palette lists them, those of the current project first. A dialog goes on with the server and model that it had. **Clear LLM Dialog Logs** deletes them all, after asking, except those that are open.
 
 Settings are in `~/.config/brk-edit/llm.toml`. Without that file, new dialogs use DeepSeek.
 

@@ -96,7 +96,8 @@ Terminals do not tell `Shift+Enter` from `Enter`, so it cannot be used. PR 2 che
 
 | Where | What |
 |---|---|
-| `brk-edit-llm` (new crate) | Servers, requests, streams, errors, and the file format of a dialog. Knows nothing about the interface |
+| `brk-edit-llm` (new crate) | Servers, requests, streams, errors. Knows nothing about files or the interface |
+| `brk-edit/src/dialogs.rs` (new) | The files of dialogs, on a thread of their own |
 | `brk-edit/src/app/dialog.rs` (new) | The tab: state, commands, keys and mouse |
 | `brk-edit/src/document.rs` | `dialog: Option<Dialog>`, beside `preview`. The document's own buffer is the message box |
 | `brk-edit-tui/src/dialog.rs` (new) | Lays out the messages on a worker thread, each by itself, and joins them into one `Sheet`. The page around it, with its scrolling and links, is that of the preview |
@@ -241,10 +242,11 @@ They go in `dialogs` in the state folder: `$XDG_STATE_HOME/brk-edit/dialogs/`, b
 
 - **Names** are the time that the dialog began, in UTC: `20261229T140322Z.jsonl`. A second one in the same second gets `-2`. UTC needs no time zone data, and names stay in order when clocks change. The list shows ages, not names.
 - **Private.** The folder has mode 0700 and the files 0600.
-- **Format.** One JSON object per line. The first has the format's version and the project folder. Each later one is a message: who, text, thinking, server, model, token counts, how it ended, and the time. Attachments are kept as they were sent.
-- **Writing.** Lines are only ever added: the question when it is sent, the reply when it ends. After a crash, at most the reply that was arriving is lost. A last line that is incomplete is ignored. When a dialog is opened again, a question without a whole reply is shown, marked, and not sent as part of the dialog, as for a stopped one. A file is created by the first message, so an empty dialog leaves nothing.
+- **Format.** One JSON object per line. The first has the format's version and the project folder. Each later one is a message with its time: a question with its server, model and thinking setting, or a reply with its text, thinking, token counts, and how it ended. Attachments are kept as they were sent.
+- **Writing.** Lines are only ever added: the question when it is sent, the reply when it ends. After a crash, at most the reply that was arriving is lost. A last line that is incomplete is removed. When a dialog is opened again, a question without a whole reply is shown, marked, and not sent as part of the dialog, as for a stopped one. A file is created by the first message, so an empty dialog leaves nothing.
 - If writing fails, the dialog goes on, and the status bar says that it is not being kept.
 - **Two editors.** An open dialog's file is locked. Opening it in a second brk-edit says that it is open elsewhere; opening it again in the same one shows its tab. After locking, the editor checks that the file is still there, as it may just have been cleared.
+- **Going on.** A dialog that is opened again keeps its last server, model and thinking, whatever new dialogs start with. Otherwise one held on the user's own server could go to DeepSeek without a word. The address is always the one in `llm.toml`.
 - **Current project** means the folder in the project tree, or else the folder brk-edit was started in.
 
 **Clear LLM Dialog Logs** says how many there are and their size, and offers Delete or Cancel. It covers all projects. Dialogs that are open, here or in another brk-edit, are left alone, and the result says so: each file is locked before it is deleted. Files are deleted, not moved to the trash, as the reason to clear them may be what they contain. Recovery copies of unsent messages are not touched.
@@ -305,7 +307,7 @@ One pull request at a time, each merged before the next begins, as in [the last 
 | 4 | Keeping, opening and clearing dialogs | LLM-7 and LLM-8 |
 | 5 | Attaching, copying, opening a reply in a tab | LLM-9 and LLM-10 |
 
-Until PR 4, dialogs are lost on exit, and the header says `not kept`. PR 1 is the largest. If it grows past what can be reviewed in one sitting, `llm.toml` moves to a PR of its own, and `--ask` takes the address and model from the command line until then.
+PR 4 is built before PR 3. Until then, dialogs are lost on exit, and the header says `not kept`. PR 1 is the largest. If it grows past what can be reviewed in one sitting, `llm.toml` moves to a PR of its own, and `--ask` takes the address and model from the command line until then.
 
 ## 12. Decisions
 

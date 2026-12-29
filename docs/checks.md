@@ -137,6 +137,7 @@ The tab, for both servers:
 2. Stop a long reply with `Esc`. The question is in the box again.
 3. Move to the messages with `F9` or a click, and scroll up during a reply. They stay where they are.
 4. Press `Ctrl+Q` with an unsent message. It asks first.
+5. Kill brk-edit during a second reply, and open the dialog again. The first exchange is there, and the second question says that no reply was kept.
 
 ### Results on 29 December 2026
 

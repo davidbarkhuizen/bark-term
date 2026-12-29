@@ -1,6 +1,7 @@
 mod app;
 mod command;
 mod config;
+mod dialogs;
 mod disk;
 mod document;
 mod draw;

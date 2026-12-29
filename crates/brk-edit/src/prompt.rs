@@ -31,6 +31,8 @@ pub enum Action {
     Trash(PathBuf),
     DeleteForever(PathBuf),
     Theme(String),
+    OpenDialog(PathBuf),
+    ClearDialogs,
 }
 
 pub enum Prompt {

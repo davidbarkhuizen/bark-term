@@ -32,6 +32,7 @@ use brk_edit_tui::{
 
 use crate::command::{Command, Key, Keymap, Movement, page};
 use crate::config::{self, Files, Settings};
+use crate::dialogs;
 use crate::disk::{self, Done, Id, Job, Keep, Opened, Save, Watched};
 use crate::document::Document;
 use crate::draw::{Places, Scene, draw};
@@ -70,6 +71,7 @@ pub enum Message {
     Search(u64, SearchEvent),
     Preview(Id, Sheet),
     Dialog(Id, dialog::Update),
+    Dialogs(dialogs::Done),
     /// An address that could not be opened.
     NoBrowser(String),
 }
@@ -108,6 +110,7 @@ enum Wait {
     Open(u64),
     Restore,
     Themes,
+    Dialogs,
 }
 
 /// Documents being saved, closed or both, one after another.
@@ -157,6 +160,8 @@ pub struct App {
     sender: Sender<Message>,
     disk: Sender<Job>,
     keeper: Option<Sender<Keep>>,
+    /// Keeps dialogs. None if there is no folder for them.
+    dialogs: Option<Sender<dialogs::Job>>,
     /// Paths still to be opened.
     to_open: VecDeque<PathBuf>,
     wait: Option<Wait>,
@@ -229,6 +234,12 @@ impl App {
         let disk = disk::start_disk(store.clone(), move |d| {
             let _ = done.send(Message::Done(d));
         });
+        let kept = sender.clone();
+        let dialogs = store.as_ref().map(|store| {
+            dialogs::start(store.folder().join("dialogs"), move |done| {
+                let _ = kept.send(Message::Dialogs(done));
+            })
+        });
         let keeper = store.map(|store| {
             disk::start_keeper(store, move |error| {
                 let _ = failed.send(Message::KeepFailed(error));
@@ -256,6 +267,7 @@ impl App {
             sender,
             disk,
             keeper,
+            dialogs,
             to_open: setup.paths.into(),
             wait: None,
             held: VecDeque::new(),
@@ -445,6 +457,7 @@ impl App {
     pub fn keep_all(&mut self) {
         for i in 0..self.documents.len() {
             self.keep(i);
+            self.end_dialog(i);
         }
         self.finish_keeping();
     }
@@ -456,10 +469,17 @@ impl App {
         {
             let _ = finished.recv_timeout(LAST_COPIES);
         }
+        let (done, finished) = channel();
+        if self.keep_dialogs(dialogs::Job::Finish(done)) {
+            let _ = finished.recv_timeout(LAST_COPIES);
+        }
     }
 
     /// Ends. Unless stopped from outside, everything was saved or discarded.
-    pub fn close(self) {
+    pub fn close(mut self) {
+        for i in 0..self.documents.len() {
+            self.end_dialog(i);
+        }
         for document in &self.documents {
             if let Some(keeper) = &self.keeper
                 && !self.stopped
@@ -610,6 +630,7 @@ impl App {
             Message::Found(key, ranges) => self.found(key, ranges),
             Message::Preview(id, sheet) => self.previewed(id, sheet),
             Message::Dialog(id, update) => self.dialog_update(id, update),
+            Message::Dialogs(done) => self.dialogs_done(done),
             Message::NoBrowser(address) => {
                 self.notice = format!("no browser here for {}", printable(&address));
             }
@@ -1270,6 +1291,7 @@ impl App {
 
     fn close_document(&mut self, id: Id) {
         let Some(index) = self.index(id) else { return };
+        self.end_dialog(index);
         self.documents.remove(index);
         if let Some(keeper) = &self.keeper {
             let _ = keeper.send(Keep::Remove { id });
@@ -1292,7 +1314,7 @@ impl App {
         }
         // Escape stops waiting for a slow disk.
         let escape = matches!(&event, Event::Key(key) if key.code == KeyCode::Esc);
-        if escape && matches!(self.wait, Some(Wait::Themes)) {
+        if escape && matches!(self.wait, Some(Wait::Themes | Wait::Dialogs)) {
             self.wait = None;
             self.held.clear();
             return;
@@ -1599,6 +1621,8 @@ impl App {
         let current = self.current;
         match command {
             Command::NewDialog => self.new_dialog(),
+            Command::OpenDialog => self.ask_dialogs(dialogs::Job::List),
+            Command::ClearDialogs => self.ask_dialogs(dialogs::Job::Count),
             Command::SendMessage => self.send_message(),
             Command::Newline if in_dialog => self.send_message(),
             Command::AddLine => self.add_line(),
@@ -2080,6 +2104,10 @@ impl App {
                     flow.discarded.push(id);
                 }
                 self.advance();
+            }
+            Action::OpenDialog(file) => self.open_dialog(file),
+            Action::ClearDialogs => {
+                self.keep_dialogs(dialogs::Job::Clear);
             }
             Action::Theme(name) => {
                 self.ask_for_theme(name, settings::Why::Chosen);

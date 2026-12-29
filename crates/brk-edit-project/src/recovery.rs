@@ -75,6 +75,10 @@ impl Store {
         })
     }
 
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// Writes a copy of a text and returns its file. The same `name` replaces
     /// the copy made before.
     pub fn keep_text(&self, name: &str, details: &Details, text: &Rope) -> io::Result<PathBuf> {

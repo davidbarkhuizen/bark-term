@@ -15,6 +15,7 @@ brk-edit-core = { path = "../brk-edit-core" }
 brk-edit-llm = { path = "../brk-edit-llm" }
 brk-edit-tui = { path = "../brk-edit-tui" }
 brk-edit-syntax = { path = "../brk-edit-syntax" }
+serde_json = "1"
 signal-hook = "0.4.6"
 toml = "1"
 notify = "9"
