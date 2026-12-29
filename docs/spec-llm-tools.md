@@ -1,6 +1,6 @@
 # Tools in LLM dialogs
 
-For release 0.1. Proposed on 29 December 2026, and partly agreed the same day: [section 13](#13-decisions) says what is still open. Built so far: the first pull request of [section 14](#14-order-of-work). "Today" means the code at `b992728`.
+For release 0.1. Proposed on 29 December 2026, and partly agreed the same day: [section 13](#13-decisions) says what is still open. Built so far: the first two pull requests of [section 14](#14-order-of-work). "Today" means the code at `b992728`.
 
 ## 1. Summary
 
@@ -193,9 +193,9 @@ The last row means that a server error in step 15 loses fourteen steps of work. 
  deepseek-flash
    ▸ thinking: 310 characters
    I'll look for the lock.
-   ▸ search_files "lock()": 12 matches (1 KB)
+   ▸ search_files "lock()" (1 KB)
    ▸ read_file src/disk.rs, lines 480-560 (3 KB)
-   ▾ read_file .env: not found or not allowed
+   ▾ read_file .env: ignored by Git, empty, or not a file
        error: there is no file .env in the project
  ──────────────────────────────────────────────────
  Send 3 results (4 KB) to DeepSeek?  [s] Send  [a] Always in this dialog  [r] Refuse  [Esc] Look first
@@ -360,11 +360,12 @@ A step is one more kind of line, between the question and the reply:
 ```json
 {"from": "step", "time": "...", "thinking": "...", "text": "I'll look for the lock.",
  "calls": [{"id": "call_1", "name": "read_file", "arguments": "{\"path\":\"src/disk.rs\"}",
-            "result": "480: ...", "failed": false}],
+            "result": "480: ...", "failed": false, "why": null}],
  "tokens_read": 5120, "tokens_written": 88}
 ```
 
 - It is written when its results are about to be sent, so the file never claims that something was sent which was not. A refused step has the errors that were sent instead of the results.
+- `why` is the real reason for a refusal, for the user. It is never sent.
 - The question's line also has `tools`.
 - New files say version 2, and an older yoke then explains that it is too old. Files of version 1 are read as before. If one of them goes on with tools, its first line cannot change, as lines are only added; an older yoke then says that a line cannot be read.
 - After a crash, the steps before it are shown, and the question counts as one without a reply.

@@ -14,15 +14,16 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use yoke_llm::{Kind, Usage};
+use yoke_llm::{Call, Kind, Usage};
 
 use crate::disk::Id;
-use crate::llm;
+use crate::llm::{self, Tools};
+use crate::tools::Outcome;
 
 const EXTENSION: &str = "jsonl";
 
 /// Raised when an older yoke could not read the files.
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 
 /// Text from a file, as it was when it was attached.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,11 +41,76 @@ pub struct Exchange {
     pub kind: Kind,
     pub model: String,
     pub think: Option<String>,
+    pub tools: Tools,
+    /// What came before the reply, if the model used tools.
+    pub steps: Vec<Step>,
     pub thinking: String,
     pub reply: String,
     pub usage: Option<Usage>,
     /// None while the reply arrives.
     pub end: Option<End>,
+}
+
+/// A request that ended in calls, and what came of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub thinking: String,
+    pub text: String,
+    pub calls: Vec<(Call, Outcome)>,
+    pub usage: Usage,
+}
+
+impl Step {
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the tab does not run tools yet")
+    )]
+    pub fn line(&self) -> String {
+        let calls = self.calls.iter().map(|(call, outcome)| {
+            json!({
+                "id": call.id,
+                "name": call.name,
+                "arguments": call.arguments,
+                "result": outcome.result,
+                "failed": outcome.failed,
+                "why": outcome.why,
+            })
+        });
+        let line = json!({
+            "from": "step",
+            "time": time(SystemTime::now()),
+            "thinking": self.thinking,
+            "text": self.text,
+            "calls": calls.collect::<Vec<_>>(),
+            "tokens_read": self.usage.read,
+            "tokens_written": self.usage.written,
+        });
+        format!("{line}\n")
+    }
+
+    fn read(line: &Value) -> Option<Self> {
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        let calls = line["calls"].as_array()?.iter().map(|line| {
+            let call = Call {
+                id: text(&line["id"])?,
+                name: text(&line["name"])?,
+                arguments: text(&line["arguments"])?,
+            };
+            let failed = line["failed"].as_bool()?;
+            let result = text(&line["result"])?;
+            let outcome = Outcome::again(&call, result, failed, text(&line["why"]));
+            Some((call, outcome))
+        });
+        Some(Self {
+            thinking: text(&line["thinking"])?,
+            text: text(&line["text"])?,
+            calls: calls.collect::<Option<_>>()?,
+            usage: Usage {
+                read: line["tokens_read"].as_u64()?,
+                written: line["tokens_written"].as_u64()?,
+            },
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +144,7 @@ impl Exchange {
             "server": llm::kind_name(self.kind),
             "model": self.model,
             "think": self.think,
+            "tools": self.tools.name(),
             "text": self.question,
             "attached": attached.collect::<Vec<_>>(),
         });
@@ -118,6 +185,12 @@ impl Exchange {
             kind: llm::kind(line["server"].as_str()?)?,
             model: line["model"].as_str()?.to_owned(),
             think: line["think"].as_str().map(str::to_owned),
+            tools: match &line["tools"] {
+                // From before there were any.
+                Value::Null => Tools::Off,
+                name => Tools::parse(name.as_str()?)?,
+            },
+            steps: Vec::new(),
             thinking: String::new(),
             reply: String::new(),
             usage: None,
@@ -349,7 +422,7 @@ fn parse(bytes: &[u8]) -> Result<Vec<Exchange>, String> {
         let line: Value = serde_json::from_slice(line).map_err(|_| bad())?;
         if !started {
             match line["yoke_dialog"].as_u64() {
-                Some(VERSION) => started = true,
+                Some(1..=VERSION) => started = true,
                 Some(_) => return Err("this dialog is from a newer yoke".into()),
                 None => return Err(bad()),
             }
@@ -357,7 +430,11 @@ fn parse(bytes: &[u8]) -> Result<Vec<Exchange>, String> {
             exchanges.push(Exchange::from_question(&line).ok_or_else(bad)?);
         } else {
             let last = exchanges.last_mut().ok_or_else(bad)?;
-            last.add_reply(&line).ok_or_else(bad)?;
+            if line["from"] == "step" {
+                last.steps.push(Step::read(&line).ok_or_else(bad)?);
+            } else {
+                last.add_reply(&line).ok_or_else(bad)?;
+            }
         }
     }
     if exchanges.is_empty() {
@@ -447,6 +524,8 @@ mod tests {
             kind: Kind::Ollama,
             model: "small".into(),
             think: Some("low".into()),
+            tools: Tools::Off,
+            steps: Vec::new(),
             thinking: "hm".into(),
             reply: reply.into(),
             usage: Some(Usage {
@@ -467,7 +546,9 @@ mod tests {
 
     impl Keeper {
         fn add(&self, id: Id, exchange: &Exchange) {
-            for line in [exchange.question_line(), exchange.reply_line()] {
+            let steps = exchange.steps.iter().map(Step::line);
+            let lines = [exchange.question_line()].into_iter().chain(steps);
+            for line in lines.chain([exchange.reply_line()]) {
                 let project = "/p".into();
                 self.0.send(Job::Add { id, project, line }).unwrap();
             }
@@ -552,6 +633,59 @@ mod tests {
     }
 
     #[test]
+    fn steps_come_back_as_they_were_sent() {
+        let place = tempfile::tempdir().unwrap();
+        let keeper = keeper(place.path());
+        let call = |id: &str, name: &str| Call {
+            id: id.into(),
+            name: name.into(),
+            arguments: r#"{"path":"é\"\n"}"#.into(),
+        };
+        let ran = |id, result: &str, why: Option<&str>| {
+            let call = call(id, "read_file");
+            let why = why.map(str::to_owned);
+            let outcome = Outcome::again(&call, result.into(), why.is_some(), why);
+            (call, outcome)
+        };
+        let step = Step {
+            thinking: "hm".into(),
+            text: "I'll look".into(),
+            calls: vec![
+                ran("x", "1: a\n", None),
+                ran("y", "error: no", Some("outside")),
+            ],
+            usage: Usage {
+                read: 3,
+                written: 4,
+            },
+        };
+        let mut one = exchange("a", "b", End::Whole);
+        one.tools = Tools::Ask;
+        one.steps = vec![step.clone(), step];
+        keeper.add(1, &one);
+        keeper.0.send(Job::Close(1)).unwrap();
+        let file = files(place.path()).remove(0);
+        assert_eq!(keeper.open(2, &file).unwrap(), [one.clone()]);
+        keeper.0.send(Job::Close(2)).unwrap();
+        keeper.finish();
+
+        // It failed between two steps.
+        let text = fs::read_to_string(&file).unwrap();
+        let lines: Vec<_> = text.split_inclusive('\n').collect();
+        fs::write(&file, lines[..3].concat()).unwrap();
+        let cut = keeper.open(3, &file).unwrap().remove(0);
+        assert_eq!(cut.steps, one.steps[..1]);
+        assert_eq!(cut.end, Some(End::Failed("no reply was kept".into())));
+        keeper.0.send(Job::Close(3)).unwrap();
+
+        // From before there were tools.
+        let old = "{\"yoke_dialog\":1}\n{\"from\":\"user\",\"text\":\"a\",\
+            \"server\":\"ollama\",\"model\":\"small\"}\n";
+        fs::write(&file, old).unwrap();
+        assert_eq!(keeper.open(4, &file).unwrap()[0].tools, Tools::Off);
+    }
+
+    #[test]
     fn files_that_are_no_dialog_are_refused() {
         let place = tempfile::tempdir().unwrap();
         let file = place.path().join("a.jsonl");
@@ -562,7 +696,8 @@ mod tests {
             ("{\"yoke_dialog\":1}\n", "nothing"),
             ("{\"yoke_dialog\":1}\nx\n", "line 2"),
             ("{\"yoke_dialog\":1}\n{\"from\":\"model\"}\n", "line 2"),
-            ("{\"yoke_dialog\":2}\n", "newer"),
+            ("{\"yoke_dialog\":2}\n{\"from\":\"step\"}\n", "line 2"),
+            ("{\"yoke_dialog\":3}\n", "newer"),
         ] {
             fs::write(&file, text).unwrap();
             let error = keeper.open(1, &file).unwrap_err();

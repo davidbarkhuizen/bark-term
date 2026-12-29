@@ -35,6 +35,32 @@ pub struct Settings {
     context: Option<u32>,
 }
 
+/// Whether a model may use tools.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tools {
+    #[default]
+    Off,
+    /// What they find is sent if the user agrees.
+    Ask,
+    On,
+}
+
+impl Tools {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Ask, Self::On];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Ask => "ask",
+            Self::On => "on",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|tools| tools.name() == name)
+    }
+}
+
 /// What a new dialog starts with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Choice {
@@ -125,6 +151,7 @@ pub struct Start {
     pub server: Server,
     pub model: String,
     pub think: Option<String>,
+    pub tools: Tools,
     context: Option<u32>,
 }
 
@@ -150,8 +177,16 @@ impl Start {
     }
 }
 
-/// The server that a dialog is to use, and perhaps the model and thinking.
-pub type Want = (Kind, Option<(String, Option<String>)>);
+/// The server that a dialog is to use, and perhaps the rest.
+pub type Want = (Kind, Option<Wanted>);
+
+/// What a dialog had when it was last used.
+#[derive(Clone)]
+pub struct Wanted {
+    pub model: String,
+    pub think: Option<String>,
+    pub tools: Tools,
+}
 
 /// Reads what is needed to ask the server that is wanted, or else the one in
 /// the settings. The model is empty if none is set.
@@ -163,11 +198,16 @@ pub fn start(folder: &Path, want: Option<Want>) -> Result<Start, String> {
         Kind::Ollama => (settings.ollama, settings.context),
         Kind::DeepSeek => (settings.deepseek, None),
     };
-    let (model, think) = wanted.unwrap_or((choice.model, choice.think));
+    let wanted = wanted.unwrap_or(Wanted {
+        model: choice.model,
+        think: choice.think,
+        tools: Tools::Off,
+    });
     Ok(Start {
         server,
-        model,
-        think,
+        model: wanted.model,
+        think: wanted.think,
+        tools: wanted.tools,
         context,
     })
 }

@@ -258,7 +258,7 @@ fn nothing_private_is_reached() {
     }
     // Only the user gets the reason.
     let outcome = place.call("read_file", r#"{"path":"link"}"#);
-    assert_eq!(outcome.why, Some("outside the project"));
+    assert_eq!(outcome.why.as_deref(), Some("outside the project"));
 }
 
 #[test]
