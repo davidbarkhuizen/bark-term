@@ -78,6 +78,18 @@ pub enum Focus {
     Results,
 }
 
+/// The smallest window that everything is meant to fit in.
+const SMALLEST: (u16, u16) = (80, 24);
+
+/// Whether to ask the user for a larger window. It still works meanwhile.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Enlarge {
+    No,
+    Ask,
+    /// It is still too small, but the user has seen the message.
+    Asked,
+}
+
 /// Something that must arrive before more input is used.
 enum Wait {
     Paste(Instant),
@@ -129,6 +141,7 @@ pub struct App {
     destination: Option<project::Destination>,
     dragging: bool,
     redraw: bool,
+    enlarge: Enlarge,
     last_id: u64,
     pub quit: bool,
     /// Ended from outside, so unsaved text must stay in its copies.
@@ -205,6 +218,7 @@ impl App {
             destination: None,
             dragging: false,
             redraw: false,
+            enlarge: Enlarge::No,
             last_id: 0,
             quit: false,
             stopped: false,
@@ -254,6 +268,17 @@ impl App {
             document.view.wrap = self.wrap;
             document.view.tab = self.settings.tab_width;
         }
+        let (width, height) = SMALLEST;
+        let area = frame.area();
+        if area.width >= width && area.height >= height {
+            self.enlarge = Enlarge::No;
+        } else if self.enlarge == Enlarge::No {
+            self.enlarge = Enlarge::Ask;
+        }
+        let request = match self.enlarge {
+            Enlarge::Ask => format!(" window too small: enlarge to {width}x{height} "),
+            _ => String::new(),
+        };
         let found = self.marked();
         let summary = self.find_summary();
         let drag = self.tree.as_ref().and_then(Tree::drag_status);
@@ -270,6 +295,7 @@ impl App {
                 current: self.current,
                 prompt: self.prompt.as_mut(),
                 notice: &notice,
+                request: &request,
                 theme: &self.settings.theme,
             },
         );
@@ -1137,6 +1163,10 @@ impl App {
     fn event(&mut self, event: Event) {
         match event {
             Event::Key(key) => {
+                // It is only on screen when nothing else is.
+                if self.enlarge == Enlarge::Ask && self.prompt.is_none() && self.notice.is_empty() {
+                    self.enlarge = Enlarge::Asked;
+                }
                 self.notice.clear();
                 // While something is dragged, a key only puts it back.
                 if !self.stop_tree_drag() {

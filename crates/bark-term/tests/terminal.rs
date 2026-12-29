@@ -209,6 +209,7 @@ fn edits_saves_resizes_and_quits() {
     let folder = folder(&[("a.txt", "one\n")]);
     let mut editor = Editor::start(folder.path(), &["a.txt"]);
     editor.shows("1 one");
+    editor.shows("window too small: enlarge to 80x24");
     editor.send(b"new \x13");
     editor.shows("saved");
     assert_eq!(
@@ -226,6 +227,7 @@ fn edits_saves_resizes_and_quits() {
         screen.parser.screen_mut().set_size(size(5), size(40));
         tcsetwinsize(editor.terminal.as_ref().unwrap(), small).unwrap();
     }
+    // It was too small before as well, so the message was seen then.
     pause();
     let screen = editor.text();
     let last = screen.lines().last().unwrap();

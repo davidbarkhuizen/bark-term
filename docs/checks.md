@@ -34,6 +34,7 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | EDIT-15 | `opens_edits_and_saves` | |
 | EDIT-16 | `shows_controls_tabs_and_wide_characters`, `hostile_names_are_shown_safely`, `control_characters_are_not_sent` | |
 | EDIT-17 | `redrawing_does_not_ask_the_terminal_anything` | 4 |
+| EDIT-18 | `a_window_that_is_too_small_is_mentioned_once`, `edits_saves_resizes_and_quits` | |
 | FIND-1, FIND-2, FIND-3 | `finds_while_typing_and_steps_through`, `matches_do_not_span_lines`, `the_start_and_end_of_the_text_are_not_those_of_a_block`, `a_line_pasted_into_a_prompt_loses_its_ending` | |
 | FIND-4, FIND-5 | `replaces_one_or_all_with_groups`, `a_great_many_replacements_are_one_quick_step` | |
 | FIND-6 | `patterns_are_checked_and_shown` | |

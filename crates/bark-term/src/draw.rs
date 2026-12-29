@@ -28,6 +28,8 @@ pub struct Scene<'a> {
     pub current: usize,
     pub prompt: Option<&'a mut Prompt>,
     pub notice: &'a str,
+    /// Comes first in the status bar while there is no notice, or is empty.
+    pub request: &'a str,
     pub theme: &'a Theme,
     /// Matches to mark, by byte range.
     pub found: &'a [Range<usize>],
@@ -164,6 +166,12 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
             let text = match link {
                 Some(link) if scene.notice.is_empty() => format!(" link: {link}"),
                 _ => status(document, scene.notice),
+            };
+            // In front, as a narrow window cuts off the end.
+            let text = if scene.notice.is_empty() {
+                scene.request.to_owned() + &text
+            } else {
+                text
             };
             fill(screen, bottom, &text, theme.bar);
             if let Some(Prompt::Menu(menu)) = scene.prompt {

@@ -39,7 +39,7 @@ The owner's decisions are recorded in [section 10](#10-decisions).
 
 **Platforms.** v0.1 supports Linux only.
 
-**Terminals.** v0.1 supports Ptyxis, the default terminal in Ubuntu, with or without tmux, locally and over SSH. Other terminals that offer UTF-8, 256 colours and xterm-style key and mouse input will probably work, but are not tested. The light and dark themes use the 256-colour palette; the terminal theme uses the terminal's own 16 colours. The minimum size is 80 columns by 24 rows; in a smaller window it asks the user to enlarge it. "The test terminals" below means Ptyxis and tmux.
+**Terminals.** v0.1 supports Ptyxis, the default terminal in Ubuntu, with or without tmux, locally and over SSH. Other terminals that offer UTF-8, 256 colours and xterm-style key and mouse input will probably work, but are not tested. The light and dark themes use the 256-colour palette; the terminal theme uses the terminal's own 16 colours. The minimum size is 80 columns by 24 rows; in a smaller window it asks the user to enlarge it, but goes on working (EDIT-18). "The test terminals" below means Ptyxis and tmux.
 
 **Out of scope:**
 
@@ -125,6 +125,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 | EDIT-15 | Status bar with file name, modified marker, line and column, and messages |
 | EDIT-16 | Show control characters as visible symbols, and never send them to the terminal; this applies to file names, search results and the preview too |
 | EDIT-17 | A command that redraws the whole screen |
+| EDIT-18 | In a window smaller than 80 by 24, the status bar asks the user to enlarge it, until the next key press; it asks again only after the window has been large enough |
 
 **Clipboard.** Copying always sets the editor's internal clipboard. In a local session it also sets the desktop clipboard, and the copied text stays available after the editor exits where the desktop supports it. Over SSH it sends the text with the OSC 52 terminal sequence. Terminals do not confirm this, and Ptyxis and tmux's default settings ignore it, so the status bar says "copy sent to terminal" without claiming success. The documentation explains the tmux setting. To paste from the desktop over SSH, use the terminal's own paste command.
 
