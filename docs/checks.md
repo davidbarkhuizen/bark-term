@@ -103,3 +103,24 @@ Do these in Ptyxis, and again in tmux.
 10. Drag a file in the project pane to another folder, and press `m`. The file is in that folder, and its tab still works.
 11. In tmux with two panes, begin to drag a file, release over the other pane, and move back. Nothing moves, and nothing is asked.
 12. Right-click in the text with text, then with an image, on the desktop's clipboard. Paste is in the menu only for text. Over SSH, it is there only for text copied in brk-edit, and `Shift` with a right-click opens the terminal's own menu.
+
+### Results on 29 December 2026
+
+Made at `b02d8ec` with Ptyxis (VTE 0.84). "Passed" was seen by a person; "by script" means that a program sent the keys and read the screen.
+
+| Check | Ptyxis | tmux in Ptyxis | Over SSH |
+|---|---|---|---|
+| 1 `git commit`, also cancelling one | Passed | Not done | |
+| 2 Clipboard | Passed | Not done | |
+| 3 Themes, also one of the user's own | Passed | Passed, built-in ones only | |
+| 4 Wide characters | Not done | Not done | Not done |
+| 4 Redraw Screen | Passed | Not done | By script |
+| 5 A file made by another program | Passed | Not done | |
+| 6 Web link | Passed | Not done | By script: the address is shown |
+| 7 `--check` | Passed: 64 of 64 shortcuts, 6 of 8 widths agree | Not done | By script: 64 of 64 shortcuts |
+| 9 Menu in the project pane | Passed | Not done | |
+| 10 Dragging a file | Passed | Passed | |
+| 11 A drag that ends in another pane | | Passed | |
+| 12 Menu in the text | Passed | Passed, with text only | By script, without `Shift` and a right-click |
+
+Check 8 is the last column. The script set the variables of an SSH login in a private tmux and did not connect over SSH. The two widths that differ are those of joined emoji and ❤️, as in [the M0 results](m0-results.md).
