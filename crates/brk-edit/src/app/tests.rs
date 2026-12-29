@@ -449,6 +449,24 @@ fn abandoned_copies_are_offered_when_their_file_opens() {
 }
 
 #[test]
+fn a_copy_can_be_restored_after_its_file_is_open() {
+    let run = start(&[("a", "text"), ("b", "other")], &[]);
+    abandon(&run, Some("a"), "better text");
+    let mut run = start_in(run.folder.unwrap(), &["a", "b"]);
+    run.until("question", asks);
+    run.app.asked_at = None;
+    run.press("esc");
+    run.until("both", |app| app.documents.len() == 2);
+    assert_eq!(run.text(), "other");
+    run.app.run_command(Command::Recover);
+    run.press("enter");
+    run.until("restore", |app| app.notice.contains("restored"));
+    assert_eq!(run.text(), "better text");
+    run.press("ctrl+z");
+    assert_eq!(run.text(), "text");
+}
+
+#[test]
 fn untitled_copies_are_opened_from_the_list() {
     let run = start(&[], &[]);
     abandon(&run, None, "never saved");

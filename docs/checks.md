@@ -13,7 +13,7 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | FILE-6 | `a_failed_save_keeps_the_buffer_modified`, `a_failed_rename_save_changes_nothing`, `a_failed_save_in_place_never_loses_the_old_contents`, `a_read_only_file_is_not_replaced`, `permissions_links_and_attributes_are_kept`, `hard_links_stay_together` | |
 | FILE-7 | `changes_by_other_programs_are_noticed`, `a_deleted_file_keeps_its_buffer`, `changes_by_others_are_noticed`, `checking_or_reloading_just_after_a_rename_uses_the_new_path` | |
 | FILE-8 | `bytes_survive_loading_and_saving`, `line_endings_are_kept_and_matched` | |
-| FILE-9 | `text_survives_being_killed_and_is_offered_again`, `two_editors_do_not_lose_each_others_text`, `abandoned_copies_are_offered_when_their_file_opens`, `copies_are_private_and_come_back_whole`, `a_file_that_goes_before_it_is_reloaded_leaves_a_copy` | |
+| FILE-9 | `text_survives_being_killed_and_is_offered_again`, `two_editors_do_not_lose_each_others_text`, `abandoned_copies_are_offered_when_their_file_opens`, `a_copy_can_be_restored_after_its_file_is_open`, `copies_are_private_and_come_back_whole`, `a_file_that_goes_before_it_is_reloaded_leaves_a_copy` | |
 | FILE-10 | `edits_saves_resizes_and_quits` | 1 |
 | FILE-11 | `signals_restore_the_terminal_and_keep_the_text`, `a_crash_restores_the_terminal_and_keeps_the_text` | |
 | FILE-13 | `files_and_folders_are_created_and_renamed_with_their_tabs`, `tabs_follow_renames_inside_a_linked_folder`, `saving_just_after_a_rename_or_move_uses_the_new_path`, `deleting_in_a_linked_folder_marks_the_tab`, `deleting_forever_asks_again_and_keeps_open_text`, `paths_resolve_before_the_file_exists`, `a_file_is_not_renamed_to_the_path_of_another_tab` | |
