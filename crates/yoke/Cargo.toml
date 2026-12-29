@@ -1,11 +1,16 @@
 [package]
-name = "yoke"
+name = "yoke-interface"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
+
+# The package cannot be called yoke: on crates.io that is another library.
+[[bin]]
+name = "yoke"
+path = "src/main.rs"
 
 [lints]
 workspace = true

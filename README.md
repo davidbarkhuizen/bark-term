@@ -9,8 +9,10 @@ yoke runs on Linux only. There is no release to download yet, so build it, or co
 **From GitHub.** This needs [Rust](https://rustup.rs) 1.96 or newer, git and a C compiler (`build-essential` on Debian and Ubuntu). Run it again to update.
 
 ```
-cargo install --locked --git https://github.com/davidbarkhuizen/yoke yoke
+cargo install --locked --git https://github.com/davidbarkhuizen/yoke yoke-interface
 ```
+
+The package is called `yoke-interface`, and the command is `yoke`. Do not run `cargo install yoke`: on crates.io that name belongs to another library. If you installed yoke while its package was still called `yoke`, run `cargo uninstall yoke` first.
 
 **From a checkout**, to change the code as well:
 
@@ -29,7 +31,7 @@ scp ~/.cargo/bin/yoke HOST:.local/bin/
 
 To pass it on with its licences, `python3 tools/package.py` in a checkout makes an archive in `target/package`, for x86-64 only.
 
-Then run `yoke --version`. If the command is not found, add `~/.cargo/bin` (or `~/.local/bin` if you copied it) to your `PATH`. To remove it, run `cargo uninstall yoke`, or delete the copied file.
+Then run `yoke --version`. If the command is not found, add `~/.cargo/bin` (or `~/.local/bin` if you copied it) to your `PATH`. To remove it, run `cargo uninstall yoke-interface`, or delete the copied file.
 
 ## Use
 
@@ -178,9 +180,9 @@ To paste from your desktop, use the terminal's own paste command.
 
 ## Development
 
-The code is a Cargo workspace:
+The code is a Cargo workspace, with these folders in `crates/`. The package in `yoke` is called `yoke-interface`; the others are called what their folders are.
 
-| Crate | Holds |
+| Folder | Holds |
 |---|---|
 | `yoke` | The program: tabs, commands, prompts, settings and dialogs |
 | `yoke-core` | The text buffer, with cursors, undo and searching |
