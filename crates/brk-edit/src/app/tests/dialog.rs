@@ -54,6 +54,10 @@ fn dialog() -> (Run, Receiver<Asked>) {
     let mut run = start_in(folder, &[]);
     run.press("f4");
     run.header("think: default");
+    run.until("details", |app| {
+        let dialog = app.documents[0].dialog.as_ref().unwrap();
+        !dialog.header().contains("remote")
+    });
     (run, asked)
 }
 
@@ -154,7 +158,7 @@ fn a_dialog_goes_on() {
     assert!(screen[1].contains("  replying 0:0"));
     assert!(screen[1].starts_with(" Ollama at 127.0.0.1:"));
     assert!(!screen[1].contains("remote") && !screen[1].contains("not kept"));
-    let expected = ["thinking: 10 characters", "Heading", "", "more"];
+    let expected = ["▸ thinking: 10 characters", "Heading", "", "more"];
     assert_eq!(screen[3..7], expected, "{screen:#?}");
     // A second question would cost twice.
     run.typed("next");
@@ -482,10 +486,6 @@ fn a_dialog_that_cannot_be_kept_says_so() {
 #[test]
 fn the_model_and_its_thinking_can_be_changed() {
     let (mut run, asked) = dialog();
-    run.until("details", |app| {
-        let dialog = app.documents[0].dialog.as_ref().unwrap();
-        !dialog.header().contains("remote")
-    });
     run.app.run_command(Command::ChangeThinking);
     assert_eq!(run.listed(), ["default", "off", "on"]);
     run.typed("on");
@@ -644,4 +644,49 @@ fn a_reply_can_be_copied_or_opened() {
     run.app.run_command(Command::Attach);
     assert!(run.app.document().dialog.is_some());
     assert!(run.screen()[7].contains("attached: a.txt (1 KB)"));
+}
+
+#[test]
+fn past_thinking_can_be_shown() {
+    let (mut run, asked) = dialog();
+    run.typed("one");
+    run.press("enter");
+    let mut first = next(&asked);
+    let thinking: Vec<_> = (0..20).map(|i| format!("step {i}.")).collect();
+    let thinking = thinking.join("\\n");
+    first.send(&format!(r#"{{"message":{{"thinking":"{thinking}"}}}}"#));
+    first.reply("[done](fold:9)");
+    first.end();
+    run.header("7 tokens");
+    let screen = run.shows("done");
+    let row = screen.iter().position(|row| row.contains("▸ thinking"));
+    let row = row.unwrap() as u16;
+    let click = MouseEventKind::Down(MouseButton::Left);
+    run.mouse(click, 3, row);
+    // What was clicked stays in place, though the end was in sight.
+    let screen = run.shows("step 0.");
+    assert!(
+        screen[usize::from(row)].starts_with("▾ thinking"),
+        "{screen:#?}"
+    );
+    assert!(!screen.iter().any(|row| row.contains("done")));
+    let status = screen.last().unwrap();
+    assert!(status.contains("Enter shows or hides"), "{status}");
+    // The same by keyboard: the row is still the chosen link.
+    run.press("enter");
+    let folded = run.shows("▸ thinking");
+    assert!(folded.iter().any(|row| row.contains("done")), "{folded:#?}");
+    run.press("tab");
+    run.press("shift+tab");
+    run.press("enter");
+    run.shows("step 0.");
+    // It is not sent, shown or not, and new messages are followed again.
+    run.typed("two");
+    run.press("enter");
+    let mut second = next(&asked);
+    assert!(!second.body.contains("step"));
+    second.reply("last");
+    run.shows("last");
+    second.end();
+    run.header("7 tokens");
 }

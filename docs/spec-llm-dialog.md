@@ -53,7 +53,7 @@ KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse a
    Why does this lock?
    [attached: src/app.rs, lines 10-42]
  deepseek-flash
-   thinking: 1,204 characters
+   ▸ thinking: 1204 characters
    The second `lock()` waits for the first...
  ──────────────────────────────────────────────────
  And if I drop it first?                                                <- message box
@@ -62,7 +62,7 @@ KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse a
 
 - **Header.** One row, with what matters most first, as a narrow window cuts off the end. While waiting it shows what is happening and for how long: `loading the model 0:42`, `reading the messages 0:12`, `thinking 0:08`, `replying`.
 - **Messages.** The user's own are shown exactly as written, not as Markdown, so that pasted code stays as it is. Replies are shown as Markdown. Each message is laid out by itself: a code block that is never closed then cannot swallow the messages after it, and new text means laying out one message, not the whole dialog.
-- **Thinking** is shown while it arrives. Once the answer begins, one row gives its length. The text stays in the dialog's file.
+- **Thinking** is shown while it arrives. Once the answer begins, one row gives its length. That row is a link: a click on it, or `Tab` and `Enter`, shows the text below it or hides it again. The rows above stay where they are. The text is also in the dialog's file.
 - **Scrolling.** The messages stay at the end while a reply arrives, unless the user has scrolled up. Scrolling to the end takes them along again.
 - **Message box.** At least 3 rows, and as many as the text needs up to a third of the tab.
 - **Keys.** `F9` takes the messages as one more stop after the box, where the preview is in other tabs. There, the movement keys scroll, and `Tab` and `Enter` choose and open links, as in the preview. Anything typed or pasted there goes to the box, and so does the keyboard. `Esc` in a dialog does the first that applies: close a prompt, stop the reply, return to the box, return to one cursor. Today `Esc` in a panel returns to the editor before anything else, so stopping must be tried first.
@@ -321,7 +321,7 @@ PR 4 is built before PR 3. Until then, dialogs are lost on exit, and the header 
 | 3 | Which servers? | Ollama and DeepSeek |
 | 4 | Where are dialogs kept? | In brk-edit's state folder under the home folder, named by time, with a command to clear them |
 | 5 | Tools? | Not in this version |
-| 6 | What was left out after the review? | Folding thinking, a header that can be clicked, copying single code blocks, and clearing one project's dialogs only |
+| 6 | What was left out after the review? | A header that can be clicked, copying single code blocks, and clearing one project's dialogs only |
 | 7 | What does `Enter` do in the box? | It sends. `Alt+Enter` adds a line without sending |
 | 8 | Is an exchange that was stopped or failed sent again as part of the dialog? | No, as in yoke. It stays on screen, marked |
 | 9 | Which cryptography for TLS? | `ring`, for its size (section 9) |
