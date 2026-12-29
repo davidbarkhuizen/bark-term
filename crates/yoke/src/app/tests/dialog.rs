@@ -1,5 +1,6 @@
 //! Dialogs with a server inside the test.
 
+mod messages;
 mod steps;
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -669,6 +670,7 @@ fn past_thinking_can_be_shown() {
     let row = row.unwrap() as u16;
     let click = MouseEventKind::Down(MouseButton::Left);
     run.mouse(click, 3, row);
+    run.mouse(MouseEventKind::Up(MouseButton::Left), 3, row);
     // What was clicked stays in place, though the end was in sight.
     let screen = run.shows("step 0.");
     assert!(
@@ -762,20 +764,24 @@ fn steps_are_shown_folded_and_sent_again() {
         let dialog = app.documents[app.current].dialog.as_ref().unwrap();
         dialog.page.sheet.height()
     };
-    let click = Event::Mouse(MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: 3,
-        row: 8,
-        modifiers: KeyModifiers::NONE,
-    });
-    run.event(click.clone());
+    let click = |run: &mut Run| {
+        for kind in [MouseEventKind::Down, MouseEventKind::Up] {
+            run.event(Event::Mouse(MouseEvent {
+                kind: kind(MouseButton::Left),
+                column: 3,
+                row: 8,
+                modifiers: KeyModifiers::NONE,
+            }));
+        }
+    };
+    click(&mut run);
     run.app.ask_for_dialog();
     run.until("unfolded", |app| height(app) == rows.len() + 2);
     let screen = run.screen_of(30);
     assert!(screen[8].starts_with("▾ read_file a"), "{screen:#?}");
     assert_eq!(screen[9..11], ["1: some", "2: text"]);
     assert!(!screen.iter().any(|row| row.contains("where?")));
-    run.event(click);
+    click(&mut run);
     run.app.ask_for_dialog();
     run.until("folded", |app| height(app) == rows.len());
 

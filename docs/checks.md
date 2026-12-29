@@ -83,6 +83,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | LLM-10 | `a_reply_can_be_copied_or_opened` | |
 | LLM-11 | `errors_are_explained_and_never_show_the_key`, `the_key_must_be_private`, `nothing_goes_to_another_address` | |
 | LLM-12 | `nothing_uses_the_network_before_a_dialog` | |
+| LLM-13 | `the_mouse_selects_in_the_messages`, `the_keyboard_selects_in_the_messages`, `a_link_opens_when_the_button_is_released`, `a_selection_stays_while_a_reply_grows`, `an_empty_dialog_has_nothing_to_copy`, `selected_text_is_whole_again`, `places_are_between_characters`, `only_what_is_selected_is_marked` | Tab 13 |
 | TOOL-1 | `files_are_listed_read_and_searched`, `a_model_can_read_a_project` | Tab 9 |
 | TOOL-2 | `tools_can_be_changed_for_a_dialog`, `another_server_has_a_setting_of_its_own`, `the_settings_for_models_are_read_and_mistakes_explained` | |
 | TOOL-3 | `nothing_that_a_tool_found_is_sent_before_the_user_agrees`, `the_user_can_refuse_or_always_agree`, `a_dialog_behind_another_tab_does_not_interrupt` | Tab 9, 10 |
@@ -169,6 +170,7 @@ The tab, for both servers:
 10. Refuse once, and then use Always. The next steps go out without a question.
 11. Change the server, and ask about what the other model has read.
 12. Quit, and open that dialog again. The steps are there, and tools are on `ask`.
+13. Drag over a part of a message that goes over two rows, and copy it with the right-click menu. Then use Copy All.
 
 ### Results on 29 December 2026
 
@@ -222,6 +224,8 @@ For 6 with Ollama, the script itself reported a failure twice: it first waited o
 | 10 Refusing, then Always | Passed. The model said that it was refused | Passed. The model said that it was refused |
 | 11 Changing server | Passed, to DeepSeek | Passed, to Ollama |
 | 12 Opened again | Passed | Passed |
+
+**Selecting in the messages.** By script on the same day, with a debug build, real mouse events in tmux and DeepSeek: check 13 passed. A part of the question that went over two rows was pasted in the box as one line, and Copy LLM Dialog, run from the palette, kept the Markdown of the reply. Copying to the desktop was not tried.
 
 Found on the way: single line breaks in replies were shown as spaces. They are now kept.
 

@@ -1,0 +1,194 @@
+//! Selecting and copying in the messages of a dialog.
+
+use super::*;
+
+const DOWN: MouseEventKind = MouseEventKind::Down(MouseButton::Left);
+const DRAG: MouseEventKind = MouseEventKind::Drag(MouseButton::Left);
+const UP: MouseEventKind = MouseEventKind::Up(MouseButton::Left);
+const RIGHT: MouseEventKind = MouseEventKind::Down(MouseButton::Right);
+
+impl Run {
+    /// What was copied last.
+    fn copied(&mut self) -> String {
+        self.app.clipboard.paste(None).join("|")
+    }
+
+    fn marked(&mut self) -> bool {
+        self.app.document().page().unwrap().selection().is_some()
+    }
+
+    fn top(&mut self) -> usize {
+        self.app.document().page().unwrap().top
+    }
+}
+
+/// Five rows are on screen, from row 2 on. All of it is `You`, `ask`, an empty
+/// row, `small` and the reply.
+fn replied(reply: &str) -> (Run, Receiver<Asked>) {
+    let (mut run, asked) = dialog();
+    run.exchange(&asked, "ask", reply);
+    let sent = reply.split("\\n").next().unwrap().to_owned();
+    run.shows(&sent[..4]);
+    (run, asked)
+}
+
+#[test]
+fn the_mouse_selects_in_the_messages() {
+    let long = "word ".repeat(20);
+    let (mut run, _asked) = replied(&format!("{long}end"));
+    run.mouse(DOWN, 0, 2);
+    run.mouse(DRAG, 4, 6);
+    run.mouse(UP, 4, 6);
+    assert_eq!(run.app.focus, Focus::Preview);
+    run.press("ctrl+c");
+    // It is one line, though it takes two rows.
+    assert_eq!(
+        run.copied(),
+        format!("ask\n\nsmall\n{}", "word ".repeat(14)) + "word"
+    );
+    // Backwards, and with the menu.
+    run.mouse(DOWN, 3, 2);
+    run.mouse(DRAG, 1, 2);
+    run.mouse(UP, 1, 2);
+    run.mouse(RIGHT, 2, 2);
+    assert_eq!(run.menu(), ["Copy", "Copy All"]);
+    run.pick("Copy");
+    assert_eq!(run.copied(), "sk");
+    assert!(run.marked());
+    // Elsewhere, there is nothing to copy but all of it.
+    run.mouse(RIGHT, 2, 4);
+    assert_eq!(run.menu(), ["Copy All"]);
+    assert!(!run.marked());
+    run.pick("Copy All");
+    assert_eq!(run.copied(), format!("You\nask\n\nsmall\n{long}end\n"));
+
+    // Whatever goes to the box is not about the messages.
+    run.app.run_command(Command::SelectAll);
+    assert!(run.marked());
+    run.typed("x");
+    assert!(!run.marked());
+    assert_eq!(run.text(), "x");
+    run.press("ctrl+a");
+    run.press("ctrl+c");
+    assert_eq!(run.copied(), "x");
+}
+
+#[test]
+fn a_link_opens_when_the_button_is_released() {
+    let (mut run, _asked) = replied("open [a.txt](a.txt) now");
+    run.app.open(run.place.clone(), false);
+    run.until("project", |app| app.tree.is_some());
+    run.app.toggle_tree();
+    run.press("f9");
+    // Selecting may begin or end on it.
+    run.mouse(DOWN, 6, 6);
+    run.mouse(DRAG, 13, 6);
+    run.mouse(UP, 13, 6);
+    run.press("ctrl+c");
+    assert_eq!(run.copied(), ".txt no");
+    assert!(run.app.document().dialog.is_some());
+    run.mouse(DOWN, 6, 6);
+    assert!(run.app.to_open.is_empty() && run.app.wait.is_none());
+    run.mouse(UP, 6, 6);
+    run.until("a.txt", |app| app.documents[app.current].path.is_some());
+}
+
+#[test]
+fn the_keyboard_selects_in_the_messages() {
+    let lines: Vec<_> = (0..20).map(|i| format!("line {i}")).collect();
+    let (mut run, _asked) = replied(&lines.join("\\n"));
+    run.shows("line 19");
+    run.press("f9");
+    // The arrows scroll until there is a cursor.
+    run.press("ctrl+home");
+    run.press("down");
+    assert_eq!(run.top(), 1);
+    run.press("right");
+    run.press("down");
+    assert_eq!(run.top(), 1);
+    let cursor = |run: &mut Run| {
+        run.screen();
+        run.app.document().page().unwrap().cursor()
+    };
+    assert_eq!(cursor(&mut run), Some((0, 3)));
+    run.press("down");
+    run.press("ctrl+right");
+    run.press("shift+left");
+    run.press("ctrl+c");
+    assert_eq!(run.copied(), "l");
+    run.press("shift+right");
+    for _ in 0..7 {
+        run.press("shift+down");
+    }
+    run.press("ctrl+c");
+    let copied = run.copied();
+    assert_eq!(copied.lines().last(), Some("line "), "{copied}");
+    assert!(run.top() > 1, "the end of the selection is on screen");
+    // One Esc for the selection, and one to go back to the box.
+    run.press("esc");
+    assert!(!run.marked() && run.app.focus == Focus::Preview);
+    run.press("ctrl+c");
+    assert!(run.app.notice.contains("nothing is selected"));
+    run.press("esc");
+    assert_eq!(run.app.focus, Focus::Editor);
+
+    // From the palette, which is the same for everybody.
+    run.app.focus = Focus::Preview;
+    let top = run.top();
+    run.app.run_command(Command::SelectAll);
+    assert_eq!(run.top(), top);
+    run.app.run_command(Command::Copy);
+    let copied = run.copied();
+    let expected = format!("You\nask\n\nsmall\n{}", lines.join("\n"));
+    assert_eq!(copied, expected);
+}
+
+#[test]
+fn a_selection_stays_while_a_reply_grows() {
+    let (mut run, asked) = dialog();
+    run.typed("ask");
+    run.press("enter");
+    let mut reply = next(&asked);
+    reply.reply("one\\n\\ntwo\\n\\n");
+    let row = |screen: Vec<String>| screen.iter().position(|row| row == "one").unwrap() as u16;
+    let first = row(run.shows("two"));
+    run.mouse(DOWN, 0, first);
+    reply.reply("three\\n\\n");
+    run.shows("three");
+    // Until something is selected, the end stays in sight.
+    let at = row(run.screen());
+    assert!(at < first);
+    run.mouse(DRAG, 2, at);
+    let top = run.top();
+    for i in 0..9 {
+        reply.reply(&format!("more {i}\\n\\n"));
+    }
+    run.until("more", |app| {
+        let dialog = app.documents[0].dialog.as_ref().unwrap();
+        dialog.text().contains("more 8")
+    });
+    run.shows("three");
+    assert_eq!(run.top(), top);
+    run.press("ctrl+c");
+    assert_eq!(run.copied(), "on");
+    // Esc still stops the reply first.
+    run.press("esc");
+    reply.closed();
+    run.until("stopped", |app| {
+        let dialog = app.documents[0].dialog.as_ref().unwrap();
+        !dialog.is_replying()
+    });
+    assert!(run.marked());
+}
+
+#[test]
+fn an_empty_dialog_has_nothing_to_copy() {
+    let (mut run, _asked) = dialog();
+    run.mouse(RIGHT, 3, 4);
+    assert!(run.app.prompt.is_none() && run.app.notice.contains("nothing to do"));
+    run.app.run_command(Command::CopyDialog);
+    assert!(run.app.notice.contains("nothing in this dialog"));
+    run.press("ctrl+n");
+    run.app.run_command(Command::CopyDialog);
+    assert_eq!(run.app.notice, "only in an LLM dialog");
+}

@@ -60,6 +60,7 @@ pub enum Command {
     LlmSettings,
     Attach,
     CopyReply,
+    CopyDialog,
     OpenReply,
     CloseTab,
     Quit,
@@ -347,6 +348,7 @@ pub const COMMANDS: &[Entry] = &[
         &[],
     ),
     entry(C::CopyReply, "copy-reply", "Copy Reply", &[]),
+    entry(C::CopyDialog, "copy-dialog", "Copy LLM Dialog", &[]),
     entry(C::OpenReply, "open-reply", "Open Reply in a Tab", &[]),
     entry(C::LlmSettings, "llm-settings", "Open LLM Settings", &[]),
     entry(

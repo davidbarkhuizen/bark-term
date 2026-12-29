@@ -108,7 +108,9 @@ What the model thought before a reply is folded into one row, such as `▸ think
 
 Each call is a row that shows, when you open it, exactly what the model got. Tools do not reach files that Git ignores, files outside the project, or yoke's own settings and dialogs. In a folder without Git nothing is ignored, and yoke says so. They do not know which files are secret: one that Git tracks can be sent. The model stops after 20 steps. In a dialog that used tools, a web link shows its address and asks before it opens.
 
-**Copy Reply** copies the last reply, and **Open Reply in a Tab** opens it as text, to take out a part.
+To copy a part of the messages, drag over it and press `Ctrl+C`, or right-click for a menu with **Copy** and **Copy All**. By keyboard, press `F9`, move with `Left` and `Right`, and select with `Shift` and the arrows. **Copy All**, or **Copy LLM Dialog** in the palette, takes the whole dialog without what is folded.
+
+**Copy Reply** copies the last reply as Markdown, and **Open Reply in a Tab** opens it as text.
 
 Dialogs are kept as you go, in `~/.local/state/yoke/dialogs/`, readable only by you. They include what tools read from your files. **Open LLM Dialog** in the palette lists them, those of the current project first. A dialog goes on with the server and model that it had, but tools that were `on` ask again. **Clear LLM Dialog Logs** deletes them all, after asking, except those that are open.
 

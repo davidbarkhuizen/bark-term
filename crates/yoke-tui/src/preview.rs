@@ -1,5 +1,7 @@
 //! Lays out a Markdown page in rows, on a thread of its own.
 
+mod select;
+
 use std::iter;
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
@@ -13,6 +15,7 @@ use yoke_core::Rope;
 use yoke_syntax::Kind;
 use yoke_syntax::markdown::{Align, Block, BlockKind, Item, Page, Span, Text, parse};
 
+pub use self::select::Place;
 use crate::Theme;
 use crate::view::{shown, shown_at};
 
@@ -51,6 +54,11 @@ pub(crate) struct Piece {
     pub text: String,
     style: Style,
     pub link: Option<usize>,
+    /// Not part of the text, such as the bar beside a quote.
+    drawn: bool,
+    /// At the end of a row that was only broken to fit: the spaces that were
+    /// left out there.
+    glue: Option<String>,
 }
 
 /// Starts a thread that lays out the latest request. It ends when the sender
@@ -192,6 +200,15 @@ fn piece(text: impl Into<String>, style: Style) -> Piece {
         text: text.into(),
         style,
         link: None,
+        drawn: false,
+        glue: None,
+    }
+}
+
+fn drawn(text: impl Into<String>, style: Style) -> Piece {
+    Piece {
+        drawn: true,
+        ..piece(text, style)
     }
 }
 
@@ -228,7 +245,7 @@ fn block_rows(block: &Block, width: usize, look: Look) -> Vec<Row> {
             pieces.into_iter().map(row).collect()
         }
         BlockKind::Quote(inside) => {
-            let bar = piece("│ ", theme.dim);
+            let bar = drawn("│ ", theme.dim);
             let mut rows = indented(width, 2, |width| blocks(inside, width, true, look));
             if has_room(width, 2) {
                 for row in &mut rows {
@@ -296,11 +313,15 @@ fn list(start: Option<u64>, items: &[Item], line: usize, width: usize, look: Loo
             });
         }
         let fits = has_room(width, margin);
+        let mut goes_on = false;
         for (i, row) in rows.iter_mut().enumerate() {
+            let continues = std::mem::replace(&mut goes_on, row.glue().is_some());
             if i == 0 {
                 row.pieces.insert(0, piece(mark.clone(), theme.text));
             } else if fits && !row.pieces.is_empty() {
-                row.pieces.insert(0, piece(" ".repeat(margin), theme.text));
+                let mut margin = piece(" ".repeat(margin), theme.text);
+                margin.drawn = continues;
+                row.pieces.insert(0, margin);
             }
         }
         all.append(&mut rows);
@@ -313,11 +334,14 @@ fn code_rows(code: &str, line: usize, width: usize, look: Look) -> Vec<Row> {
     for (i, text) in code.lines().enumerate() {
         let mut row = String::new();
         let mut used = 0;
-        let mut push = |row: &mut String, used: &mut usize| {
-            row.extend(iter::repeat_n(' ', width.saturating_sub(*used)));
+        let mut push = |row: &mut String, used: &mut usize, goes_on: bool| {
+            let style = look.theme.code;
+            let mut text = piece(std::mem::take(row), style);
+            text.glue = goes_on.then(String::new);
+            let rest = iter::repeat_n(' ', width.saturating_sub(*used));
             rows.push(Row {
                 line: line + 1 + i,
-                pieces: vec![piece(std::mem::take(row), look.theme.code)],
+                pieces: vec![text, drawn(rest.collect::<String>(), style)],
             });
             *used = 0;
         };
@@ -325,12 +349,12 @@ fn code_rows(code: &str, line: usize, width: usize, look: Look) -> Vec<Row> {
             let shown = shown_at(grapheme, used, look.tab);
             let columns = shown.width();
             if used > 0 && used + columns > width {
-                push(&mut row, &mut used);
+                push(&mut row, &mut used, true);
             }
             row += &shown;
             used += columns;
         }
-        push(&mut row, &mut used);
+        push(&mut row, &mut used, false);
     }
     rows
 }
@@ -384,7 +408,7 @@ struct Cell {
 /// Breaks text into rows, between words where possible.
 pub(crate) fn wrap(text: &Text, width: usize, base: Style, theme: &Theme) -> Vec<Vec<Piece>> {
     let width = width.max(1);
-    let mut rows = Vec::new();
+    let mut rows: Vec<Vec<Piece>> = Vec::new();
     let mut row: Vec<Cell> = Vec::new();
     let mut used = 0;
     // Whether the row continues the one before.
@@ -401,6 +425,7 @@ pub(crate) fn wrap(text: &Text, width: usize, base: Style, theme: &Theme) -> Vec
             let columns = text.width();
             let space = text == " ";
             if space && row.is_empty() && continues {
+                glue(&mut rows, 1);
                 continue;
             }
             if used + columns > width && !row.is_empty() {
@@ -411,12 +436,15 @@ pub(crate) fn wrap(text: &Text, width: usize, base: Style, theme: &Theme) -> Vec
                     Some(at) => row.split_off(at + 1),
                     None => Vec::new(),
                 };
+                let mut spaces = usize::from(space);
                 while row.last().is_some_and(|cell| cell.text == " ") {
                     row.pop();
+                    spaces += 1;
                 }
                 if !row.is_empty() {
                     rows.push(join(row));
                 }
+                glue(&mut rows, spaces);
                 row = rest;
                 used = row.iter().map(|cell| cell.columns).sum();
                 if space {
@@ -434,8 +462,19 @@ pub(crate) fn wrap(text: &Text, width: usize, base: Style, theme: &Theme) -> Vec
     }
     if !row.is_empty() {
         rows.push(join(row));
+    } else if continues && let Some(last) = rows.last_mut().and_then(|row| row.last_mut()) {
+        // Only spaces were left.
+        last.glue = None;
     }
     rows
+}
+
+/// Notes that the last row goes on in the next, after some spaces.
+fn glue(rows: &mut [Vec<Piece>], spaces: usize) {
+    if let Some(last) = rows.last_mut().and_then(|row| row.last_mut()) {
+        let glue = last.glue.get_or_insert_default();
+        glue.extend(iter::repeat_n(' ', spaces));
+    }
 }
 
 fn join(cells: Vec<Cell>) -> Vec<Piece> {
@@ -446,9 +485,8 @@ fn join(cells: Vec<Cell>) -> Vec<Piece> {
                 last.text += &cell.text;
             }
             _ => pieces.push(Piece {
-                text: cell.text,
-                style: cell.style,
                 link: cell.link,
+                ..piece(cell.text, cell.style)
             }),
         }
     }

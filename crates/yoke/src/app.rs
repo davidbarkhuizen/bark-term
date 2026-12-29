@@ -3,6 +3,7 @@
 mod dialog;
 mod find;
 mod menu;
+mod messages;
 mod preview;
 mod project;
 mod settings;
@@ -186,6 +187,8 @@ pub struct App {
     pub tree: Option<Tree>,
     destination: Option<project::Destination>,
     dragging: bool,
+    /// The mouse selects in the messages of a dialog.
+    selecting: bool,
     /// Which row of the scroll bar's handle the mouse holds.
     held_row: Option<u16>,
     redraw: bool,
@@ -295,6 +298,7 @@ impl App {
             tree: None,
             destination: None,
             dragging: false,
+            selecting: false,
             held_row: None,
             redraw: false,
             enlarge: Enlarge::No,
@@ -1374,9 +1378,14 @@ impl App {
             Event::Paste(text) => self.insert_pieces(&[text]),
             Event::Mouse(mouse) => self.mouse(mouse),
         }
+        let leaves = self.focus != Focus::Preview;
         let document = self.document();
         document.notice_edits(Instant::now());
         if let Some(dialog) = &mut document.dialog {
+            // Copying would now take something else.
+            if leaves {
+                dialog.page.mark = None;
+            }
             dialog.scrolled();
         }
     }
@@ -1404,7 +1413,7 @@ impl App {
             self.open_menu(x, y);
             return;
         }
-        if self.mouse_on_scroll_bar(mouse) {
+        if self.mouse_in_messages(mouse) || self.mouse_on_scroll_bar(mouse) {
             return;
         }
         let tab = self.places.tabs.iter();
@@ -1558,6 +1567,9 @@ impl App {
 
     /// A key was pressed outside the text.
     fn panel_key(&mut self, command: Option<Command>, typed: Option<char>) {
+        if command.is_some_and(|command| self.select_in_messages(command)) {
+            return;
+        }
         let used = match (self.focus, command) {
             (Focus::Preview, Some(Command::Cancel)) if self.is_replying() => {
                 self.stop_reply();
@@ -1638,6 +1650,9 @@ impl App {
     }
 
     pub fn run_command(&mut self, command: Command) {
+        if self.select_in_messages(command) {
+            return;
+        }
         // These need the source, which the preview may be covering.
         if self.focus == Focus::Preview && command.needs_text() {
             self.focus = Focus::Editor;
@@ -1667,6 +1682,7 @@ impl App {
                     self.clipboard.copy(vec![reply]);
                 }
             }
+            Command::CopyDialog => self.copy_dialog(),
             Command::OpenReply => {
                 if let Some(reply) = self.last_reply() {
                     self.add_untitled(Rope::from_str(&reply));
