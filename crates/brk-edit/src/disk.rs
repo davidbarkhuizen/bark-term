@@ -499,11 +499,11 @@ impl Watch {
         for folder in self.folders.difference(&folders) {
             let _ = watcher.unwatch(folder);
         }
-        // One that does not exist yet is tried again the next time.
-        let watched = folders.into_iter().filter(|folder| {
-            self.folders.contains(folder)
-                || watcher.watch(folder, RecursiveMode::NonRecursive).is_ok()
-        });
+        // Each is asked for every time: one that was deleted and created again
+        // is no longer watched, and one may not exist yet.
+        let watched = folders
+            .into_iter()
+            .filter(|folder| watcher.watch(folder, RecursiveMode::NonRecursive).is_ok());
         self.folders = watched.collect();
         new
     }

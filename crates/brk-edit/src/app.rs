@@ -527,8 +527,9 @@ impl App {
 
     fn show(&mut self, index: usize) {
         self.current = index;
-        // Watching can miss changes.
+        // Watching can miss changes, and ends if the folder is deleted.
         self.check(index);
+        self.watch();
     }
 
     fn check(&mut self, index: usize) {
