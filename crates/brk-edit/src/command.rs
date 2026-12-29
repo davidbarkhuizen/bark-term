@@ -109,6 +109,8 @@ pub enum Command {
     TreeRename,
     TreeMove,
     TreeDelete,
+    TreeCopyPath,
+    TreeCopyRelativePath,
 }
 
 impl Command {
@@ -367,6 +369,18 @@ pub const COMMANDS: &[Entry] = &[
     entry(C::TreeRename, "tree-rename", "Project Tree: Rename", &[]),
     entry(C::TreeMove, "tree-move", "Project Tree: Move", &[]),
     entry(C::TreeDelete, "tree-delete", "Project Tree: Delete", &[]),
+    entry(
+        C::TreeCopyPath,
+        "tree-copy-path",
+        "Project Tree: Copy File Path",
+        &[],
+    ),
+    entry(
+        C::TreeCopyRelativePath,
+        "tree-copy-relative-path",
+        "Project Tree: Copy Relative File Path",
+        &[],
+    ),
     entry(C::Palette, "palette", "Command Palette", &["ctrl+p"]),
     entry(C::NextTab, "next-tab", "Next Tab", &["alt+right"]),
     entry(
