@@ -227,6 +227,16 @@ For 6 with Ollama, the script itself reported a failure twice: it first waited o
 
 **Selecting in the messages.** By script on the same day, with a debug build, real mouse events in tmux and DeepSeek: check 13 passed. A part of the question that went over two rows was pasted in the box as one line, and Copy LLM Dialog, run from the palette, kept the Markdown of the reply. Copying to the desktop was not tried.
 
+**Changing files.** By script on the same day, with `--ask SERVER FOLDER --edits` built from `2a28ad4`, and 20 tasks on a small made-up project: changing, inserting and deleting lines, lines that occur several times, CRLF, tabs, and changes in two files. The limit was 80% right.
+
+| | Ollama, thinking off | DeepSeek |
+|---|---|---|
+| Right | 19 of 20 | 20 of 20 |
+| Every change fitted at the first try | 19 of 20 | 20 of 20 |
+| Steps in all | 45 | 49 |
+
+In the task that went wrong, the text was there twice. The model corrected that after the error, but also added an empty line. Ollama ran without a GPU, and took 42 to 109 seconds for a task when nothing else used it.
+
 Found on the way: single line breaks in replies were shown as spaces. They are now kept.
 
 By hand, on a Wayland desktop, with the release build of `5025401` and DeepSeek: a message of several lines was written with `Alt+Enter` and sent with `Enter`. The reply kept its line breaks, and its thinking was folded. The other checks were not repeated there.

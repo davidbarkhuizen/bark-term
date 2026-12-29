@@ -12,9 +12,10 @@ use std::{env, fs, thread};
 use signal_hook::consts::SIGINT;
 use signal_hook::iterator::Signals;
 use toml::{Table, Value};
+use yoke_core::Rope;
 use yoke_llm::{Call, Ending, Event, Key, Kind, Message, Phase, Request, Server, Stop, Usage};
 use yoke_llm::{Details, ask, details, models};
-use yoke_project::Store;
+use yoke_project::{OpenText, Store};
 use yoke_tui::printable;
 
 use crate::config;
@@ -337,7 +338,7 @@ pub fn private(settings: Option<&Path>, state: Option<&Path>) -> Vec<PathBuf> {
 
 /// Asks each line of the input, as one dialog. This tries a server without the
 /// editor. The model may use tools in the folder, if there is one.
-pub fn ask_each_line(server: &str, project: Option<&Path>) -> io::Result<()> {
+pub fn ask_each_line(server: &str, project: Option<&Path>, edits: bool) -> io::Result<()> {
     let kind = kind(server);
     let kind = kind.ok_or_else(|| io::Error::other("the server must be ollama or deepseek"))?;
     let folder = config::folder().ok_or_else(|| io::Error::other("HOME is not set"))?;
@@ -345,10 +346,11 @@ pub fn ask_each_line(server: &str, project: Option<&Path>) -> io::Result<()> {
     let own = private(Some(&folder), Store::place().as_deref());
     let project = match project {
         Some(path) if !path.is_dir() => return Err(failed("the project must be a folder".into())),
-        Some(path) => Some(Project::new(path, &own, HashMap::new())?),
+        Some(path) => Some(path.canonicalize()?),
         None => None,
     };
-    let project = project.map(Arc::new);
+    // What the model has changed, which is only here.
+    let mut changed: HashMap<PathBuf, Rope> = HashMap::new();
     let start = start(&folder, Some((kind, None))).map_err(failed)?;
     if start.model.is_empty() {
         let names = models(&start.server).map_err(failed)?.into_iter();
@@ -388,7 +390,7 @@ pub fn ask_each_line(server: &str, project: Option<&Path>) -> io::Result<()> {
     let ask = |dialog: &[Message], last| {
         let mut request = start.request(dialog.to_vec());
         if project.is_some() {
-            request.tools = tools::all();
+            request.tools = tools::all(edits);
             request.last = last;
         }
         let events = send.clone();
@@ -448,6 +450,13 @@ pub fn ask_each_line(server: &str, project: Option<&Path>) -> io::Result<()> {
                     outcomes = all.map(|c| Outcome::refused(c, tools::FULL)).collect();
                 }
                 for (call, outcome) in calls.drain(..).zip(outcomes) {
+                    if let Some(change) = outcome.change {
+                        eprintln!("[change in {}:{}]", printable(&change.name), change.line);
+                        for line in &change.shown {
+                            eprintln!("{}", printable(line));
+                        }
+                        changed.insert(change.path, change.text);
+                    }
                     let why = outcome.why.map(|why| format!(" ({why})"));
                     let size = outcome.result.chars().count();
                     let what = if outcome.failed {
@@ -523,13 +532,18 @@ pub fn ask_each_line(server: &str, project: Option<&Path>) -> io::Result<()> {
                     last = steps > tools::STEPS;
                     let cancel = Arc::new(AtomicBool::new(false));
                     doing = Some(Doing::Running(Arc::clone(&cancel)));
-                    let (send, calls, project) = (send.clone(), calls.clone(), project.clone());
+                    let (send, calls) = (send.clone(), calls.clone());
+                    let project = match &project {
+                        Some(path) if !last => Some(Project::new(path, &own, open(&changed))?),
+                        _ => None,
+                    };
                     thread::spawn(move || {
-                        let run = |call: &Call| match &project {
-                            Some(project) if !last => project.run(call, &cancel),
-                            _ => Outcome::refused(call, tools::NO_MORE),
+                        let refused = |call: &Call| Outcome::refused(call, tools::NO_MORE);
+                        let outcomes = match project {
+                            Some(project) if edits => project.with_edits().run(&calls, &cancel),
+                            Some(project) => project.run(&calls, &cancel),
+                            None => calls.iter().map(refused).collect(),
                         };
-                        let outcomes = calls.iter().map(run).collect();
                         let _ = send.send(Next::Results(number, outcomes));
                     });
                     continue;
@@ -558,6 +572,20 @@ pub fn ask_each_line(server: &str, project: Option<&Path>) -> io::Result<()> {
         return Err(io::Error::other("not every question was answered"));
     }
     Ok(())
+}
+
+/// As if they were open in the editor.
+fn open(texts: &HashMap<PathBuf, Rope>) -> HashMap<PathBuf, OpenText> {
+    let open = |(path, text): (&PathBuf, &Rope)| {
+        let text = OpenText {
+            text: text.clone(),
+            id: 0,
+            version: 0,
+            lossy: false,
+        };
+        (path.clone(), text)
+    };
+    texts.iter().map(open).collect()
 }
 
 /// Text from a model, made safe for the terminal.

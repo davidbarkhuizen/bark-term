@@ -199,7 +199,7 @@ impl App {
         };
         let mut request = running.start.request(messages);
         if offered.is_some_and(|tools| tools != Tools::Off) {
-            request.tools = tools::all();
+            request.tools = tools::all(false);
             request.last = running.last;
         }
         running.number = number;
@@ -257,7 +257,7 @@ impl App {
         thread::spawn(move || {
             let project = root.and_then(|root| Project::new(&root, &private, open).ok());
             let outcomes = match project {
-                Some(project) => calls.iter().map(|c| project.run(c, &cancel)).collect(),
+                Some(project) => project.run(&calls, &cancel),
                 None => refused(&calls, "there is no project open"),
             };
             let update = Update::Results(number, outcomes);
