@@ -65,7 +65,7 @@ KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse a
 - **Thinking** is shown while it arrives. Once the answer begins, one row gives its length. The text stays in the dialog's file.
 - **Scrolling.** The messages stay at the end while a reply arrives, unless the user has scrolled up. Scrolling to the end takes them along again.
 - **Message box.** At least 3 rows, and as many as the text needs up to a third of the tab.
-- **Keys.** `F9` takes the messages as one more stop after the box, where the preview is in other tabs. There, the movement keys scroll, and `Tab` and `Enter` choose and open links, as in the preview. `Esc` in a dialog does the first that applies: close a prompt, stop the reply, return to the box, return to one cursor. Today `Esc` in a panel returns to the editor before anything else, so stopping must be tried first.
+- **Keys.** `F9` takes the messages as one more stop after the box, where the preview is in other tabs. There, the movement keys scroll, and `Tab` and `Enter` choose and open links, as in the preview. Anything typed or pasted there goes to the box, and so does the keyboard. `Esc` in a dialog does the first that applies: close a prompt, stop the reply, return to the box, return to one cursor. Today `Esc` in a panel returns to the editor before anything else, so stopping must be tried first.
 - **Title.** The first words of the first message.
 - **One at a time.** While a reply is arriving, sending does nothing except say so. Two requests would cost twice.
 

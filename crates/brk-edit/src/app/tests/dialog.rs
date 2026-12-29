@@ -307,3 +307,35 @@ fn mistakes_in_the_settings_can_be_corrected() {
     run.shows("cannot reach Ollama at http://127.0.0.1:1");
     assert_eq!(run.text(), "a");
 }
+
+#[test]
+fn typing_in_the_messages_goes_to_the_box() {
+    let (mut run, _asked) = dialog();
+    run.screen();
+    let click = |run: &mut Run| {
+        run.event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 5,
+            row: 4,
+            modifiers: KeyModifiers::NONE,
+        }));
+        assert_eq!(run.app.focus, Focus::Preview);
+    };
+    click(&mut run);
+    run.typed("a b");
+    click(&mut run);
+    run.event(Event::Paste(" c".into()));
+    click(&mut run);
+    run.press("backspace");
+    assert_eq!(run.text(), "a b ");
+    assert_eq!(run.app.focus, Focus::Editor);
+    // Keys that mean something in the messages keep their meaning.
+    click(&mut run);
+    for key in ["up", "tab", "enter"] {
+        run.press(key);
+    }
+    assert_eq!(
+        (run.text().as_str(), run.app.focus),
+        ("a b ", Focus::Preview)
+    );
+}

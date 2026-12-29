@@ -398,6 +398,17 @@ impl App {
         dialog.is_some_and(|dialog| dialog.running.is_some())
     }
 
+    /// Goes from the messages of a dialog to its box, which is in sight, so
+    /// that nothing typed is lost. Returns false anywhere else.
+    pub(super) fn leave_messages(&mut self) -> bool {
+        let leaves = self.focus == Focus::Preview && self.document().dialog.is_some();
+        if leaves {
+            self.focus = Focus::Editor;
+            self.document().follow = true;
+        }
+        leaves
+    }
+
     pub(super) fn add_line(&mut self) {
         if self.document().dialog.is_some() {
             self.document().follow = true;

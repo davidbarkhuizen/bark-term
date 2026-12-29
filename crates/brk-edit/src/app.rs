@@ -1525,6 +1525,18 @@ impl App {
             }
             _ => false,
         };
+        let types = match command {
+            Some(command) => command.changes_text(),
+            None => typed.is_some(),
+        };
+        if !used && types && self.leave_messages() {
+            match (command, typed) {
+                (Some(command), _) => self.run_command(command),
+                (None, Some(c)) => self.document().buffer.insert(&c.to_string()),
+                (None, None) => {}
+            }
+            return;
+        }
         // Anything meant for the text would be done out of sight.
         if let Some(command) = command
             && !used
@@ -1799,6 +1811,7 @@ impl App {
                 self.field_changed();
             }
             None => {
+                self.leave_messages();
                 if self.focus != Focus::Editor || !self.may_edit() {
                     return;
                 }
