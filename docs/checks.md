@@ -66,7 +66,7 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | CONF-9 | `a_changed_settings_file_reaches_every_editor`, `a_read_from_before_a_change_does_not_undo_it` | |
 | KEY-1 | `everything_at_once`, `every_default_key_is_checked` | 7 |
 | KEY-2 | `names_and_default_keys_are_unique` | |
-| KEY-3 | `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs`, `the_mouse_uses_the_tree_and_the_results`, `the_move_command_asks_for_a_folder` | |
+| KEY-3 | `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs`, `the_mouse_uses_the_tree_and_the_results`, `the_move_command_asks_for_a_folder`, `pieces_are_never_typed` | |
 | SSH-1 | | 8 |
 | SSH-2 | `shortcuts_in_pieces_never_type_text`, `whole_and_split_input_mean_the_same`, `alt_and_the_start_of_a_sequence_is_a_key`, `alt_and_a_letter_never_silences_the_keyboard` | |
 | SSH-3 | `losing_the_terminal_keeps_the_text` | |
