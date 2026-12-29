@@ -305,6 +305,30 @@ fn changes_by_other_programs_are_noticed() {
 }
 
 #[test]
+fn a_folder_that_returns_is_watched_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let gen_folder = folder.path().join("gen");
+    let write = |text: &str| {
+        fs::create_dir_all(&gen_folder).unwrap();
+        fs::write(gen_folder.join("b"), text).unwrap();
+    };
+    fs::write(folder.path().join("a"), "a").unwrap();
+    write("one");
+    let mut run = start_at(folder.path(), &["a", "gen/b"]);
+    run.until("both", |app| app.documents.len() == 2);
+    fs::remove_dir_all(&gen_folder).unwrap();
+    run.until("deletion", |app| app.documents[1].gone);
+    write("second");
+    run.press("alt+left");
+    run.press("alt+right");
+    run.until("reload", |app| app.notice.contains("reloaded"));
+    run.app.notice.clear();
+    write("the third");
+    run.until("second reload", |app| app.notice.contains("reloaded"));
+    assert_eq!(run.text(), "the third");
+}
+
+#[test]
 fn a_deleted_file_keeps_its_buffer() {
     let mut run = start(&[("a", "text")], &["a"]);
     fs::remove_file(run.path("a")).unwrap();
