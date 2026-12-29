@@ -99,19 +99,19 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 
 ## Quality targets
 
-Measured with `tools/measure.py` on 29 December 2026, with the release build of `5025401` and soft wrap on, on the reference machine described in [the M0 results](m0-results.md).
+Measured with `tools/measure.py` on 29 December 2026, with the release build of `4d26515` and soft wrap on, on the reference machine described in [the M0 results](m0-results.md).
 
 | Measure | Target | Result |
 |---|---|---|
 | Start to an editable screen | 50 ms | 9 ms |
-| Key press to screen update, 95th percentile, 10 MB file | 16 ms | 2.5 ms |
-| Open a 10 MB file | 200 ms | 69 ms |
-| Memory with one small file | 50 MB | 7 MB |
+| Key press to screen update, 95th percentile, 10 MB file | 16 ms | 2.6 ms typing, 3.3 ms moving |
+| Open a 10 MB file | 200 ms | 65 ms |
+| Memory with one small file | 50 MB | 8 MB |
 | Memory just after opening a 100 MB file | under 300 MB | 123 MB, with a peak of 223 MB |
-| Typing in a 10 MB line | exempt | 4.6 ms, 95th percentile |
+| Typing in a 10 MB line | exempt | 4.8 ms, 95th percentile |
 | Search a project of 10,000 files, 95 MB | 500 ms | about 40 ms |
 | Processor use when idle | about 0% | 0.0% |
-| Program size | 10 MB | 8.7 MB, of which about 2.5 MB is for dialogs with language models |
+| Program size | 10 MB | 9.0 MB. It was 8.7 MB at `5025401`, before tools and selecting in dialogs |
 
 ## Checks by hand
 
