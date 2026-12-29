@@ -2264,6 +2264,72 @@ fn saving_settings_or_an_unused_theme_says_what_happened() {
 }
 
 #[test]
+fn change_theme_applies_and_keeps_a_valid_theme() {
+    let mut run = with_settings("theme = 'light' # why\n");
+    fs::create_dir(run.path("config/themes")).unwrap();
+    for (name, text) in [
+        ("mine", "[code]\ncomment = 'red'"),
+        ("bad", "x"),
+        ("dark", ""),
+    ] {
+        fs::write(run.path(&format!("config/themes/{name}.toml")), text).unwrap();
+    }
+    run.app.run_command(Command::ChangeTheme);
+    run.until("list", |app| app.prompt.is_some());
+    let Some(Prompt::List(list)) = &run.app.prompt else {
+        panic!("no list");
+    };
+    let names: Vec<_> = list
+        .matching()
+        .iter()
+        .map(|i| (i.title.as_str(), i.note.as_str()))
+        .collect();
+    let expected = [
+        ("terminal", ""),
+        ("dark", ""),
+        ("light", "in the settings"),
+        ("bad", ""),
+        ("mine", ""),
+    ];
+    assert_eq!(names, expected);
+    run.press("esc");
+    // What is typed before the list is there goes into the list.
+    run.app.run_command(Command::ChangeTheme);
+    run.typed("mi");
+    run.until("list", |app| app.prompt.is_some());
+    run.press("enter");
+    run.until("mine", |app| app.notice == "theme: mine");
+    run.written();
+    assert_eq!(run.file(SETTINGS), "theme = \"mine\" # why\n");
+    assert_eq!(comments(&run.app), Some(Color::Red));
+    assert_eq!(run.text(), "");
+
+    // Neither an invalid one nor Escape changes anything.
+    run.app.run_command(Command::ChangeTheme);
+    run.typed("bad");
+    run.press("enter");
+    run.until("bad", |app| {
+        app.notice.starts_with("theme \"bad\" not applied")
+    });
+    run.app.run_command(Command::ChangeTheme);
+    run.press("esc");
+    run.typed("a");
+    run.until("nothing", |app| app.wait.is_none() && app.prompt.is_none());
+    assert_eq!(
+        (run.text().as_str(), run.app.settings.theme.as_str()),
+        ("a", "mine")
+    );
+    assert_eq!(run.file(SETTINGS), "theme = \"mine\" # why\n");
+
+    run.app.run_command(Command::ChangeTheme);
+    run.typed("dark");
+    run.press("enter");
+    run.until("dark", |app| app.theme == Theme::DARK);
+    run.written();
+    assert_eq!(run.file(SETTINGS), "theme = \"dark\" # why\n");
+}
+
+#[test]
 fn a_theme_that_is_found_late_is_dropped() {
     let mut run = start(&[], &[]);
     fs::create_dir_all(run.path("config/themes")).unwrap();

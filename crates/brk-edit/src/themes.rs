@@ -1,5 +1,6 @@
 //! The user's own themes: files that change parts of a built-in theme.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use brk_edit_tui::ratatui::style::{Color, Modifier, Style};
@@ -48,6 +49,17 @@ pub fn is_name(name: &str) -> bool {
 pub fn name_of(file: &Path) -> Option<&str> {
     let name = file.file_name()?.to_str()?.strip_suffix(".toml")?;
     is_name(name).then_some(name)
+}
+
+/// The names of the themes in a folder, except those that built-in ones hide.
+pub fn list(folder: &Path) -> Vec<String> {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut names: Vec<_> = entries
+        .filter_map(|entry| Some(name_of(&entry.path())?.to_owned()))
+        .filter(|name| Theme::named(name).is_none())
+        .collect();
+    names.sort();
+    names
 }
 
 /// A theme, and the file it comes from unless it is built in.
@@ -183,7 +195,7 @@ pub fn template() -> String {
     let mut theme = Theme::DARK;
     let mut text = String::from(
         "\
-# A theme for brk-edit. To use it, choose it as the theme in the settings.
+# A theme for brk-edit. To use it, save it, then run Change Theme.
 # Everything not listed here comes from this built-in theme.
 base = \"dark\"
 

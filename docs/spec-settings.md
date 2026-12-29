@@ -1,6 +1,6 @@
 # Settings file and themes
 
-Agreed on 29 December 2026, for release 0.1, and built in part: section 11 says what is done. "Today" means the code at `a9c349c`. As each part is built, its requirements move to section 4.7 of [the v0.1 specification](spec-v0.1.md); this document keeps the details and the reasons.
+Agreed on 29 December 2026, for release 0.1, and built. "Today" means the code at `a9c349c`. As each part is built, its requirements move to section 4.7 of [the v0.1 specification](spec-v0.1.md); this document keeps the details and the reasons.
 
 ## 1. Summary
 
@@ -234,4 +234,4 @@ Three pull requests, each useful alone:
 
 1. The settings file: soft wrap on by default, creating the file, keeping changes, applying changes made elsewhere, and the gap in section 4. **Built.**
 2. Theme files. **Built.**
-3. Change Theme.
+3. Change Theme. **Built.**

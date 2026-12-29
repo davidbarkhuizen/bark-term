@@ -233,10 +233,11 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 | CONF-4 | If there is no settings file when the editor starts, it creates one that sets every setting to its default |
 | CONF-5 | A setting changed by a command in the app is also changed in the settings file. Nothing else in the file changes |
 | CONF-6 | A theme file overrides selected colours of a built-in theme |
+| CONF-7 | A command chooses the theme |
 | CONF-8 | Soft wrap is on by default |
 | CONF-9 | When the settings file changes on disk, every running editor applies it at once |
 
-[The settings specification](spec-settings.md) has the details, and the requirement that is not built yet (CONF-7).
+[The settings specification](spec-settings.md) has the details.
 
 ### 4.8 Keyboard and mouse
 

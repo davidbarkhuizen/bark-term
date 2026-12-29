@@ -101,6 +101,7 @@ enum Wait {
     Paste(Instant),
     Open(u64),
     Restore,
+    Themes,
 }
 
 /// Documents being saved, closed or both, one after another.
@@ -682,6 +683,13 @@ impl App {
                 name,
                 found,
             } => self.theme_found(request, name, found),
+            Done::Themes(names) => {
+                // The user may have stopped waiting for them.
+                if matches!(self.wait, Some(Wait::Themes)) {
+                    self.wait = None;
+                    self.choose_theme(names);
+                }
+            }
             Done::Settings(read) => self.settings_read(read),
             Done::SettingChanged { notice, result } => self.setting_changed(&notice, result),
             Done::Changed(paths) => {
@@ -1232,6 +1240,11 @@ impl App {
         }
         // Escape stops waiting for a slow disk.
         let escape = matches!(&event, Event::Key(key) if key.code == KeyCode::Esc);
+        if escape && matches!(self.wait, Some(Wait::Themes)) {
+            self.wait = None;
+            self.held.clear();
+            return;
+        }
         if escape && matches!(self.wait, Some(Wait::Open(_))) {
             self.wait = None;
             self.held.clear();
@@ -1572,6 +1585,10 @@ impl App {
                 #[cfg(debug_assertions)]
                 assert!(env::var_os("BRK_EDIT_TEST_PANIC").is_none(), "test panic");
                 self.redraw = true;
+            }
+            Command::ChangeTheme => {
+                self.send(Job::ListThemes(self.files.themes.clone()));
+                self.wait = Some(Wait::Themes);
             }
             Command::Settings => self.open_config(self.files.settings.clone()),
             Command::Keys => self.open_config(self.files.keys.clone()),
@@ -1936,6 +1953,9 @@ impl App {
                     flow.discarded.push(id);
                 }
                 self.advance();
+            }
+            Action::Theme(name) => {
+                self.ask_for_theme(name, settings::Why::Chosen);
             }
             Action::Restore(id, copy) => {
                 self.send(Job::Claim { id, copy });

@@ -3,11 +3,12 @@
 use std::path::{Path, absolute};
 use std::time::Instant;
 
-use brk_edit_tui::Theme;
+use brk_edit_tui::{THEMES, Theme, printable};
 
 use super::{App, CHECK_AFTER, is_file};
 use crate::config::{self, Settings};
 use crate::disk::{Change, Job};
+use crate::prompt::{Action, Item, List, Prompt};
 use crate::themes::{self, Found};
 
 /// Why a theme was asked for.
@@ -15,6 +16,8 @@ use crate::themes::{self, Found};
 pub enum Why {
     /// The settings were saved in a tab.
     Saved,
+    /// Change Theme, which keeps it in the settings if it is valid.
+    Chosen,
     /// A file has changed.
     Followed,
 }
@@ -156,14 +159,30 @@ impl App {
     /// Applies the theme that the settings name. Only a built-in one needs no
     /// disk, and is in use when this returns true.
     pub(super) fn use_theme(&mut self, why: Why) -> bool {
-        let name = self.settings.theme.clone();
+        self.ask_for_theme(self.settings.theme.clone(), why)
+    }
+
+    pub(super) fn ask_for_theme(&mut self, name: String, why: Why) -> bool {
+        let chosen = self.theme_asked.as_ref();
+        let chosen = chosen.is_some_and(|asked| asked.why == Why::Chosen);
+        // What the user has just chosen comes first.
+        let later = chosen && why == Why::Followed;
         if let Some(theme) = Theme::named(&name) {
             self.theme = theme;
             self.theme_file = None;
             self.theme_error = None;
-            self.theme_asked = None;
+            if !later {
+                self.theme_asked = None;
+            }
             self.watch();
+            if why == Why::Chosen {
+                self.keep_theme(name);
+            }
             return true;
+        }
+        if later {
+            self.theme_due = Some(Instant::now() + CHECK_AFTER);
+            return false;
         }
         self.last_id += 1;
         let request = self.last_id;
@@ -174,6 +193,30 @@ impl App {
             name,
         });
         false
+    }
+
+    /// Makes a theme that is in use the one that the settings name.
+    fn keep_theme(&mut self, name: String) {
+        let value = toml::Value::from(name.as_str()).to_string();
+        let notice = format!("theme: {name}");
+        self.settings.theme = name;
+        self.change_setting("theme", value, notice);
+    }
+
+    /// Offers the built-in themes and then the user's own.
+    pub(super) fn choose_theme(&mut self, own: Vec<String>) {
+        let built_in = THEMES.iter().map(|(name, _)| (*name).to_owned());
+        let item = |name: String| Item {
+            title: printable(&name),
+            note: if name == self.settings.theme {
+                "in the settings".into()
+            } else {
+                String::new()
+            },
+            action: Action::Theme(name),
+        };
+        let items = built_in.chain(own).map(item).collect();
+        self.prompt = Some(Prompt::List(List::new("Theme", items)));
     }
 
     /// Reads the theme file again if it is time to.
@@ -191,6 +234,12 @@ impl App {
         let asked = self.theme_asked.take_if(|asked| asked.request == request);
         // Another has been asked for since.
         let Some(asked) = asked else { return };
+        if asked.why == Why::Chosen
+            && let Err(error) = &found.theme
+        {
+            self.notice = theme_notice(&name, error);
+            return;
+        }
         if self.theme_file != found.file {
             self.theme_file = found.file;
             self.watch();
@@ -201,6 +250,7 @@ impl App {
             self.theme = *theme;
         }
         match (&self.theme_error, asked.why) {
+            (None, Why::Chosen) => self.keep_theme(name),
             (None, Why::Saved) => self.notice = "saved and applied".into(),
             (None, Why::Followed) => {
                 if self.theme != before.0 && self.notice.is_empty() {
@@ -212,7 +262,7 @@ impl App {
             }
             // It was said already.
             (error, Why::Followed) if *error == before.1 => {}
-            (Some(error), Why::Followed) => self.notice = theme_notice(&name, error),
+            (Some(error), _) => self.notice = theme_notice(&name, error),
         }
     }
 
