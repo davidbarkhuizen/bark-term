@@ -88,14 +88,16 @@ The row at the top names the server and the model. It says `remote` if messages 
 
 Dialogs are kept as you go, in `~/.local/state/brk-edit/dialogs/`, readable only by you. **Open LLM Dialog** in the palette lists them, those of the current project first. A dialog goes on with the server and model that it had. **Clear LLM Dialog Logs** deletes them all, after asking, except those that are open.
 
-Settings are in `~/.config/brk-edit/llm.toml`. Without that file, new dialogs use DeepSeek.
+The top row also shows how much of the model's context the dialog fills, and says when it is nearly full. **Change LLM Server**, **Change LLM Model** and **Change LLM Thinking** in the palette are for the dialog in front. The new server gets the whole dialog with the next message.
+
+**Open LLM Settings** opens `~/.config/brk-edit/llm.toml`, which says what new dialogs start with. It begins as a template that explains each setting. Without that file, they use DeepSeek.
 
 ```toml
 server = "ollama"      # or "deepseek"
 
 [ollama]
 address = "http://localhost:11434"
-model = "qwen3.6:35b-a3b"
+model = "qwen3.6:35b-a3b"  # leave out to choose from a list
 think = "off"          # or "on", or a level that the model has
 # num-ctx = 32768      # the size of the context, in tokens
 

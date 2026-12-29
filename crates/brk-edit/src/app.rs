@@ -37,7 +37,7 @@ use crate::disk::{self, Done, Id, Job, Keep, Opened, Save, Watched};
 use crate::document::Document;
 use crate::draw::{Places, Scene, draw};
 use crate::prompt::{Action, FindBar, Item, List, PathField, Prompt, parse_line};
-use crate::themes;
+use crate::{llm, themes};
 pub use dialog::Dialog;
 use find::{Edits, Find, Key as FindKey};
 pub use preview::{Page, Preview, split};
@@ -111,6 +111,7 @@ enum Wait {
     Restore,
     Themes,
     Dialogs,
+    Models,
 }
 
 /// Documents being saved, closed or both, one after another.
@@ -789,6 +790,8 @@ impl App {
             Some(self.settings.file())
         } else if Some(&path) == self.files.keys.as_ref() {
             Some(config::keys_template())
+        } else if is_file(&self.files.llm, &path) {
+            Some(llm::TEMPLATE.to_owned())
         } else if self.theme_at(&path).is_some() {
             Some(themes::template())
         } else {
@@ -1200,6 +1203,8 @@ impl App {
             result
         } else if is_file(&self.files.keys, path) {
             config::parse_keys(&text()).map(|keys| self.keys = keys)
+        } else if is_file(&self.files.llm, path) {
+            llm::check(&text()).map(|()| self.llm_settings_saved())
         } else if let Some(name) = self.theme_at(path) {
             match self.theme_saved(&name, &text()) {
                 Some(result) => result,
@@ -1314,7 +1319,7 @@ impl App {
         }
         // Escape stops waiting for a slow disk.
         let escape = matches!(&event, Event::Key(key) if key.code == KeyCode::Esc);
-        if escape && matches!(self.wait, Some(Wait::Themes | Wait::Dialogs)) {
+        if escape && matches!(self.wait, Some(Wait::Themes | Wait::Dialogs | Wait::Models)) {
             self.wait = None;
             self.held.clear();
             return;
@@ -1627,6 +1632,10 @@ impl App {
             Command::Newline if in_dialog => self.send_message(),
             Command::AddLine => self.add_line(),
             Command::StopReply => self.stop_reply(),
+            Command::ChangeServer => self.change_server(),
+            Command::ChangeModel => self.change_model(),
+            Command::ChangeThinking => self.change_thinking(),
+            Command::LlmSettings => self.open_config(self.files.llm.clone()),
             Command::Cancel if self.is_replying() => self.stop_reply(),
             Command::New => {
                 self.add_untitled(Rope::new());
@@ -2106,6 +2115,9 @@ impl App {
                 self.advance();
             }
             Action::OpenDialog(file) => self.open_dialog(file),
+            Action::LlmServer(kind) => self.use_server(kind),
+            Action::LlmModel(model) => self.use_model(model),
+            Action::LlmThinking(think) => self.use_thinking(think),
             Action::ClearDialogs => {
                 self.keep_dialogs(dialogs::Job::Clear);
             }

@@ -72,7 +72,16 @@ fn serve(mut stream: TcpStream, asked: &Sender<Asked>) {
     reader.read_exact(&mut body).unwrap();
     write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
     if first.starts_with("GET /api/tags") {
-        write!(stream, "{{\"models\":[{{\"name\":\"small:latest\"}}]}}").unwrap();
+        let models = r#"{"models":[{"name":"small:latest"},{"name":"big","remote_model":"b"}]}"#;
+        write!(stream, "{models}").unwrap();
+    } else if first.starts_with("POST /api/show") {
+        let big = String::from_utf8(body).unwrap().contains("big");
+        let details = if big {
+            r#"{"thinking":{"values":["low","high"]},"serving_context_length":8}"#
+        } else {
+            r#"{"thinking":{"values":[false,true]}}"#
+        };
+        write!(stream, "{details}").unwrap();
     } else if first.starts_with("POST /api/chat") {
         let body = String::from_utf8(body).unwrap();
         asked.send(Asked { body, stream }).unwrap();
@@ -143,7 +152,7 @@ fn a_dialog_goes_on() {
     let screen = run.shows("more");
     assert!(screen[0].ends_with(" dialog: one two"), "{screen:#?}");
     assert!(screen[1].contains("  replying 0:0"));
-    assert!(screen[1].starts_with(" Ollama at http://127.0.0.1:"));
+    assert!(screen[1].starts_with(" Ollama at 127.0.0.1:"));
     assert!(!screen[1].contains("remote") && !screen[1].contains("not kept"));
     let expected = ["thinking: 10 characters", "Heading", "", "more"];
     assert_eq!(screen[3..7], expected, "{screen:#?}");
@@ -468,4 +477,95 @@ fn a_dialog_that_cannot_be_kept_says_so() {
     assert!(run.app.notice.contains("not being kept"));
     next(&asked).end();
     run.header("7 tokens");
+}
+
+#[test]
+fn the_model_and_its_thinking_can_be_changed() {
+    let (mut run, asked) = dialog();
+    run.until("details", |app| {
+        let dialog = app.documents[0].dialog.as_ref().unwrap();
+        !dialog.header().contains("remote")
+    });
+    run.app.run_command(Command::ChangeThinking);
+    assert_eq!(run.listed(), ["default", "off", "on"]);
+    run.typed("on");
+    run.press("enter");
+    run.header("small  think: on");
+    run.exchange(&asked, "one", "first");
+    run.files(Command::ChangeModel);
+    assert_eq!(run.listed(), ["small:latest", "big"]);
+    run.typed("big");
+    run.press("enter");
+    // It does not know that level, and runs elsewhere.
+    run.header("(remote)  7 of 8 (nearly full)  big  think: default");
+    run.app.run_command(Command::ChangeThinking);
+    assert_eq!(run.listed(), ["default", "low", "high"]);
+    run.typed("high");
+    run.press("enter");
+    run.typed("two");
+    run.press("enter");
+    let second = next(&asked);
+    assert!(second.body.contains("\"big\"") && second.body.contains("\"think\":\"high\""));
+    assert!(second.body.contains("first"));
+    second.end();
+    run.until("full", |app| app.notice.contains("nearly full"));
+}
+
+#[test]
+fn without_a_model_sending_asks_for_one() {
+    let (mut run, asked) = dialog();
+    let path = run.path("config/llm.toml");
+    let text = run.file("config/llm.toml");
+    fs::write(&path, text.replace("model = \"small\"\n", "")).unwrap();
+    run.press("f4");
+    run.header("no model: use Change LLM Model");
+    run.typed("one");
+    run.press("enter");
+    run.until("models", |app| app.prompt.is_some());
+    run.press("enter");
+    run.header("small:latest  think: default");
+    assert_eq!(run.text(), "one");
+    run.press("enter");
+    assert!(next(&asked).body.contains("small:latest"));
+}
+
+#[test]
+fn the_server_can_be_changed() {
+    let (mut run, _asked) = dialog();
+    run.app.run_command(Command::ChangeServer);
+    assert_eq!(run.listed(), ["DeepSeek", "Ollama"]);
+    run.press("enter");
+    // Without a key, nothing is sent there.
+    run.header("there is no DeepSeek key");
+    run.app.run_command(Command::ChangeModel);
+    assert!(!run.app.notice.is_empty() && run.app.wait.is_none());
+    run.app.run_command(Command::ChangeServer);
+    run.typed("oll");
+    run.press("enter");
+    run.header("small  think: default");
+}
+
+#[test]
+fn the_settings_begin_as_a_template_and_apply_when_saved() {
+    let mut run = start(&[], &[]);
+    run.app.run_command(Command::LlmSettings);
+    run.until("open", |app| app.documents[0].path.is_some());
+    assert_eq!(run.text(), llm::TEMPLATE);
+    run.press("f4");
+    run.header("there is no DeepSeek key");
+    run.press("alt+left");
+    let id = run.app.document().id;
+    run.app.documents[run.app.current].buffer.select_all();
+    run.event(Event::Paste("server = 'other'".into()));
+    run.press("ctrl+s");
+    run.until("refused", |app| app.notice.contains("not applied: server"));
+    assert_eq!(run.app.document().id, id);
+    run.app.documents[run.app.current].buffer.select_all();
+    let text = "server = 'ollama'\n[ollama]\naddress = 'http://127.0.0.1:1'\nmodel = 'm'";
+    run.event(Event::Paste(text.into()));
+    run.press("ctrl+s");
+    run.until("applied", |app| app.notice == "saved and applied");
+    // The dialog that had not begun uses them.
+    run.press("alt+right");
+    run.header("Ollama at 127.0.0.1:1 (remote?)  m");
 }

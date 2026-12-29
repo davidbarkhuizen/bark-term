@@ -162,7 +162,8 @@ Each request has an `Agent` of its own, as shutting one down is final.
 | Token counts | `prompt_eval_count`, `eval_count` in the last object | `usage` in the last chunk, asked for with `stream_options.include_usage` |
 | The end | `done: true` | `finish_reason`, then `[DONE]` |
 | Models | `GET /api/tags` | `GET /models` |
-| Size of the context | `GET /api/ps`, once loaded | `context_window` in `GET /models` |
+| Size of the context | `num-ctx` in `llm.toml`, or `serving_context_length` from `POST /api/show` | `context_window` in `GET /models` |
+| Levels of thinking | `thinking.values` from `POST /api/show` | `effort.supported_levels` in `GET /models`, and off |
 
 The facts are from the documentation of [DeepSeek](https://api-docs.deepseek.com) and [Ollama](https://docs.ollama.com) on 29 December 2026. Its models are `deepseek-flash` and `deepseek-v4-pro`, both with a context of 1,048,576 tokens. Model names, prices and limits change, so none is written into the program except the default model.
 
@@ -193,7 +194,7 @@ Stopping closes the connection. DeepSeek's documentation does not say whether it
 
 Nothing is tried again by itself: with DeepSeek, that would cost money unseen.
 
-**Context.** The header shows the tokens used by the last request and reply, against the size of the context. From 80% it is marked, and the status bar says that a new dialog may be needed. When Ollama's context is full it drops the oldest messages and says nothing.
+**Context.** The header shows the tokens used by the last request and reply, against the size of the context. From 80% it says `nearly full`, and the status bar says that a new dialog may be needed. When Ollama's context is full it drops the oldest messages and says nothing.
 
 **Safety of requests**
 
@@ -209,7 +210,7 @@ Nothing is tried again by itself: with DeepSeek, that would cost money unseen.
 
 ## 6. Settings
 
-A new file, `~/.config/brk-edit/llm.toml`, made by the first Open LLM Settings or New LLM Dialog. `settings.toml` is not used, for two reasons: an older brk-edit refuses a file with a setting it does not know, and the code that changes one setting adds a new one after the last value, which would be inside a table.
+A new file, `~/.config/brk-edit/llm.toml`, which Open LLM Settings offers as a template until it is saved. `settings.toml` is not used, for two reasons: an older brk-edit refuses a file with a setting it does not know, and the code that changes one setting adds a new one after the last value, which would be inside a table.
 
 ```toml
 # The server for new dialogs.
@@ -230,8 +231,9 @@ model = ""
 # num-ctx = 32768
 ```
 
-- A change made in the header is for that dialog only. The file sets what new dialogs start with.
-- The file is read again when a dialog is opened or started, not watched.
+- A change made with the commands is for that dialog only. The file sets what new dialogs start with.
+- The file is read when a dialog is opened or started, and not watched. Saving it in brk-edit also applies it to dialogs that have not begun.
+- A new model that does not have the level of thinking in use gets its own default.
 - An error in it is shown in the header, and stops new messages, not the editor. The next try to send reads the file again.
 
 **The key** is read from the environment variable `DEEPSEEK_API_KEY` or, failing that, from the file `~/.config/brk-edit/deepseek.key`. It is not a setting, as people publish their settings. If other users can read the key file, brk-edit refuses it and says how to fix it. If there is no key, the message says both ways to give one.

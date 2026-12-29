@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::{From, Kind, Model, Phase, Request, Usage};
+use crate::{Details, From, Kind, Model, Phase, Request, Usage};
 
 /// Something in one line of a reply.
 #[derive(Debug, PartialEq, Eq)]
@@ -150,12 +150,10 @@ pub fn models(kind: Kind, answer: &Value) -> Vec<Model> {
             Kind::Ollama => Model {
                 name: value["name"].as_str()?.to_owned(),
                 remote: given("remote_host") || given("remote_model"),
-                context: None,
             },
             Kind::DeepSeek => Model {
                 name: value["id"].as_str()?.to_owned(),
                 remote: true,
-                context: value["context_window"].as_u64(),
             },
         })
     };
@@ -164,6 +162,47 @@ pub fn models(kind: Kind, answer: &Value) -> Vec<Model> {
         .flatten()
         .filter_map(model)
         .collect()
+}
+
+pub fn deepseek_details(models: &Value, model: &str) -> Details {
+    let mut all = models["data"].as_array().into_iter().flatten();
+    let found = all.find(|value| value["id"] == model);
+    let levels = found.and_then(|m| m["effort"]["supported_levels"].as_array());
+    let levels = levels.into_iter().flatten().filter_map(Value::as_str);
+    let mut think: Vec<String> = levels.map(str::to_owned).collect();
+    if !think.is_empty() {
+        think.insert(0, "off".into());
+    }
+    Details {
+        remote: Some(true),
+        context: found.and_then(|m| m["context_window"].as_u64()),
+        think,
+    }
+}
+
+/// Whether the model is remote is not part of the answer.
+pub fn ollama_details(shown: &Value) -> Details {
+    let level = |value: &Value| match value {
+        Value::Bool(true) => Some("on".to_owned()),
+        Value::Bool(false) => Some("off".to_owned()),
+        value => value.as_str().map(str::to_owned),
+    };
+    let think: Vec<_> = match shown["thinking"]["values"].as_array() {
+        Some(values) => values.iter().filter_map(level).collect(),
+        // Older servers only say that it can think.
+        None => {
+            let able = shown["capabilities"].as_array();
+            let able = able.is_some_and(|all| all.iter().any(|c| c == "thinking"));
+            let both = ["off", "on"].map(str::to_owned);
+            both.into_iter().filter(|_| able).collect()
+        }
+    };
+    Details {
+        remote: None,
+        context: shown["serving_context_length"].as_u64(),
+        // A single one is no choice.
+        think: if think.len() > 1 { think } else { Vec::new() },
+    }
 }
 
 /// What Ollama is doing, from its list of loaded models.

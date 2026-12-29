@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use brk_edit_core::{Buffer, Motion, Rope};
+use brk_edit_llm::{Details, Kind, Model, models};
 use brk_edit_llm::{Ending, Event, From, Message, Phase, Stop, Usage, ask};
 use brk_edit_tui::ratatui::layout::Rect;
 use brk_edit_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, start_dialog};
@@ -17,7 +18,7 @@ use super::{App, Focus, Message as AppMessage, Wait, age, shown};
 use crate::dialogs::{Done, End, Entry, Exchange, Job};
 use crate::disk::Id;
 use crate::document::Document;
-use crate::llm::{self, Start};
+use crate::llm::{self, Start, Want};
 use crate::prompt::{Action, Item, List, Prompt};
 
 /// The most characters of the first message in the title.
@@ -31,9 +32,10 @@ const BOX: u16 = 3;
 
 /// Something for a dialog from another thread.
 pub enum Update {
-    Ready(Result<Start, String>),
-    /// Whether the model runs outside the user's network.
-    Remote(bool),
+    /// These three answer the question with this number.
+    Ready(u64, Result<Start, String>),
+    Details(u64, Details),
+    Models(u64, Result<Vec<Model>, String>),
     Reply(Event),
     Sheet(Sheet),
 }
@@ -42,8 +44,14 @@ pub struct Dialog {
     title: String,
     /// None while it is being read.
     start: Option<Result<Start, String>>,
-    /// None if it is not known.
-    remote: Option<bool>,
+    /// What the settings are to be read for. None for a new dialog.
+    want: Option<Want>,
+    /// None if they are not known.
+    details: Option<Details>,
+    /// Counts the questions about servers and models, as answers can be late.
+    question: u64,
+    /// The model was changed, and may not have the same levels of thinking.
+    new_model: bool,
     exchanges: Vec<Exchange>,
     /// Its messages could not be written to a file.
     not_kept: bool,
@@ -77,23 +85,53 @@ impl Dialog {
             Some(Err(error)) => return format!(" {}", printable(error)),
             Some(Ok(start)) => start,
         };
-        let remote = match self.remote {
+        let remote = match self.remote() {
             Some(true) => " (remote)",
             Some(false) => "",
             None => " (remote?)",
         };
         // What matters most comes first, as a narrow window cuts off the end.
         let kept = if self.not_kept { "  [not kept]" } else { "" };
-        let mut header = format!(" {}{remote}{kept}", start.server);
+        let server = start.server.to_string().replace("http://", "");
+        let mut header = format!(" {server}{remote}{kept}");
         if let Some(running) = &self.running {
             let seconds = running.since.elapsed().as_secs();
             let (minutes, seconds) = (seconds / 60, seconds % 60);
             header += &format!("  {} {minutes}:{seconds:02}", running.doing);
         } else if let Some(usage) = self.usage() {
-            header += &format!("  {} tokens", usage.read + usage.written);
+            header += &match self.context() {
+                Some(size) => format!("  {} of {}", tokens(used(usage)), tokens(size)),
+                None => format!("  {} tokens", tokens(used(usage))),
+            };
+            if self.is_nearly_full() {
+                header += " (nearly full)";
+            }
+        }
+        if start.model.is_empty() {
+            return header + "  no model: use Change LLM Model";
         }
         let think = printable(start.think.as_deref().unwrap_or("default"));
         header + &format!("  {}  think: {think}", printable(&start.model))
+    }
+
+    /// None if it is not known.
+    fn remote(&self) -> Option<bool> {
+        if let Some(Ok(start)) = &self.start
+            && start.server.is_remote()
+        {
+            return Some(true);
+        }
+        self.details.as_ref()?.remote
+    }
+
+    fn context(&self) -> Option<u64> {
+        self.details.as_ref()?.context
+    }
+
+    /// Ollama drops the oldest messages without a word when it is full.
+    fn is_nearly_full(&self) -> bool {
+        let sizes = self.usage().zip(self.context());
+        sizes.is_some_and(|(usage, size)| used(usage) >= size / 5 * 4)
     }
 
     /// When the time in the header changes.
@@ -229,6 +267,19 @@ impl Dialog {
     }
 }
 
+fn used(usage: Usage) -> u64 {
+    usage.read + usage.written
+}
+
+/// A number of tokens, in few characters.
+fn tokens(count: u64) -> String {
+    match count {
+        0..1_000 => count.to_string(),
+        1_000..1_000_000 => format!("{}k", count / 1_000),
+        _ => format!("{}M", count / 1_000_000),
+    }
+}
+
 fn title(question: &str) -> String {
     format!("dialog: {}", first_words(question, TITLE))
 }
@@ -277,7 +328,13 @@ impl App {
                 .first()
                 .map_or("dialog".into(), |first| title(&first.question)),
             start: None,
-            remote: None,
+            // One held on the user's own server must not go on elsewhere by itself.
+            want: exchanges
+                .last()
+                .map(|e| (e.kind, Some((e.model.clone(), e.think.clone())))),
+            details: None,
+            question: 0,
+            new_model: false,
             exchanges,
             not_kept: self.dialogs.is_none(),
             running: None,
@@ -292,25 +349,185 @@ impl App {
         self.read_llm_settings(id);
     }
 
-    /// Reading files and asking the server for its models can both be slow.
-    fn read_llm_settings(&self, id: Id) {
-        let (sender, folder) = (self.sender.clone(), self.files.folder.clone());
-        let dialog = self
-            .index(id)
-            .and_then(|i| self.documents[i].dialog.as_ref());
-        // One held on the user's own server must not go on elsewhere by itself.
-        let last = dialog.and_then(|dialog| dialog.exchanges.last());
-        let last = last.map(|e| (e.kind, e.model.clone(), e.think.clone()));
-        thread::spawn(move || {
-            let send = |update| sender.send(AppMessage::Dialog(id, update)).is_ok();
+    /// Reading files and asking the server can both be slow.
+    fn read_llm_settings(&mut self, id: Id) {
+        let folder = self.files.folder.clone();
+        let Some((want, number)) = self.new_question(id, |dialog| {
+            dialog.start = None;
+            dialog.details = None;
+            dialog.want.clone()
+        }) else {
+            return;
+        };
+        self.ask_server(id, move |send| {
             let start = folder.ok_or("there is no home folder for llm.toml".to_owned());
-            let start = start.and_then(|folder| llm::start(&folder, last));
-            let copy = start.clone();
-            send(Update::Ready(start));
-            if let Some(remote) = copy.ok().and_then(|start| start.is_remote()) {
-                send(Update::Remote(remote));
+            let start = start.and_then(|folder| llm::start(&folder, want));
+            send(Update::Ready(number, start.clone()));
+            let start = start.ok().filter(|start| !start.model.is_empty());
+            if let Some(details) = start.and_then(|start| start.details()) {
+                send(Update::Details(number, details));
             }
         });
+    }
+
+    /// Makes the answers to earlier questions count no more.
+    fn new_question<T>(&mut self, id: Id, set: impl FnOnce(&mut Dialog) -> T) -> Option<(T, u64)> {
+        let index = self.index(id)?;
+        let dialog = self.documents[index].dialog.as_mut()?;
+        dialog.question += 1;
+        Some((set(dialog), dialog.question))
+    }
+
+    fn ask_server(&self, id: Id, ask: impl FnOnce(&dyn Fn(Update)) + Send + 'static) {
+        let sender = self.sender.clone();
+        thread::spawn(move || {
+            ask(&|update| {
+                let _ = sender.send(AppMessage::Dialog(id, update));
+            });
+        });
+    }
+
+    // ---- the server and the model ----
+
+    /// What the dialog in front starts with, or says why there is nothing.
+    fn llm_start(&mut self) -> Option<Start> {
+        let start = self.document().dialog.as_ref().map(|d| d.start.clone());
+        match start {
+            Some(Some(Ok(start))) => return Some(start),
+            Some(Some(Err(why))) => self.notice = printable(&why),
+            Some(None) => self.notice = "still reading llm.toml".into(),
+            None => self.notice = ONLY_IN_DIALOG.into(),
+        }
+        None
+    }
+
+    pub(super) fn change_server(&mut self) {
+        let Some(dialog) = &self.document().dialog else {
+            self.notice = ONLY_IN_DIALOG.into();
+            return;
+        };
+        let begun = !dialog.exchanges.is_empty();
+        let item = |name: &str, kind, note: &str| Item {
+            title: name.into(),
+            note: note.into(),
+            action: Action::LlmServer(kind),
+        };
+        let note = if begun {
+            "remote: all of this dialog goes there with the next message"
+        } else {
+            "remote"
+        };
+        let items = vec![
+            item("DeepSeek", Kind::DeepSeek, note),
+            item("Ollama", Kind::Ollama, "at the address in llm.toml"),
+        ];
+        self.prompt = Some(Prompt::List(List::new("Server", items)));
+    }
+
+    pub(super) fn use_server(&mut self, kind: Kind) {
+        let id = self.document().id;
+        if let Some(dialog) = &mut self.document().dialog {
+            dialog.want = Some((kind, None));
+            self.read_llm_settings(id);
+        }
+    }
+
+    pub(super) fn change_model(&mut self) {
+        let Some(start) = self.llm_start() else {
+            return;
+        };
+        let id = self.document().id;
+        let number = self.document().dialog.as_ref().map_or(0, |d| d.question);
+        self.wait = Some(Wait::Models);
+        self.ask_server(id, move |send| {
+            send(Update::Models(number, models(&start.server)));
+        });
+    }
+
+    fn list_models(&mut self, models: Vec<Model>) {
+        let Some(start) = self.llm_start() else {
+            return;
+        };
+        if models.is_empty() {
+            self.notice = "the server has no models".into();
+            return;
+        }
+        let item = |model: Model| Item {
+            title: printable(&model.name),
+            note: match (model.name == start.model, model.remote) {
+                (true, true) => "in use, remote",
+                (true, false) => "in use",
+                (false, true) => "remote",
+                (false, false) => "",
+            }
+            .into(),
+            action: Action::LlmModel(model.name),
+        };
+        let items = models.into_iter().map(item).collect();
+        self.prompt = Some(Prompt::List(List::new("Model", items)));
+    }
+
+    pub(super) fn use_model(&mut self, model: String) {
+        let id = self.document().id;
+        let asked = self.new_question(id, |dialog| {
+            let Some(Ok(start)) = &mut dialog.start else {
+                return None;
+            };
+            start.model = model;
+            dialog.details = None;
+            dialog.new_model = true;
+            Some(start.clone())
+        });
+        if let Some((Some(start), number)) = asked {
+            self.ask_server(id, move |send| {
+                if let Some(details) = start.details() {
+                    send(Update::Details(number, details));
+                }
+            });
+        }
+    }
+
+    pub(super) fn change_thinking(&mut self) {
+        let Some(start) = self.llm_start() else {
+            return;
+        };
+        let dialog = self.document().dialog.as_ref();
+        let Some(details) = dialog.and_then(|dialog| dialog.details.clone()) else {
+            self.notice = "the server has not described this model".into();
+            return;
+        };
+        if details.think.is_empty() {
+            self.notice = "this model has no choice of thinking".into();
+            return;
+        }
+        let levels = details.think.into_iter().map(Some);
+        let item = |level: Option<String>| Item {
+            title: level.as_deref().map_or("default".into(), printable),
+            note: if level == start.think { "in use" } else { "" }.into(),
+            action: Action::LlmThinking(level),
+        };
+        let items = [None].into_iter().chain(levels).map(item).collect();
+        self.prompt = Some(Prompt::List(List::new("Thinking", items)));
+    }
+
+    pub(super) fn use_thinking(&mut self, think: Option<String>) {
+        if let Some(dialog) = &mut self.document().dialog
+            && let Some(Ok(start)) = &mut dialog.start
+        {
+            start.think = think;
+        }
+    }
+
+    /// Dialogs that have not begun, or cannot go on, use the new settings.
+    pub(super) fn llm_settings_saved(&mut self) {
+        let waiting = self.documents.iter().filter(|document| {
+            let dialog = document.dialog.as_ref();
+            dialog.is_some_and(|d| d.exchanges.is_empty() || matches!(d.start, Some(Err(_))))
+        });
+        let ids: Vec<_> = waiting.map(|document| document.id).collect();
+        for id in ids {
+            self.read_llm_settings(id);
+        }
     }
 
     pub(super) fn dialog_update(&mut self, id: Id, update: Update) {
@@ -320,14 +537,36 @@ impl App {
             return;
         };
         match update {
-            Update::Ready(start) => dialog.start = Some(start),
-            Update::Remote(remote) => dialog.remote = Some(remote),
+            Update::Ready(number, _) | Update::Details(number, _) | Update::Models(number, _)
+                if number != dialog.question => {}
+            Update::Ready(_, start) => dialog.start = Some(start),
+            Update::Details(_, details) => {
+                if let Some(Ok(start)) = &mut dialog.start
+                    && dialog.new_model
+                    && let Some(think) = &start.think
+                    && !details.think.contains(think)
+                {
+                    start.think = None;
+                }
+                dialog.new_model = false;
+                dialog.details = Some(details);
+            }
+            Update::Models(_, models) => {
+                if index == self.current && matches!(self.wait, Some(Wait::Models)) {
+                    self.wait = None;
+                    match models {
+                        Ok(models) => self.list_models(models),
+                        Err(why) => self.notice = printable(&why),
+                    }
+                }
+            }
             Update::Sheet(sheet) => {
                 dialog.page.show(sheet);
                 dialog.follow();
             }
             Update::Reply(event) => {
                 dialog.reply(event);
+                let full = dialog.is_nearly_full();
                 if dialog.running.is_some() {
                     return;
                 }
@@ -342,6 +581,9 @@ impl App {
                     document.start_again(&question);
                 }
                 self.add_to_file(id, line);
+                if full && index == self.current {
+                    self.notice = "the context is nearly full: a new dialog may be needed".into();
+                }
             }
         }
     }
@@ -363,6 +605,10 @@ impl App {
             return;
         }
         let start = match &dialog.start {
+            Some(Ok(start)) if start.model.is_empty() => {
+                self.change_model();
+                return;
+            }
             Some(Ok(start)) => start,
             None => {
                 self.notice = "not sent: still reading llm.toml".into();
@@ -370,7 +616,6 @@ impl App {
             }
             Some(Err(_)) => {
                 // The user may have corrected it.
-                dialog.start = None;
                 self.notice = "not sent: reading llm.toml again".into();
                 self.read_llm_settings(id);
                 return;

@@ -137,7 +137,8 @@ The tab, for both servers:
 2. Stop a long reply with `Esc`. The question is in the box again.
 3. Move to the messages with `F9` or a click, and scroll up during a reply. They stay where they are.
 4. Press `Ctrl+Q` with an unsent message. It asks first.
-5. Kill brk-edit during a second reply, and open the dialog again. The first exchange is there, and the second question says that no reply was kept.
+5. Change the server, the model and the thinking in the middle of a dialog. The next reply still knows the first message.
+6. Kill brk-edit during a second reply, and open the dialog again. The first exchange is there, and the second question says that no reply was kept.
 
 ### Results on 29 December 2026
 
@@ -157,4 +158,4 @@ By script. Ollama 0.40.25 ran on another machine in the local network, with `qwe
 
 **One failure without a known cause.** Of ten long replies from DeepSeek, one failed after 36 seconds. The script did not keep the message, and it did not happen again.
 
-**The tab.** By script in tmux: 1, 2 and 4 passed with both servers, and 3 with DeepSeek. Not done yet: all of it in Ptyxis, where `F4` and `Alt+Enter` need checking.
+**The tab.** By script, with real key presses in a Ptyxis on a virtual screen: 1, with DeepSeek, and 5, from DeepSeek to Ollama. By script in tmux: 1, 2 and 4 with both servers, and 3 and 6 with DeepSeek.
