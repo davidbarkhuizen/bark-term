@@ -322,6 +322,15 @@ All of it is merged. One pull request at a time, each merged before the next beg
 
 PR 4 was built before PR 3. Later came showing past thinking (#42) and keeping single line breaks in replies (#44).
 
+### Planned
+
+Asked for by the owner on 29 December 2026, and not built yet:
+
+- **Selecting text in the messages** of a dialog, and copying the selection from a right-click menu. Today only the box has a selection; from the messages, one can only copy the last reply, or open it in a tab.
+- **Copying the whole dialog**, from the same menu.
+
+By KEY-2 and KEY-3, both also need a command in the palette and a way to select with the keyboard.
+
 ## 12. Decisions
 
 | | Question | Decision |

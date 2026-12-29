@@ -86,10 +86,20 @@ pub struct Outcome {
     pub result: String,
     pub failed: bool,
     /// What the user should know, but the model should not.
-    pub why: Option<&'static str>,
+    pub why: Option<String>,
 }
 
 impl Outcome {
+    /// One that was kept in a file.
+    pub fn again(call: &Call, result: String, failed: bool, why: Option<String>) -> Self {
+        Self {
+            label: label(call),
+            result,
+            failed,
+            why,
+        }
+    }
+
     /// For a call that is not run, or whose result is not sent.
     pub fn refused(call: &Call, why: &str) -> Self {
         Self {
@@ -162,7 +172,7 @@ impl Project {
             label: label(call),
             result,
             failed,
-            why,
+            why: why.map(str::to_owned),
         }
     }
 

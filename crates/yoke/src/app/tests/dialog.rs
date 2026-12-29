@@ -689,3 +689,115 @@ fn past_thinking_can_be_shown() {
     second.end();
     run.header("7 tokens");
 }
+
+#[test]
+fn steps_are_shown_folded_and_sent_again() {
+    let (mut run, asked) = dialog();
+    let question = |tools: &str| {
+        format!(
+            r#"{{"from":"user","server":"ollama","model":"small","text":"one","tools":"{tools}"}}"#
+        )
+    };
+    let call = |id: &str, path: &str, rest: &str| {
+        format!(
+            r#"{{"id":"{id}","name":"read_file","arguments":"{{\"path\":\"{path}\"}}",{rest}}}"#
+        )
+    };
+    let good = call(
+        "x",
+        "a\u{9b}.txt",
+        r#""result":"1: some\n2: text\n","failed":false"#,
+    );
+    let bad = r#""result":"error: there is no file b","failed":true,"why":"outside the project""#;
+    let bad = call("y", "b", bad);
+    let step = format!(
+        r#"{{"from":"step","thinking":"where?","text":"I'll *look*","calls":[{good},{bad}],"tokens_read":2000,"tokens_written":10}}"#
+    );
+    let reply = r#"{"from":"model","thinking":"aha","text":"done","end":"whole","tokens_read":3000,"tokens_written":20}"#;
+    let write = |run: &Run, tools: &str| {
+        let folder = run.path("state/dialogs");
+        fs::create_dir_all(&folder).unwrap();
+        let lines = [
+            r#"{"yoke_dialog":2,"project":"/p"}"#,
+            &question(tools),
+            &step,
+            reply,
+        ];
+        let file = folder.join(format!("{tools}.jsonl"));
+        fs::write(&file, lines.join("\n") + "\n").unwrap();
+        file
+    };
+    let file = write(&run, "on");
+    run.app.open_dialog(file);
+    run.until("opened", |app| app.wait.is_none());
+    run.shows("done");
+    let screen = run.screen_of(30);
+    let rows = [
+        "You",
+        "one",
+        "",
+        "small",
+        "▸ thinking: 6 characters",
+        "I'll look",
+        "▸ read_file a·.txt (1 KB)",
+        "▸ read_file b: outside the project",
+        "▸ thinking: 3 characters",
+        "done",
+        "2 requests, 5k tokens read, 30 written",
+    ];
+    assert_eq!(screen[2..2 + rows.len()], rows, "{screen:#?}");
+    // Each row shows what belongs to it.
+    let height = |app: &App| {
+        let dialog = app.documents[app.current].dialog.as_ref().unwrap();
+        dialog.page.sheet.height()
+    };
+    let click = Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 3,
+        row: 8,
+        modifiers: KeyModifiers::NONE,
+    });
+    run.event(click.clone());
+    run.app.ask_for_dialog();
+    run.until("unfolded", |app| height(app) == rows.len() + 2);
+    let screen = run.screen_of(30);
+    assert!(screen[8].starts_with("▾ read_file a"), "{screen:#?}");
+    assert_eq!(screen[9..11], ["1: some", "2: text"]);
+    assert!(!screen.iter().any(|row| row.contains("where?")));
+    run.event(click);
+    run.app.ask_for_dialog();
+    run.until("folded", |app| height(app) == rows.len());
+
+    // The user agrees again, as this may be another project.
+    run.header("small");
+    run.typed("two");
+    run.press("enter");
+    let second = next(&asked).body;
+    let body: serde_json::Value = serde_json::from_str(&second).unwrap();
+    assert_eq!(body["tools"].as_array().unwrap().len(), 3);
+    let roles = |body: &serde_json::Value| -> Vec<String> {
+        let messages = body["messages"].as_array().unwrap().iter();
+        messages
+            .map(|m| m["role"].as_str().unwrap().into())
+            .collect()
+    };
+    let expected = ["user", "assistant", "tool", "tool", "assistant", "user"];
+    assert_eq!(roles(&body), expected);
+    assert_eq!(body["messages"][1]["thinking"], "where?");
+    assert_eq!(body["messages"][2]["content"], "1: some\n2: text\n");
+    assert!(!second.contains("outside the project"));
+    let kept = run.file("state/dialogs/on.jsonl");
+    assert!(kept.lines().last().unwrap().contains(r#""tools":"ask""#));
+
+    // Without tools, the steps stay here.
+    let file = write(&run, "off");
+    run.app.open_dialog(file);
+    run.until("opened", |app| app.wait.is_none());
+    run.shows("done");
+    run.header("small");
+    run.typed("two");
+    run.press("enter");
+    let body = serde_json::from_str(&next(&asked).body).unwrap();
+    assert_eq!(roles(&body), ["user", "assistant", "user"]);
+    assert_eq!(body.get("tools"), None);
+}

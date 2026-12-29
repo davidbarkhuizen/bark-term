@@ -118,11 +118,15 @@ impl Run {
     }
 
     fn screen(&mut self) -> Vec<String> {
-        let mut terminal = Terminal::new(TestBackend::new(70, 12)).unwrap();
+        self.screen_of(12)
+    }
+
+    fn screen_of(&mut self, height: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(70, height)).unwrap();
         terminal.draw(|frame| self.app.draw(frame)).unwrap();
         let screen = terminal.backend().buffer();
         let row = |y| (0..70).map(|x| screen[(x, y)].symbol()).collect::<String>();
-        (0..12).map(|y| row(y).trim_end().to_owned()).collect()
+        (0..height).map(|y| row(y).trim_end().to_owned()).collect()
     }
 
     #[track_caller]

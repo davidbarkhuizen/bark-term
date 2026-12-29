@@ -86,6 +86,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md) and in [that of L
 | Tools in dialogs: the wire | `calls_arrive_whole_or_in_pieces`, `tools_and_results_are_sent_as_each_server_wants_them` | |
 | Tools in dialogs: the tools and their reach | `files_are_listed_read_and_searched`, `a_call_that_makes_no_sense_is_explained`, `nothing_private_is_reached`, `long_results_are_cut_and_say_how_to_go_on`, `calls_have_short_labels` | |
 | Tools in dialogs: the loop, so far only in `--ask` | `a_model_can_read_a_project`, `results_must_leave_room_in_the_context` | |
+| Tools in dialogs: steps in the file and on screen | `steps_come_back_as_they_were_sent`, `steps_are_shown_folded_and_sent_again` | |
 | Endings, errors and settings of dialogs | `replies_that_are_not_whole_say_why`, `servers_that_cannot_be_reached_are_named`, `a_dead_server_is_noticed`, `mistakes_in_the_settings_can_be_corrected`, `the_settings_begin_as_a_template_and_apply_when_saved` | |
 
 ## Quality targets

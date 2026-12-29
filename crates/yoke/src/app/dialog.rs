@@ -16,11 +16,12 @@ use yoke_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, start_d
 
 use super::preview::Page;
 use super::{App, Focus, Message as AppMessage, Wait, age, shown};
-use crate::dialogs::{Attachment, Done, End, Entry, Exchange, Job};
+use crate::dialogs::{Attachment, Done, End, Entry, Exchange, Job, Step};
 use crate::disk::Id;
 use crate::document::Document;
-use crate::llm::{self, Start, Want};
+use crate::llm::{self, Start, Tools, Want, Wanted};
 use crate::prompt::{Action, Item, List, Prompt};
+use crate::tools::{self, Outcome};
 
 /// The most characters of the first message in the title.
 const TITLE: usize = 30;
@@ -70,7 +71,8 @@ pub struct Dialog {
     pub page: Page,
     /// Keeps the end in sight while a reply grows.
     at_end: bool,
-    /// The exchanges whose past thinking is shown.
+    /// The rows that are unfolded. They are counted from the top, and new ones
+    /// only come at the end.
     unfolded: BTreeSet<usize>,
     /// The version that changed that, until its rows are here. Those above
     /// must stay where they are.
@@ -182,7 +184,7 @@ impl Dialog {
         }
     }
 
-    /// Shows or hides the past thinking of an exchange.
+    /// Shows or hides what belongs to a row.
     pub fn fold(&mut self, number: usize) {
         if !self.unfolded.remove(&number) {
             self.unfolded.insert(number);
@@ -196,21 +198,25 @@ impl Dialog {
         self.at_end = self.page.is_at_end();
     }
 
-    /// What is sent: only what has a reply, and then the new question.
+    /// What is sent: only what has a reply, and then the new question. Earlier
+    /// steps go with it if the model may use tools.
     fn messages(&self, question: &Exchange) -> Vec<Message> {
         let replied = |e: &&Exchange| matches!(e.end, Some(End::Whole | End::CutOff));
-        let before = self.exchanges.iter().filter(replied);
-        let before = before.flat_map(|exchange| {
-            [
-                Message::User(exchange.sent()),
-                Message::Model {
-                    text: exchange.reply.clone(),
-                    thinking: exchange.thinking.clone(),
-                    calls: Vec::new(),
-                },
-            ]
-        });
-        before.chain([Message::User(question.sent())]).collect()
+        let mut messages = Vec::new();
+        for exchange in self.exchanges.iter().filter(replied) {
+            messages.push(Message::User(exchange.sent()));
+            if question.tools != Tools::Off {
+                messages.extend(exchange.steps.iter().flat_map(step_messages));
+            }
+            messages.push(Message::Model {
+                text: exchange.reply.clone(),
+                thinking: exchange.thinking.clone(),
+                calls: Vec::new(),
+            });
+        }
+        messages.push(Message::User(question.sent()));
+        messages.extend(question.steps.iter().flat_map(step_messages));
+        messages
     }
 
     fn parts(&self) -> Vec<Part> {
@@ -219,7 +225,18 @@ impl Dialog {
             text: text.into(),
         };
         let mut parts = Vec::new();
-        for (number, exchange) in self.exchanges.iter().enumerate() {
+        let mut rows = 0;
+        let mut fold = |parts: &mut Vec<Part>, row: String, text: &str| {
+            let open = self.unfolded.contains(&rows);
+            let mark = if open { '▾' } else { '▸' };
+            parts.push(part(Show::Fold(rows), &format!("{mark} {row}")));
+            if open {
+                parts.push(part(Show::Dim, text));
+            }
+            rows += 1;
+        };
+        let thought = |text: &str| format!("thinking: {} characters", text.chars().count());
+        for exchange in &self.exchanges {
             parts.push(part(Show::Name, "You"));
             parts.push(part(Show::Plain, &exchange.question));
             for attachment in &exchange.attached {
@@ -229,28 +246,49 @@ impl Dialog {
                 ));
             }
             parts.push(part(Show::Name, &exchange.model));
+            for step in &exchange.steps {
+                if !step.thinking.is_empty() {
+                    fold(&mut parts, thought(&step.thinking), &step.thinking);
+                }
+                parts.push(part(Show::Markdown, &step.text));
+                for (_, outcome) in &step.calls {
+                    fold(&mut parts, row(outcome), &outcome.result);
+                }
+            }
             let arriving = exchange.end.is_none();
             if arriving && exchange.reply.is_empty() {
                 parts.push(part(Show::Dim, &exchange.thinking));
             } else if !exchange.thinking.is_empty() {
-                let count = exchange.thinking.chars().count();
-                let open = self.unfolded.contains(&number);
-                let mark = if open { '▾' } else { '▸' };
-                let row = format!("{mark} thinking: {count} characters");
-                parts.push(part(Show::Fold(number), &row));
-                if open {
-                    parts.push(part(Show::Dim, &exchange.thinking));
-                }
+                fold(&mut parts, thought(&exchange.thinking), &exchange.thinking);
             }
             parts.push(part(Show::Markdown, &exchange.reply));
             let not_sent = "not part of what is sent next";
+            let steps = exchange.steps.len();
             let end = match &exchange.end {
-                None | Some(End::Whole) => continue,
+                None => continue,
+                Some(End::Whole) if steps > tools::STEPS => {
+                    format!("[stopped after {} steps]", tools::STEPS)
+                }
+                Some(End::Whole) => String::new(),
                 Some(End::CutOff) => "[cut off by a limit on its length]".into(),
                 Some(End::Stopped) => format!("[stopped: {not_sent}]"),
                 Some(End::Failed(why)) => format!("[{}: {not_sent}]", printable(why)),
             };
-            parts.push(part(Show::Dim, &end));
+            if !end.is_empty() {
+                parts.push(part(Show::Dim, &end));
+            }
+            if steps > 0 {
+                // The header only has the last one.
+                let all = exchange.steps.iter().map(|step| step.usage);
+                let all = all.chain(exchange.usage);
+                let (read, written) = all.fold((0, 0), |(r, w), u| (r + u.read, w + u.written));
+                let (read, written) = (tokens(read), tokens(written));
+                let total = format!(
+                    "{} requests, {read} tokens read, {written} written",
+                    steps + 1
+                );
+                parts.push(part(Show::Dim, &total));
+            }
         }
         parts
     }
@@ -311,8 +349,35 @@ impl Dialog {
     }
 
     fn usage(&self) -> Option<Usage> {
-        self.exchanges.iter().rev().find_map(|e| e.usage)
+        let last = |e: &Exchange| e.usage.or(e.steps.last().map(|step| step.usage));
+        self.exchanges.iter().rev().find_map(last)
     }
+}
+
+fn step_messages(step: &Step) -> impl Iterator<Item = Message> {
+    let calls = step.calls.iter().map(|(call, _)| call.clone());
+    let model = Message::Model {
+        text: step.text.clone(),
+        thinking: step.thinking.clone(),
+        calls: calls.collect(),
+    };
+    let results = step.calls.iter().map(|(call, outcome)| Message::Result {
+        id: call.id.clone(),
+        name: call.name.clone(),
+        text: outcome.result.clone(),
+    });
+    [model].into_iter().chain(results)
+}
+
+/// A call and what came of it, safe to show.
+fn row(outcome: &Outcome) -> String {
+    let label = printable(&outcome.label);
+    if !outcome.failed {
+        return format!("{label} ({})", size(outcome.result.len() as u64));
+    }
+    let error = outcome.result.trim_start_matches("error: ");
+    let why = outcome.why.as_deref().unwrap_or(error);
+    format!("{label}: {}", printable(why))
 }
 
 fn label(attachment: &Attachment) -> String {
@@ -389,9 +454,19 @@ impl App {
                 .map_or("dialog".into(), |first| title(&first.question)),
             start: None,
             // One held on the user's own server must not go on elsewhere by itself.
-            want: exchanges
-                .last()
-                .map(|e| (e.kind, Some((e.model.clone(), e.think.clone())))),
+            want: exchanges.last().map(|e| {
+                let wanted = Wanted {
+                    model: e.model.clone(),
+                    think: e.think.clone(),
+                    // The user agreed to more in another session, and perhaps
+                    // for another project.
+                    tools: match e.tools {
+                        Tools::On => Tools::Ask,
+                        tools => tools,
+                    },
+                };
+                (e.kind, Some(wanted))
+            }),
             details: None,
             question: 0,
             new_model: false,
@@ -699,12 +774,17 @@ impl App {
             kind: start.server.kind(),
             model: start.model.clone(),
             think: start.think.clone(),
+            tools: start.tools,
+            steps: Vec::new(),
             thinking: String::new(),
             reply: String::new(),
             usage: None,
             end: None,
         };
-        let request = start.request(dialog.messages(&exchange));
+        let mut request = start.request(dialog.messages(&exchange));
+        if exchange.tools != Tools::Off {
+            request.tools = tools::all();
+        }
         let stop = ask(request, move |event| {
             let update = Update::Reply(event);
             sender.send(AppMessage::Dialog(id, update)).is_ok()
