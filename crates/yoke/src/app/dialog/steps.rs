@@ -14,9 +14,9 @@ use crate::dialogs::{End, Step};
 use crate::disk::Id;
 use crate::llm::{Start, Tools};
 use crate::prompt::{Action, Item, List, Prompt, ToolAnswer};
-use crate::tools::{self, Outcome, Project};
+use crate::tools::{self, Outcome};
 
-const REFUSED: &str = "the user refused";
+pub(super) const REFUSED: &str = "the user refused";
 
 /// An exchange that has not ended.
 pub(super) struct Running {
@@ -47,8 +47,11 @@ enum Doing {
     Working {
         _cancel: Cancel,
     },
-    /// For the user to agree to what is sent.
+    /// The user has agreed to changes, but they are not made yet.
+    Changing,
+    /// For the user to agree to what is sent or, after that, to changes.
     Waiting {
+        changes: bool,
         /// The question was shown.
         asked: bool,
     },
@@ -103,7 +106,14 @@ impl Running {
 }
 
 impl Dialog {
-    /// The user has to say whether what tools found is sent.
+    pub(super) fn is_waiting_for_changes(&self) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|r| matches!(r.doing, Doing::Waiting { changes: true, .. }))
+    }
+
+    /// The user has to say whether what tools found is sent, or whether a
+    /// file is changed.
     pub fn is_waiting(&self) -> bool {
         self.running.as_ref().is_some_and(Running::is_waiting)
     }
@@ -157,9 +167,24 @@ impl Dialog {
         } else if self.details.as_ref().and_then(|d| d.tools) == Some(false) {
             "no tools".into()
         } else if project {
-            format!("tools: {}", wanted.name())
+            let edits = matches!(&self.start, Some(Ok(start)) if start.edits);
+            format!(
+                "tools: {}{}",
+                wanted.name(),
+                if edits { ", edits" } else { "" }
+            )
         } else {
             format!("tools: {}, but no project", wanted.name())
+        }
+    }
+
+    pub(super) fn set_edits(&mut self, edits: bool) {
+        if let Some(Ok(start)) = &mut self.start {
+            start.edits = edits;
+        }
+        // The tools of a question that has begun stay the same.
+        if let Some(running) = &mut self.running {
+            running.start.edits &= edits;
         }
     }
 
@@ -178,7 +203,7 @@ impl Dialog {
 }
 
 impl App {
-    fn dialog(&mut self, id: Id) -> Option<&mut Dialog> {
+    pub(super) fn dialog(&mut self, id: Id) -> Option<&mut Dialog> {
         let index = self.index(id)?;
         self.documents[index].dialog.as_deref_mut()
     }
@@ -193,13 +218,15 @@ impl App {
         dialog.runs += 1;
         let number = dialog.runs;
         let messages = dialog.messages();
-        let offered = dialog.exchanges.last().map(|e| e.tools);
+        let offered = dialog.exchanges.last().map(|e| (e.tools, e.edits));
         let Some(running) = &mut dialog.running else {
             return;
         };
         let mut request = running.start.request(messages);
-        if offered.is_some_and(|tools| tools != Tools::Off) {
-            request.tools = tools::all(false);
+        if let Some((tools, edits)) = offered
+            && tools != Tools::Off
+        {
+            request.tools = tools::all(edits);
             request.last = running.last;
         }
         running.number = number;
@@ -212,13 +239,13 @@ impl App {
 
     /// The model wants tools to be run.
     pub(super) fn run_tools(&mut self, id: Id) {
-        let root = self.tree.as_ref().map(|tree| tree.root.clone());
-        let (open, private) = (self.open_texts(), self.private.clone());
+        let project = self.project_for_edits();
         let sender = self.sender.clone();
         let Some(dialog) = self.dialog(id) else {
             return;
         };
-        let steps = dialog.exchanges.last().map_or(0, |e| e.steps.len());
+        let last = dialog.exchanges.last();
+        let (steps, edits) = last.map_or((0, false), |e| (e.steps.len(), e.edits));
         dialog.runs += 1;
         let number = dialog.runs;
         let Some(running) = &mut dialog.running else {
@@ -236,6 +263,7 @@ impl App {
         } else {
             None
         };
+        let edits = edits && running.start.edits;
         let calls = running.calls.clone();
         let refused = move |calls: &[Call], why| -> Vec<_> {
             calls.iter().map(|c| Outcome::refused(c, why)).collect()
@@ -255,8 +283,8 @@ impl App {
         let _cancel = Cancel(Arc::clone(&cancel));
         running.does(Doing::Working { _cancel }, what);
         thread::spawn(move || {
-            let project = root.and_then(|root| Project::new(&root, &private, open).ok());
-            let outcomes = match project {
+            let outcomes = match project() {
+                Some(project) if !edits => project.without_edits().run(&calls, &cancel),
                 Some(project) => project.run(&calls, &cancel),
                 None => refused(&calls, "there is no project open"),
             };
@@ -280,7 +308,8 @@ impl App {
             outcomes = all.map(|c| Outcome::refused(c, tools::FULL)).collect();
         }
         // Most errors have nothing in them that the model did not say itself.
-        let empty = outcomes.iter().all(|o| o.failed && !o.tells);
+        let found = |o: &Outcome| o.change.is_none() && (!o.failed || o.tells);
+        let found = outcomes.iter().any(found);
         exchange.steps.push(Step {
             thinking: std::mem::take(&mut exchange.thinking),
             text: std::mem::take(&mut exchange.reply),
@@ -290,16 +319,45 @@ impl App {
         });
         dialog.version += 1;
         match running.start.tools {
-            _ if empty => self.send_step(id),
-            Tools::On => self.send_step(id),
-            Tools::Ask => running.does(Doing::Waiting { asked: false }, "waiting for you"),
             Tools::Off => self.refuse(id),
+            Tools::Ask if found => self.wait_for_user(id, false),
+            _ => self.ask_for_changes(id),
+        }
+    }
+
+    pub(super) fn wait_for_user(&mut self, id: Id, changes: bool) {
+        if let Some(running) = self.dialog(id).and_then(|dialog| dialog.running.as_mut()) {
+            let asked = false;
+            running.does(Doing::Waiting { changes, asked }, "waiting for you");
+        }
+    }
+
+    /// Starts something else for the last step. Returns its number.
+    pub(super) fn does(&mut self, id: Id, what: &'static str) -> Option<u64> {
+        let dialog = self.dialog(id)?;
+        dialog.runs += 1;
+        let running = dialog.running.as_mut()?;
+        running.number = dialog.runs;
+        running.does(Doing::Changing, what);
+        Some(running.number)
+    }
+
+    /// Changes come last, so that nothing can say afterwards that they were
+    /// not made.
+    fn ask_for_changes(&mut self, id: Id) {
+        let step = self
+            .dialog(id)
+            .and_then(|d| d.exchanges.last()?.steps.last());
+        if step.is_some_and(|step| step.calls.iter().any(|(_, o)| o.change.is_some())) {
+            self.wait_for_user(id, true);
+        } else {
+            self.send_step(id);
         }
     }
 
     /// Goes on with what the tools found. Only now is it in the file, which
     /// says what was sent.
-    fn send_step(&mut self, id: Id) {
+    pub(super) fn send_step(&mut self, id: Id) {
         let Some(dialog) = self.dialog(id) else {
             return;
         };
@@ -319,11 +377,15 @@ impl App {
         if let Some(running) = &mut dialog.running {
             running.last |= running.start.tools == Tools::Off;
         }
+        let all = dialog.running.as_ref().is_some_and(|running| running.last);
         let step = dialog.exchanges.last_mut().and_then(|e| e.steps.last_mut());
         for (call, outcome) in step.into_iter().flat_map(|step| &mut step.calls) {
-            *outcome = Outcome::refused(call, REFUSED);
+            // About changes there is another question.
+            if all || outcome.change.is_none() {
+                *outcome = Outcome::refused(call, REFUSED);
+            }
         }
-        self.send_step(id);
+        self.ask_for_changes(id);
     }
 
     /// The question about what the tools found, unless it was closed to look
@@ -341,15 +403,22 @@ impl App {
         let (Some(step), Some(running)) = (step, &mut dialog.running) else {
             return;
         };
-        let Doing::Waiting { asked } = &mut running.doing else {
+        let Doing::Waiting { asked, changes } = &mut running.doing else {
             return;
         };
         if *asked && !expected {
             return;
         }
         *asked = true;
-        let bytes: usize = step.calls.iter().map(|(_, o)| o.result.len()).sum();
-        let results = count(step.calls.len(), "result", "results");
+        if *changes {
+            let (question, options) = self.question_about_changes(id);
+            self.show_question(question, options, expected);
+            return;
+        }
+        let found = step.calls.iter().filter(|(_, o)| o.change.is_none());
+        let found: Vec<_> = found.map(|(_, outcome)| outcome.result.len()).collect();
+        let bytes: usize = found.iter().sum();
+        let results = count(found.len(), "result", "results");
         let to = running.start.server.to_string().replace("http://", "");
         let question = format!("Send {results} ({}) to {to}?", size(bytes as u64));
         let action = |answer| Action::Tools(id, answer);
@@ -358,6 +427,15 @@ impl App {
             ('a', "Always in this dialog", action(ToolAnswer::Always)),
             ('r', "Refuse", action(ToolAnswer::Refuse)),
         ];
+        self.show_question(question, options, expected);
+    }
+
+    fn show_question(
+        &mut self,
+        question: String,
+        options: Vec<(char, &'static str, Action)>,
+        expected: bool,
+    ) {
         if expected {
             self.prompt = Some(Prompt::Choice { question, options });
         } else {
@@ -366,14 +444,17 @@ impl App {
     }
 
     pub(in crate::app) fn answer_about_tools(&mut self, id: Id, answer: ToolAnswer) {
-        let Some(dialog) = self.dialog(id).filter(|dialog| dialog.is_waiting()) else {
+        let Some(dialog) = self
+            .dialog(id)
+            .filter(|dialog| dialog.is_waiting() && !dialog.is_waiting_for_changes())
+        else {
             return;
         };
         match answer {
-            ToolAnswer::Send => self.send_step(id),
+            ToolAnswer::Send => self.ask_for_changes(id),
             ToolAnswer::Always => {
                 dialog.set_tools(Tools::On);
-                self.send_step(id);
+                self.ask_for_changes(id);
             }
             ToolAnswer::Refuse => self.refuse(id),
         }
@@ -404,6 +485,14 @@ impl App {
     fn stop_exchange(&mut self, id: Id) {
         if let Some(dialog) = self.dialog(id) {
             dialog.version += 1;
+            // What was not made must not look as if it was.
+            let step = dialog.exchanges.last_mut().and_then(|e| e.steps.last_mut());
+            let step = step.filter(|step| !step.sent);
+            for (call, outcome) in step.into_iter().flat_map(|step| &mut step.calls) {
+                if outcome.change.is_some() {
+                    *outcome = Outcome::refused(call, "stopped before it was made");
+                }
+            }
             dialog.end(End::Stopped);
             self.exchange_ended(id);
         }

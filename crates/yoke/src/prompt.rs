@@ -41,6 +41,8 @@ pub enum Action {
     LlmTools(Tools),
     /// About what the tools found in this dialog.
     Tools(Id, ToolAnswer),
+    /// Whether the changes that a model proposes in this dialog are made.
+    Edits(Id, bool),
     /// Open an address in the browser.
     Browse(String),
 }
@@ -69,12 +71,15 @@ pub enum Prompt {
 }
 
 impl Prompt {
-    /// Whether it asks to send what tools found. Closing that changes nothing.
+    /// Whether it asks to send what tools found, or to change files. Closing that changes nothing.
     pub fn is_about_tools(&self) -> bool {
         let Self::Choice { options, .. } = self else {
             return false;
         };
-        matches!(options[..], [(_, _, Action::Tools(..)), ..])
+        matches!(
+            options[..],
+            [(_, _, Action::Tools(..) | Action::Edits(..)), ..]
+        )
     }
 }
 

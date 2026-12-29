@@ -1,5 +1,7 @@
 //! Dialogs whose model uses tools.
 
+mod edits;
+
 use serde_json::{Value, json};
 
 use super::*;

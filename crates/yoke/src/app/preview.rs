@@ -14,6 +14,7 @@ use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{PageRequest, Sheet, Theme, folded, is_remote, printable, start_preview};
 
 use super::messages::Mark;
+use super::project::Destination;
 use super::{App, Focus, Message};
 use crate::command::{self, Command, Movement};
 use crate::disk::Id;
@@ -264,7 +265,13 @@ impl App {
             }
             Target::Web => self.browse(address),
             Target::File(path) => match folder {
-                Some(folder) => self.to_open.push_back(folder.join(path)),
+                Some(folder) => {
+                    let path = folder.join(path);
+                    if let Some(line) = line(&address) {
+                        self.destination = Some(Destination::line(path.clone(), line));
+                    }
+                    self.to_open.push_back(path);
+                }
                 None => self.notice = why.into(),
             },
             Target::Other => self.notice = format!("cannot open {}", printable(&address)),
@@ -309,6 +316,12 @@ fn target(address: &str) -> Target {
         return Target::Other;
     }
     Target::File(OsString::from_vec(decoded(path)).into())
+}
+
+/// The line in an address such as `a.rs#L12`, counting from 0.
+fn line(address: &str) -> Option<usize> {
+    let line = address.split_once("#L")?.1.parse::<usize>().ok()?;
+    line.checked_sub(1)
 }
 
 /// Replaces codes such as `%20`.

@@ -51,7 +51,11 @@ impl Place {
             arguments: (*arguments).into(),
         };
         let calls: Vec<_> = calls.iter().map(call).collect();
-        project.with_edits().run(&calls, &AtomicBool::new(false))
+        project
+            .with_edits(vec![
+                self.path("unsaved").canonicalize().unwrap_or_default(),
+            ])
+            .run(&calls, &AtomicBool::new(false))
     }
 
     #[track_caller]
@@ -609,4 +613,50 @@ fn errors_about_what_is_in_a_file_are_known() {
     ] {
         assert!(outcome.failed && !outcome.tells, "{outcome:?}");
     }
+}
+
+#[test]
+fn changes_to_one_file_are_one_replacement() {
+    let place = Place::new(&[("a", "日one two three\r\nfour\r\n".as_bytes())]);
+    let made = |edits: &[(&str, &str)]| {
+        let calls: Vec<_> = edits.iter().map(|(old, new)| edit("a", old, new)).collect();
+        let calls: Vec<_> = calls
+            .iter()
+            .map(|call| ("edit_file", call.as_str()))
+            .collect();
+        let changes = place.step(&calls).into_iter().map(|o| o.change.unwrap());
+        let changes: Vec<_> = changes.collect();
+        let text = changes.last().unwrap().text.to_string();
+        let all = together(&changes.iter().collect::<Vec<_>>());
+        if let Some(edits) = &all {
+            let mut buffer = yoke_core::Buffer::new(Rope::from_str("日one two three\r\nfour\r\n"));
+            buffer.replace(edits.clone());
+            assert_eq!(buffer.rope().to_string(), text);
+        }
+        (text, all.map(|edits| edits.len()))
+    };
+    // Before, after and right beside each other.
+    let (text, number) = made(&[
+        ("two", "2222"),
+        ("one", "x"),
+        ("four\n", "a\nb\n"),
+        (" three", ""),
+    ]);
+    assert_eq!((text.as_str(), number), ("日x 2222\r\na\r\nb\r\n", Some(4)));
+    let (text, number) = made(&[("one", ""), ("日 two", "日2"), ("three", "3")]);
+    assert_eq!((text.as_str(), number), ("日2 3\r\nfour\r\n", Some(3)));
+    // One in the text of another.
+    let (text, number) = made(&[("two", "a b c"), ("a b", "x")]);
+    assert_eq!(
+        (text.as_str(), number),
+        ("日one x c three\r\nfour\r\n", None)
+    );
+}
+
+#[test]
+fn a_file_with_unsaved_text_from_earlier_is_not_changed() {
+    let place = Place::new(&[("unsaved", b"a\n")]);
+    let outcome = place.call("edit_file", &edit("unsaved", "a", "b"));
+    assert_eq!(outcome.result, "error: unsaved cannot be changed");
+    assert!(outcome.why.unwrap().contains("open it first"));
 }

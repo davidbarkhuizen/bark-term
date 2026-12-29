@@ -866,24 +866,38 @@ impl App {
                 copies,
                 template,
             } => {
+                if self
+                    .documents
+                    .iter()
+                    .any(|d| d.path.as_ref() == Some(&path))
+                {
+                    // A model has changed it meanwhile.
+                    self.opened(path, Opened::Already);
+                    return;
+                }
                 self.last_id += 1;
                 let id = self.last_id;
-                let mut document = Document::new(id, loaded.text, self.settings.indent);
-                document.print = loaded.print;
-                document.bom = loaded.bom;
-                document.lossy = loaded.lossy;
-                document.crlf = format.crlf;
-                document.indent = format.indent.unwrap_or(self.settings.indent);
                 if loaded.print == Fingerprint::Absent && !template && self.notice.is_empty() {
                     self.notice = "new file".into();
                 }
-                document.path = Some(path);
+                let document = self.loaded(id, path, *loaded, format);
                 self.add(document);
                 self.focus = Focus::Editor;
                 self.arrive();
                 self.offer(copies, id);
             }
         }
+    }
+
+    fn loaded(&self, id: Id, path: PathBuf, loaded: Loaded, format: Format) -> Document {
+        let mut document = Document::new(id, loaded.text, self.settings.indent);
+        document.print = loaded.print;
+        document.bom = loaded.bom;
+        document.lossy = loaded.lossy;
+        document.crlf = format.crlf;
+        document.indent = format.indent.unwrap_or(self.settings.indent);
+        document.path = Some(path);
+        document
     }
 
     /// Offers the newest copy of a document that was just opened.
@@ -1675,6 +1689,7 @@ impl App {
             Command::ChangeModel => self.change_model(),
             Command::ChangeThinking => self.change_thinking(),
             Command::ChangeTools => self.change_tools(),
+            Command::ToggleEdits => self.toggle_edits(),
             Command::DeleteLeft if self.detach() => {}
             Command::Attach => self.attach(),
             Command::CopyReply => {
@@ -2182,6 +2197,7 @@ impl App {
             Action::LlmThinking(think) => self.use_thinking(think),
             Action::LlmTools(tools) => self.use_tools(tools),
             Action::Tools(id, answer) => self.answer_about_tools(id, answer),
+            Action::Edits(id, agreed) => self.answer_about_changes(id, agreed),
             Action::Browse(address) => self.browse(address),
             Action::ClearDialogs => {
                 self.keep_dialogs(dialogs::Job::Clear);
