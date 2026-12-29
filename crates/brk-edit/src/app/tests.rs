@@ -531,6 +531,15 @@ fn pasting_nothing_keeps_the_selection() {
 }
 
 #[test]
+fn copying_nothing_keeps_the_clipboard() {
+    let mut run = start(&[("a", "one\n")], &["a"]);
+    for key in ["ctrl+a", "ctrl+c", "ctrl+end", "ctrl+c", "ctrl+x", "ctrl+v"] {
+        run.press(key);
+    }
+    assert_eq!(run.text(), "one\none\n");
+}
+
+#[test]
 fn a_line_pasted_into_a_prompt_loses_its_ending() {
     let mut run = start(&[("a.txt", "a needle")], &["a.txt"]);
     for ending in ["\r", "\n", "\r\n"] {

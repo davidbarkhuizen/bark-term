@@ -60,7 +60,11 @@ impl Clipboard {
         }
     }
 
+    /// Copying nothing keeps what is there.
     pub fn copy(&mut self, pieces: Vec<String>) {
+        if pieces.iter().all(String::is_empty) {
+            return;
+        }
         let _ = self.requests.send(Request::Copy(pieces.join("\n")));
         self.pieces = pieces;
     }

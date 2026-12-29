@@ -20,7 +20,7 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | FILE-14 | `save_all_saves_every_modified_buffer`, `closing_and_quitting_ask_about_each_modified_buffer` | |
 | EDIT-1 | `opens_edits_and_saves`, `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs` | |
 | EDIT-2 | `random_edits_undo_to_the_original`, `words_and_runs_of_deleting_are_undo_steps` | |
-| EDIT-3 | `copy_and_paste_with_several_cursors`, `copy_takes_the_line_and_paste_gives_each_cursor_its_piece`, `pasting_nothing_keeps_the_selection`, `cutting_shared_lines_keeps_the_right_cursor` | 2 |
+| EDIT-3 | `copy_and_paste_with_several_cursors`, `copy_takes_the_line_and_paste_gives_each_cursor_its_piece`, `pasting_nothing_keeps_the_selection`, `copying_nothing_keeps_the_clipboard`, `cutting_shared_lines_keeps_the_right_cursor` | 2 |
 | EDIT-4 | `next_match_selects_the_word_then_adds_matches`, `cursors_added_past_a_short_line_keep_the_column`, `typing_is_one_undo_step_at_every_cursor` | |
 | EDIT-5, EDIT-13 | `the_marker_makes_way_for_the_current_tab`, `closing_and_quitting_ask_about_each_modified_buffer`, `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs` | |
 | EDIT-6 | `long_lines_wrap_or_scroll_sideways`, `rows_cover_a_wrapped_text_once_in_both_directions` | 3 |
