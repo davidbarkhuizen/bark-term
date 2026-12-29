@@ -109,6 +109,30 @@ enum After {
     Keep,
 }
 
+/// A search for the next text that is the same as the selection. It has its own
+/// snapshot of the text, so it can run on another thread.
+pub struct NextMatch {
+    rope: Rope,
+    version: u64,
+    selected: Selection,
+}
+
+impl NextMatch {
+    /// Searches to the end of the text, and then from its start.
+    pub fn find(&self) -> Option<Selection> {
+        let range = self.selected.range();
+        let needle = self.rope.slice(range.clone()).to_string();
+        let from = self.rope.char_to_byte(range.end);
+        let found = find_text(&self.rope, &needle, from);
+        let found = found.or_else(|| find_text(&self.rope, &needle, 0))?;
+        let start = self.rope.byte_to_char(found);
+        Some(Selection {
+            anchor: start,
+            head: start + range.len(),
+        })
+    }
+}
+
 /// Text, its cursors and its history. Every change raises `version`.
 pub struct Buffer {
     rope: Rope,
@@ -607,8 +631,9 @@ impl Buffer {
         self.set_cursors(moved, self.cursors.primary);
     }
 
-    /// Selects the word at the cursor, or adds the next match of the selection.
-    pub fn add_next_match(&mut self) {
+    /// Selects the word at each cursor without a selection. If there is none,
+    /// returns the search for the next match of the selection.
+    pub fn select_word_or_search(&mut self) -> Option<NextMatch> {
         if self.cursors.all.iter().any(Selection::is_empty) {
             let words = self.cursors.all.iter().map(|s| {
                 if s.is_empty() {
@@ -619,27 +644,24 @@ impl Buffer {
             });
             let words = words.collect();
             self.set_cursors(words, self.cursors.primary);
-            return;
+            return None;
         }
-        let last = self.primary().range();
-        let needle = self.rope.slice(last.clone()).to_string();
-        let taken = |start: usize| self.cursors.all.iter().any(|s| s.range().start == start);
-        let next = self
-            .find_from(&needle, last.end)
-            .or_else(|| self.find_from(&needle, 0))
-            .filter(|&start| !taken(start));
-        if let Some(start) = next {
-            self.add_selection(Selection {
-                anchor: start,
-                head: start + needle.chars().count(),
-            });
-        }
+        Some(NextMatch {
+            rope: self.rope.clone(),
+            version: self.version,
+            selected: self.primary(),
+        })
     }
 
-    /// Finds single-line text at or after a position.
-    fn find_from(&self, needle: &str, from: usize) -> Option<usize> {
-        let found = find_text(&self.rope, needle, self.rope.char_to_byte(from))?;
-        Some(self.rope.byte_to_char(found))
+    /// Adds what a search found, unless it is selected already, or the text or
+    /// the selection has changed since the search began.
+    pub fn add_match(&mut self, search: &NextMatch, found: Selection) {
+        let same = search.version == self.version && search.selected == self.primary();
+        let start = found.range().start;
+        let taken = self.cursors.all.iter().any(|s| s.range().start == start);
+        if same && !taken {
+            self.add_selection(found);
+        }
     }
 
     fn word_at(&self, pos: usize) -> Selection {
@@ -861,7 +883,7 @@ mod tests {
                     2 => b.delete(Motion::Left),
                     3 => b.delete(Motion::WordRight),
                     4 => b.move_all(Motion::WordRight, true),
-                    5 => b.add_next_match(),
+                    5 => add_next_match(&mut b),
                     6 => drop(b.cut()),
                     7 => b.paste(&["1".into(), "2".into(), "3".into()], "\n"),
                     8 => b.indent("  "),
@@ -896,14 +918,40 @@ mod tests {
         assert_eq!(b.primary().head, 7);
     }
 
+    fn add_next_match(b: &mut Buffer) {
+        if let Some(search) = b.select_word_or_search()
+            && let Some(found) = search.find()
+        {
+            b.add_match(&search, found);
+        }
+    }
+
+    #[test]
+    fn a_match_is_not_added_to_a_changed_text_or_selection() {
+        let mut b = buffer("foo bar foo");
+        add_next_match(&mut b);
+        let search = b.select_word_or_search().unwrap();
+        let found = search.find().unwrap();
+        cursors(&mut b, &[4]);
+        b.add_match(&search, found);
+        assert_eq!(b.selections(), [Selection::at(4)]);
+        b.select_all();
+        let search = b.select_word_or_search().unwrap();
+        b.insert("x");
+        b.select_all();
+        b.add_match(&search, Selection::at(0));
+        assert_eq!(b.selections().len(), 1);
+        assert_eq!(b.primary().range(), 0..1);
+    }
+
     #[test]
     fn next_match_selects_the_word_then_adds_matches() {
         let mut b = buffer("foo bar foo\nfoo");
         for _ in 0..3 {
-            b.add_next_match();
+            add_next_match(&mut b);
         }
         assert_eq!(b.selections().len(), 3);
-        b.add_next_match();
+        add_next_match(&mut b);
         assert_eq!(b.selections().len(), 3);
         b.insert("z");
         assert_eq!(b.rope().to_string(), "z bar z\nz");

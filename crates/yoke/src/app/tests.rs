@@ -775,6 +775,30 @@ fn a_search_does_not_move_the_cursor_of_another_tab() {
 }
 
 #[test]
+fn typing_after_select_next_waits_for_the_match() {
+    let mut run = start(&[("a", "foo bar foo\nfoo\n")], &["a"]);
+    // As fast as this, all but the first key arrive during a search.
+    for _ in 0..4 {
+        run.press("ctrl+d");
+    }
+    assert!(matches!(run.app.wait, Some(Wait::NextMatch)));
+    assert_eq!(run.app.document().buffer.selections().len(), 1);
+    run.typed("z");
+    run.until("matches", |app| app.wait.is_none());
+    assert_eq!(run.text(), "z bar z\nz\n");
+    run.press("ctrl+z");
+    assert_eq!(run.text(), "foo bar foo\nfoo\n");
+    assert_eq!(run.app.document().buffer.selections().len(), 3);
+
+    // Escape goes back to one cursor, also while searching.
+    run.press("esc");
+    run.press("ctrl+d");
+    run.press("esc");
+    run.until("escape", |app| app.wait.is_none());
+    assert_eq!(run.app.document().buffer.selections().len(), 1);
+}
+
+#[test]
 fn patterns_are_checked_and_shown() {
     let mut run = start(&[("a", "a1 b22\n")], &["a"]);
     run.press("ctrl+f");
