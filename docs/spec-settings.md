@@ -142,6 +142,7 @@ theme = "mine"
 | `current-tab` | The tab in front |
 | `chosen` | The chosen row of a list, and the chosen link in the preview |
 | `code` | Code in the preview |
+| `removed`, `added` | Lines in a change that a language model proposes |
 
 `[code]` has the eleven kinds that the highlighter tells apart: `comment`, `constant`, `emphasis`, `function`, `heading`, `keyword`, `link`, `property`, `string`, `strong` and `type`. The preview also uses `heading`, `emphasis`, `strong` and `link`.
 

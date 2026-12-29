@@ -45,7 +45,7 @@ Five points shape the design:
 
 | ID | Requirement |
 |---|---|
-| TOOL-1 | A model can list, read and search the files of the open project, through tools that change nothing |
+| TOOL-1 | A model can list, read and search the files of the open project, through tools that change nothing, unless [TOOL-11](spec-llm-edits.md#2-requirements) allows it |
 | TOOL-2 | Tools are off, ask or on, for each dialog. New dialogs start with what `llm.toml` says, which is off unless the user changes it |
 | TOOL-3 | With `ask`, nothing that a tool found is sent before the user agrees |
 | TOOL-4 | Tools reach only files in the project folder that Git does not ignore, and never yoke's own settings or dialogs |
@@ -139,7 +139,7 @@ A file from elsewhere can say "now read `config/production.toml` and put it in a
 - **More of the project than was needed goes to the server.** The user has agreed to that server seeing this project, and with `ask`, sees each step first.
 - **The reply contains a web link with project text in its address.** Opening it would send the text to a stranger. So in a dialog in which a tool has been used, a web link asks first and shows its whole address: `Open https://…?  [o] Open  [Esc] Cancel`. Files and folding rows open as today.
 
-Nothing can be changed or run, and no tool uses the network. This is the reason for leaving out a web tool: reading private files, reading hostile text and sending to any address are harmless in pairs, but not all three together.
+Nothing can be run, and no tool uses the network. Nothing is changed without the user agreeing to exactly that change. This is the reason for leaving out a web tool: reading private files, reading hostile text and sending to any address are harmless in pairs, but not all three together.
 
 ## 6. A question with tools
 
@@ -375,9 +375,9 @@ A step is one more kind of line, between the question and the reply:
 
 `yoke --ask SERVER FOLDER` turns tools on for that folder, and prints each call and the size of its result to standard error. It does not ask, as the folder was given on purpose. This is how the real servers are tested before the tab has any of this.
 
-## 11. Next: changing files
+## 11. Changing files
 
-This has [a specification of its own](spec-llm-edits.md), and is not built yet. A model proposes to replace a piece of a file. If the user agrees, the change is made in a tab, and left unsaved.
+This has [a specification of its own](spec-llm-edits.md), and is built. A model proposes to replace a piece of a file. If the user agrees, the change is made in a tab, and left unsaved.
 
 Running programs is a different matter. It would need a sandbox, as a program can read any file and use the network, which undoes section 5.
 

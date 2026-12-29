@@ -90,7 +90,7 @@ Images, diagrams, mathematics and HTML blocks appear as labels such as `[image: 
 
 ## Dialogs with a language model
 
-`F4` opens a tab for a dialog with a model on DeepSeek or on your own [Ollama](https://ollama.com) server. Write in the box at the bottom. `Enter` sends, `Alt+Enter` adds a line, and `Esc` stops a reply. A question that was stopped or failed comes back to the box, and is not part of what is sent next.
+`F4` opens a tab for a dialog with a model on DeepSeek or on your own [Ollama](https://ollama.com) server. Write in the box at the bottom. `Enter` sends, `Alt+Enter` adds a line, and `Esc` stops a reply. A question that was stopped or failed comes back to the box, and is not part of what is sent next, unless the model had changed files.
 
 The row at the top names the server and the model. It says `remote` if messages leave your network, and `remote?` if that is not known. Only what you write or attach in dialogs is sent, unless you turn on tools.
 
@@ -98,7 +98,7 @@ The row at the top names the server and the model. It says `remote` if messages 
 
 What the model thought before a reply is folded into one row, such as `▸ thinking: 1204 characters`. Click on it to show or hide it, or press `F9`, choose it with `Tab` and press `Enter`.
 
-**Tools** let the model list, read and search the files of the open project. They change nothing, and are off until you turn them on, with **Change LLM Tools** for one dialog or in the settings:
+**Tools** let the model list, read and search the files of the open project. They are off until you turn them on, with **Change LLM Tools** for one dialog or in the settings:
 
 | | |
 |---|---|
@@ -107,6 +107,10 @@ What the model thought before a reply is folded into one row, such as `▸ think
 | `on` | What they find is sent at once |
 
 Each call is a row that shows, when you open it, exactly what the model got. Tools do not reach files that Git ignores, files outside the project, or yoke's own settings and dialogs. In a folder without Git nothing is ignored, and yoke says so. They do not know which files are secret: one that Git tracks can be sent. The model stops after 20 steps. In a dialog that used tools, a web link shows its address and asks before it opens.
+
+**Allow or Stop LLM Edits** lets the model also propose changes to those files, if tools are on. It does so for one dialog, and is off at first. You see each change in full, and nothing happens until you agree: `c` makes all changes of the step, `r` refuses them, and `Esc` lets you look first. There is no way to agree in advance.
+
+Changes are made in tabs and are **not saved**. `Ctrl+Z` in the tab takes them back, one step for each file. If you stop a reply after a change was made and ask again, a small model may propose the same change once more: refuse it, or a line may be there twice. The path in a row opens the file at the change. Look closely at files that are run later, such as build scripts: a file that the model has read can mislead it. Files that tools cannot reach cannot be changed, and neither can `.gitignore`, which says what the model may see. Nothing can be created, moved, deleted or run.
 
 To copy a part of the messages, drag over it and press `Ctrl+C`, or right-click for a menu with **Copy** and **Copy All**. By keyboard, press `F9`, move with `Left` and `Right`, and select with `Shift` and the arrows. **Copy All**, or **Copy LLM Dialog** in the palette, takes the whole dialog without what is folded.
 
@@ -127,11 +131,13 @@ model = "qwen3.6:35b-a3b"  # leave out to choose from a list
 think = "off"          # or "on", or a level that the model has
 # num-ctx = 32768      # the size of the context, in tokens
 tools = "off"          # or "ask", "on"
+edits = "off"          # or "ask"
 
 [deepseek]
 model = "deepseek-flash"
 think = "high"         # or "off", "low", "max"
 tools = "off"
+edits = "off"
 ```
 
 The key for DeepSeek comes from the variable `DEEPSEEK_API_KEY`, or from the file `~/.config/yoke/deepseek.key`, which only you may be able to read (`chmod 600`).

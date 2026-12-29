@@ -1,6 +1,6 @@
 # Changing files from LLM dialogs
 
-For release 0.1. Proposed on 29 December 2026, and not built yet. [Section 12](#12-decisions) says what the owner decided. "Today" means the code at `745f0c6`.
+For release 0.1. Proposed and built on 29 December 2026. [Section 12](#12-decisions) says what the owner decided. "Today" means the code at `745f0c6`.
 
 ## 1. Summary
 
@@ -39,7 +39,7 @@ Six points shape the design:
 
 These change with it:
 
-- **TOOL-1** says that tools "change nothing". It will say "change nothing unless TOOL-11 allows it".
+- **TOOL-1** said that tools "change nothing". It now says "unless TOOL-11 allows it".
 - **Point 4 of the dialog specification** stays true: nothing in a reply is run or written to a file by itself.
 
 ## 3. The tool
@@ -70,15 +70,16 @@ These change with it:
 | Case | Result |
 |---|---|
 | Made | `changed src/disk.rs at line 212, in the editor. It is not saved yet, and the user may still change it` |
-| Refused | `error: the user refused this change` |
-| Not there | `error: old_text is not in src/disk.rs. Read the file again, and copy the text without the line numbers` |
-| Several times | `error: old_text is in src/disk.rs 3 times, at lines 4, 90 and 212. Add lines around it`, with at most 10 lines |
+| Refused | `error: the user refused` |
+| Not there | `error: old_text is not in src/disk.rs. Read the file again, and copy the text exactly, without the line numbers` |
+| Several times | `error: old_text is in src/disk.rs 3 times, at line 4, 90, 212. Add the lines around it`, with at most 10 lines |
 | Both texts are the same | `error: old_text and new_text are the same` |
 | `old_text` is empty | `error: old_text is missing` |
-| Another call of the step failed | `error: not made, as another change in this step failed` |
+| The file was changed while the user was asked, and the change does not fit any more | `error: the file has changed meanwhile. Read it again` |
+| Another change of the step failed | `error: not made, as another change in this step failed` |
 | Not possible: section 4 | `error: src/x.rs cannot be changed`, or, if the model may not know of it, `error: there is no file src/x.rs in the project` |
 
-An empty text means that something is missing today (`Arguments::needed`). For `new_text`, only its absence does.
+For the other arguments, an empty text means that they are missing. For `new_text`, only its absence does.
 
 **Size.** Each text is at most 16,000 characters. A file of more than 10 MB cannot be changed.
 
@@ -107,10 +108,10 @@ A file from elsewhere may tell the model to plant something. It can then propose
 
 ### Errors can tell something
 
-`old_text is not in the file` answers a question about the file. A model could find out a text piece by piece without the user agreeing to send anything. Today, a step in which every call failed is sent without asking, as errors contain only what the model said itself. That must become exact:
+`old_text is not in the file` answers a question about the file. A model could find out a text piece by piece without the user agreeing to send anything. A step in which every call failed used to be sent without asking, as errors contain only what the model said itself. That was not exact:
 
 - An error that depends on the contents of a file counts as something found. With `ask`, it is sent only if the user agrees.
-- This already applies to two errors of `read_file`: how many lines a file has, and that it is binary. They are corrected with this.
+- This also applies to errors of `read_file`: how many lines a file has, that it is binary, and that it is too large. They were sent without asking before.
 
 ## 5. A step with changes
 
@@ -124,16 +125,16 @@ calls ─► run on a copy ─► something found, and tools are "ask"?  ─► 
 2. If one change of a step fails, none of them is offered, and each gets an error.
 3. The question about sending comes first, if there is one. Refusing it does not refuse the changes.
 4. The question about the changes comes next.
-5. If the user agrees, files that are not open are loaded on the disk thread. When all of them are there, and nothing has changed, all changes are made at once.
+5. If the user agrees, files that are not open are loaded on another thread. When all of them are there, and nothing has changed, all changes are made at once.
 6. The step is written to the dialog's file, and the next request goes out.
 
 **Changes are made last.** Until now, all results of a step can still become an error: when tools are turned off, or when the context is nearly full. After a change was made, that would tell the model something false. So the size of the step is checked before the question, and nothing can come between making the changes and writing the step.
 
-**If the text has changed** while the question was open, because the user went on typing or another program wrote the file, the change is worked out again. If it still fits, it is shown and asked about again. If not, the model gets the error.
+**If the text has changed** while the question was open, because the user went on typing or another program wrote the file, the change is worked out again. If it still fits, it is shown and asked about again. If not, the model gets an error that says nothing about the new text.
 
 **A step that would be the 21st** is not run, as today, so no change is offered.
 
-**Opening in the background.** Opening a file today holds back what is typed, brings its tab to the front and may ask about unsaved text. Here, the file gets a tab after the others and nothing else happens. If the user opens the same file meanwhile, that tab is used.
+**Opening in the background.** Opening a file otherwise holds back what is typed, brings its tab to the front and may ask about unsaved text. Here, the file gets a tab after the others and nothing else happens. The cursor in it is at the change. If the user opens the same file at that moment, there is still only one tab.
 
 ### Stopping, and failures
 
@@ -147,7 +148,7 @@ The last row is new, and necessary. The question goes back to the box, so the li
 
 With tools off, steps are not sent, as today. The model then cannot change anything either.
 
-What both servers make of a question that follows a result directly, without a reply between them, must be tried first. If one refuses it, the next question begins with a note about what was changed.
+A question then follows a result directly, without a reply between them. Section 9 says what the servers make of that.
 
 ## 6. The tab
 
@@ -213,9 +214,9 @@ edits = "off"
 
 | Where | Change |
 |---|---|
-| `yoke/src/tools.rs` | The fourth tool, listed only if edits are allowed. Finding the place and working out a `Change`. It still changes nothing |
-| `yoke-project` | Whether a file is writable, beside `save`, which knows this already |
-| `yoke/src/disk.rs` | A job that loads several files, without opening them |
+| `yoke/src/tools.rs` | The fourth tool, listed only if edits are allowed. It works out a `Change`, and still changes nothing |
+| `yoke-project` | Whether a file is writable, beside `save`, which needs this too |
+| `yoke/src/tools/edit.rs` (new) | Finding the place, the lines to show, and several changes as one replacement |
 | `yoke/src/app/dialog/edits.rs` (new) | The question, checking versions, making the changes |
 | `yoke/src/app/dialog/steps.rs` | The order of the two questions. When a step may be sent without asking |
 | `yoke/src/app/dialog.rs` | Which exchanges are sent. Rows with changes |
@@ -226,11 +227,14 @@ edits = "off"
 pub struct Change {
     pub path: PathBuf,           // the real one
     pub seen: Seen,              // the text it was worked out for
+    pub line: usize,
+    pub shown: Vec<String>,      // for the user
     pub place: Range<usize>,     // characters
-    pub text: String,            // with the line ends of the file
+    pub new: String,             // with the line ends of the file
+    pub text: Rope,              // all of the file afterwards
 }
 
-pub enum Seen { Open { id: Id, version: u64 }, Disk(Fingerprint) }
+pub enum Seen { Open { id: u64, version: u64 }, Disk(Fingerprint) }
 ```
 
 **The dialog's file.** The call has the texts already, and its result says whether the change was made, so a step needs nothing new. The question's line gets `edits`. The format stays at version 2, as no release has it yet.
@@ -247,7 +251,9 @@ For each server, at least 20 tasks. Recorded are how many changes fit at the fir
 
 **The limit:** at least 80% with the right effect. If the local model stays below that, the form in section 3 is reconsidered before anything else is built.
 
-Also tried here: a question that directly follows a result (section 5).
+**Result:** DeepSeek got 20 of 20 right, and the local model 19 of 20. [checks.md](checks.md#results-on-29-december-2026-1) has the details.
+
+Also tried here: a question that directly follows a result (section 5). Both servers accept it. DeepSeek saw that the change was made. The local model often proposed the same change again, in 2 of 3 tries, and a note that the change was made did not reliably prevent it. So there is no such note. The user sees the change again, and can refuse it.
 
 ## 10. Tests
 
@@ -272,8 +278,8 @@ One pull request at a time, each merged before the next begins.
 | PR | What | Done when |
 |---|---|---|
 | 1 | `edit_file` in `tools.rs`, and `--ask` with `--edits` | Section 9 is done, and its results are in [checks.md](checks.md) |
-| 2 | Errors that tell something; exchanges with changes are sent again; files open in the background | The tests for each pass. The model still cannot change anything in the editor |
-| 3 | The rows, the question, the setting and the command | TOOL-11 to TOOL-17, with both servers |
+| 2 | Errors that tell something; exchanges with changes are sent again | The tests for each pass. The model still cannot change anything in the editor |
+| 3 | The rows, the question, making the changes, the setting and the command | TOOL-11 to TOOL-17, with both servers |
 | 4 | README, the changes to the other two specifications, and the checks by hand | [checks.md](checks.md) has a row for each requirement |
 
 ## 12. Decisions
