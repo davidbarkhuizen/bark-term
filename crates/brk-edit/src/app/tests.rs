@@ -637,6 +637,48 @@ fn the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs() {
 }
 
 #[test]
+fn the_scroll_bar_shows_the_place_and_can_be_dragged() {
+    let left = MouseButton::Left;
+    let handle = |run: &mut Run| {
+        run.screen();
+        run.app.places.handle.map(|h| (h.x, h.y, h.height))
+    };
+    // Ten rows of text are on screen, from row 1.
+    let mut run = start(&[("a", &"line\n".repeat(39))], &["a"]);
+    assert_eq!(handle(&mut run), Some((69, 1, 3)));
+    // The handle can be held at any row, and the mouse may leave the bar.
+    run.mouse(MouseEventKind::Down(left), 69, 2);
+    assert_eq!(run.app.document().view.top_line(), 0);
+    run.mouse(MouseEventKind::Drag(left), 30, 11);
+    assert_eq!(run.app.document().view.top_line(), 30);
+    assert_eq!(handle(&mut run), Some((69, 8, 3)));
+    run.mouse(MouseEventKind::Up(left), 30, 11);
+    run.mouse(MouseEventKind::Drag(left), 69, 1);
+    assert_eq!(run.app.document().view.top_line(), 30);
+    // Elsewhere on the bar, the handle comes to the mouse.
+    run.mouse(MouseEventKind::Down(left), 69, 1);
+    assert_eq!(run.app.document().view.top_line(), 0);
+    let buffer = &run.app.document().buffer;
+    assert_eq!(buffer.selections(), [Selection::at(0)]);
+
+    // Also inside a single wrapped line.
+    let mut run = start(&[("a", &"word ".repeat(1000))], &["a"]);
+    run.mouse(MouseEventKind::Down(left), 69, 1);
+    run.mouse(MouseEventKind::Drag(left), 69, 10);
+    assert_eq!(handle(&mut run), Some((69, 10, 1)));
+    assert!(run.screen()[10].ends_with("word"));
+
+    let mut run = start(&[("a", "all of it\n")], &["a"]);
+    assert_eq!(handle(&mut run), None);
+
+    // A preview in place of the text has none.
+    let mut run = start(&[("a.md", &"line\n\n".repeat(20))], &["a.md"]);
+    assert!(handle(&mut run).is_some());
+    run.press("f8");
+    assert_eq!(handle(&mut run), None);
+}
+
+#[test]
 fn hostile_names_are_shown_safely() {
     let mut run = start(&[], &["a\x1b]0;x\x07"]);
     assert!(

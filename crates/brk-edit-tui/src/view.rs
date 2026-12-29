@@ -84,7 +84,8 @@ impl View {
         self.area = area;
         self.text = Rect {
             x: area.x + gutter,
-            width: area.width - gutter,
+            // The last column of a document is for the scroll bar.
+            width: (area.width - gutter).saturating_sub(self.numbers.into()),
             ..area
         };
         let rope = buffer.rope();
@@ -144,6 +145,62 @@ impl View {
                 top = self.next(buffer, top).unwrap_or(top);
             }
         }
+        self.set_top(buffer, top);
+    }
+
+    // ---- scroll bar ----
+
+    /// How many lines are above, on and below the screen. Wrapped lines count
+    /// in part, as finding all their rows would mean measuring the whole text.
+    fn extent(&self, buffer: &Buffer) -> (f64, f64, f64) {
+        let rope = buffer.rope();
+        let first = self.top_row(buffer);
+        let last = self.rows(buffer, first).last().unwrap_or(first);
+        let lines = |line: usize, pos: usize| {
+            let start = rope.line_to_char(line);
+            let length = (buffer.line_end(line) - start).max(1);
+            line as f64 + (pos - start) as f64 / length as f64
+        };
+        let above = lines(first.line, first.start);
+        let end = if last.end == buffer.line_end(last.line) {
+            (last.line + 1) as f64
+        } else {
+            lines(last.line, last.end)
+        };
+        (above, end - above, rope.len_lines() as f64 - end)
+    }
+
+    /// The handle of the scroll bar, or none if all the text is visible.
+    pub fn handle(&self, buffer: &Buffer) -> Option<Rect> {
+        let (above, on, below) = self.extent(buffer);
+        if above + below <= 0.0 || self.area.is_empty() {
+            return None;
+        }
+        let height = f64::from(self.area.height);
+        let size = (height * on / (above + on + below)).round();
+        let size = size.min(height - 1.0).max(1.0);
+        let start = (above / (above + below) * (height - size)).round();
+        Some(Rect {
+            x: self.area.right() - 1,
+            y: self.area.y + start as u16,
+            width: 1,
+            height: size as u16,
+        })
+    }
+
+    /// Scrolls so that the handle starts at a row of the screen.
+    pub fn move_handle(&mut self, buffer: &Buffer, y: u16) {
+        let Some(handle) = self.handle(buffer) else {
+            return;
+        };
+        let free = self.area.height - handle.height;
+        let down = y.saturating_sub(self.area.y).min(free);
+        let (above, _, below) = self.extent(buffer);
+        let above = (above + below) * f64::from(down) / f64::from(free.max(1));
+        let line = (above as usize).min(buffer.rope().len_lines() - 1);
+        let start = buffer.rope().line_to_char(line);
+        let length = (buffer.line_end(line) - start) as f64;
+        let top = self.row_at(buffer, start + (above.fract() * length) as usize);
         self.set_top(buffer, top);
     }
 

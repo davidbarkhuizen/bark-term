@@ -48,6 +48,8 @@ pub struct Places {
     /// The text and its preview together.
     pub text: Rect,
     pub preview: Option<Rect>,
+    /// The handle of the scroll bar.
+    pub handle: Option<Rect>,
     pub results: Rect,
     pub menu: Option<MenuPlace>,
 }
@@ -131,6 +133,10 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         scene.found,
         theme,
     );
+    if source.is_some() {
+        places.handle = document.view.handle(&document.buffer);
+        screen.set_style(places.handle.unwrap_or_default(), theme.bar);
+    }
     if scene.focus != Focus::Editor {
         cursor = None;
     }
