@@ -151,7 +151,7 @@ Events carry the dialog's id, so that those for a closed one are dropped (archit
 
 Each request has an `Agent` of its own, as shutting one down is final.
 
-**Where tools would fit.** `Event` gets a `Call`, and `Message` gets a result. Nothing is added for this now.
+**Where tools would fit.** `Event` gets a `Call`, and `Message` gets a result. Nothing is added for this now. [Their specification](spec-llm-tools.md), also for release 0.1, has the details.
 
 ## 5. The two servers
 
