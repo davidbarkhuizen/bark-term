@@ -6,7 +6,7 @@ mod buffer;
 mod format;
 mod search;
 
-pub use buffer::{Buffer, ByteEdit, Motion, Point, Selection};
+pub use buffer::{Buffer, ByteEdit, Motion, Point, Selection, join};
 pub use format::{Format, Indent};
 pub use ropey::{Rope, RopeSlice};
 pub use search::{Query, Replacement, SearchError, find_all, replace_all};
