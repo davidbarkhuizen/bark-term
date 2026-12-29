@@ -6,7 +6,7 @@ Agreed on 29 December 2026, for release 0.1, and built. "Today" means the code a
 
 | Wanted | What exists already |
 |---|---|
-| A settings file from the start, which sets at least the theme | `~/.config/brk-edit/settings.toml` is read at the start if it exists. It is only written when the user runs Open Settings and saves |
+| A settings file from the start, which sets at least the theme | `~/.config/yoke/settings.toml` is read at the start if it exists. It is only written when the user runs Open Settings and saves |
 | Settings changed in the app are kept | Turn Soft Wrap On or Off is the only such command. Its effect is lost on exit, and also when the settings file is saved in a tab |
 | Soft wrap is on by default | It is off |
 | Colours belong to the theme, not to the settings | The `theme` setting names one of three built-in themes: `terminal`, `dark` and `light` |
@@ -16,7 +16,7 @@ Three points shape the design:
 
 1. **`cargo install` cannot create a settings file.** It copies the program and runs nothing afterwards. The first start is the earliest moment that works for every way of installing.
 2. **The settings file belongs to the user.** A change made in the app must touch one value, and keep the comments, order and other settings.
-3. **The file can change in other ways at the same time**: in a tab, in another brk-edit, or in another program.
+3. **The file can change in other ways at the same time**: in a tab, in another yoke, or in another program.
 
 ## 2. Requirements
 
@@ -46,7 +46,7 @@ indent = 4
 **Creating it**
 
 - It happens when the editor starts, not for `--help`, `--version`, `--check` or `--search`.
-- It goes in `$XDG_CONFIG_HOME/brk-edit/` if that is set, and otherwise in `~/.config/brk-edit/`, as now. The folder is created too.
+- It goes in `$XDG_CONFIG_HOME/yoke/` if that is set, and otherwise in `~/.config/yoke/`, as now. The folder is created too.
 - An existing file is never replaced, even if it is empty or invalid. The file appears complete or not at all, also if two editors start together. If the path is a symbolic link whose target is missing, for example because a disk with dotfiles is not mounted, nothing is created.
 - If it is created, the editor says nothing. If it cannot be, for example in a read-only home folder, the editor starts with the defaults and also says nothing. Changing a setting later gives the reason (section 5).
 - If the file is deleted, the next start creates it again.
@@ -72,7 +72,7 @@ This covers Turn Soft Wrap On or Off, and Change Theme (section 7).
 2. The disk thread then reads the file, changes the one value and saves it with the function that saves every other file, so permissions are kept. The path is resolved first, so a settings file that is a symbolic link, as in many dotfile set-ups, stays one.
 3. Quitting waits up to 2 seconds for a change that is still being written. A stuck disk or a failed write never prevents quitting; the change is then lost without a message. When the terminal closes or the program is told to stop (`SIGHUP`, `SIGTERM`), it does not wait.
 
-This means that turning soft wrap off to look at one wide table turns it off in every open brk-edit, and in later sessions, until it is turned on again.
+This means that turning soft wrap off to look at one wide table turns it off in every open yoke, and in later sessions, until it is turned on again.
 
 | Situation | What happens |
 |---|---|
@@ -90,7 +90,7 @@ One wrong name or value in the file makes the whole file invalid, as today. Appl
 
 ### Changes made elsewhere (CONF-9)
 
-Another brk-edit, another program, or a tool that manages dotfiles may change the file.
+Another yoke, another program, or a tool that manages dotfiles may change the file.
 
 - Each editor watches the settings file for as long as it runs, with the watcher it has for open files. It reads the file 100 ms after a change, as other programs may still be writing.
 - What is read is compared with what the file said before, not with the settings in use. Only the settings whose value changed in the file are applied. A change that could not be kept therefore stays in use until its own setting changes in the file, and an edit to a comment does nothing.
@@ -107,7 +107,7 @@ Another brk-edit, another program, or a tool that manages dotfiles may change th
 
 ## 6. Theme files (CONF-6)
 
-A theme is a file in `~/.config/brk-edit/themes/`, and its name without `.toml` is the name of the theme. `themes/mine.toml`:
+A theme is a file in `~/.config/yoke/themes/`, and its name without `.toml` is the name of the theme. `themes/mine.toml`:
 
 ```toml
 # Everything not listed here comes from this built-in theme.
@@ -178,7 +178,7 @@ Headings in the preview, and some labels, add bold or underline of their own to 
 | `main.rs` | Create the file, report files that cannot be read, load the theme |
 | `disk.rs` | Jobs to read the settings, to change one, to list themes, and to load one. Finish before quitting. Try again to watch a folder that did not exist |
 | `app.rs` | One home for soft wrap: today there is both `App::wrap` and `Settings::soft_wrap`. Send changes to the disk thread and wait for them on quitting. Watch the file and apply it. Change Theme |
-| `brk-edit-tui/theme.rs` | Hold a whole style for each kind of code. Today it holds only a palette number, and bold, italic and underline are fixed in `Theme::kind` |
+| `yoke-tui/theme.rs` | Hold a whole style for each kind of code. Today it holds only a palette number, and bold, italic and underline are fixed in `Theme::kind` |
 | `command.rs`, `prompt.rs` | Change Theme and its action |
 | README, `docs/checks.md`, `docs/spec-v0.1.md`, settings template | Describe the new behaviour |
 
@@ -205,7 +205,7 @@ There is no new dependency. The `toml` library cannot write a file and keep its 
 - A theme file can be saved when there is no `themes` folder yet.
 - Change Theme applies and keeps the choice, and refuses an invalid theme.
 
-**Wrapping by default, tried on 29 December.** In a scratch copy with only the default changed, all 101 tests of the `brk-edit` crate passed, so none of them depends on it. The speed targets were measured with wrapping off, and must be measured again with `tools/measure.py`.
+**Wrapping by default, tried on 29 December.** In a scratch copy with only the default changed, all 101 tests of the `yoke` crate passed, so none of them depends on it. The speed targets were measured with wrapping off, and must be measured again with `tools/measure.py`.
 
 By hand: open a source file with a theme of one's own in Ptyxis and in tmux.
 
@@ -224,7 +224,7 @@ Agreed:
 | 2 | List all the settings in it, or only the theme? | **All.** The file then shows what can be changed. The cost is that later changes to defaults do not reach existing users |
 | 3 | Add theme files? | **Yes.** With colours kept out of the settings, this is how to override them |
 | 4 | Add Change Theme? | **Yes.** Otherwise soft wrap is the only setting that the app can change |
-| 5 | Should another running brk-edit take over a changed setting at once? | **Yes** |
+| 5 | Should another running yoke take over a changed setting at once? | **Yes** |
 
 Not proposed: settings for each project, exact RGB colours, separate themes by time of day, or importing themes from other editors.
 

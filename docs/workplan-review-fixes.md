@@ -46,7 +46,7 @@ Lost text comes first, then wrong text, then the rest. Only PR 3 depends on anot
 
 **Bug.** After a crash, open `a.txt` and press `Esc` at the question about its unsaved text. Then run Recover Unsaved Text and choose `a.txt`. Its tab is shown and nothing is restored.
 
-**Cause.** `App::list_copies` (`crates/brk-edit/src/app.rs:883`) uses `Action::OpenFile` for every copy that has a path. For an open file the answer is `Opened::Already`, which only shows the tab.
+**Cause.** `App::list_copies` (`crates/yoke/src/app.rs:883`) uses `Action::OpenFile` for every copy that has a path. For an open file the answer is `Opened::Already`, which only shows the tab.
 
 **Fix.** In `app.rs`:
 
@@ -59,9 +59,9 @@ If the open document has newer edits, restoring replaces them. That is one undo 
 
 ## PR 2: Do not copy nothing
 
-**Bug.** Copy a paragraph, go to the empty last line and press `Ctrl+C` or `Ctrl+X`. The paragraph is gone from the clipboard, both inside brk-edit and on the desktop.
+**Bug.** Copy a paragraph, go to the empty last line and press `Ctrl+C` or `Ctrl+X`. The paragraph is gone from the clipboard, both inside yoke and on the desktop.
 
-**Cause.** `Buffer::copy` returns one empty piece there, and `Clipboard::copy` (`crates/brk-edit-tui/src/clipboard.rs:63`) stores and sends it.
+**Cause.** `Buffer::copy` returns one empty piece there, and `Clipboard::copy` (`crates/yoke-tui/src/clipboard.rs:63`) stores and sends it.
 
 **Fix.** Return at the start of `Clipboard::copy` if every piece is empty. `App::paste` has the same check. This one place covers both Copy and Cut.
 
@@ -74,7 +74,7 @@ If the open document has newer edits, restoring replaces them. That is one undo 
 - In a CRLF file, the pieces are joined with LF alone, so the file gets mixed line endings. The specification says that every line end in pasted text becomes the file's own.
 - With nothing selected, whole lines are copied. Each piece already ends its line, and joining adds another line end: `one\n` and `two\n` become `one\n\ntwo\n`. Other programs get the blank line too.
 
-**Cause.** `pieces.join("\n")`, in `Buffer::paste` (`crates/brk-edit-core/src/buffer.rs:239`), `Clipboard::copy` and `Clipboard::paste`.
+**Cause.** `pieces.join("\n")`, in `Buffer::paste` (`crates/yoke-core/src/buffer.rs:239`), `Clipboard::copy` and `Clipboard::paste`.
 
 **Fix.**
 
@@ -91,7 +91,7 @@ If the open document has newer edits, restoring replaces them. That is one undo 
 
 **Bug.** In a very large file, press `F3` and change tab before the search ends. The cursor of the other tab jumps to a match there.
 
-**Cause.** `Find::then` says where to go once the matches are known, but not in which document. `App::found` (`crates/brk-edit/src/app/find.rs:294`) takes the change of tab for a change of the text, and searches the new tab. With the find bar open, `refresh_matches` starts that search as well.
+**Cause.** `Find::then` says where to go once the matches are known, but not in which document. `App::found` (`crates/yoke/src/app/find.rs:294`) takes the change of tab for a change of the text, and searches the new tab. With the find bar open, `refresh_matches` starts that search as well.
 
 **Fix.** Keep the document with the jump: `then: Option<(Id, Then)>`. `search` stores the current document's id, and `go_to_match`, the only place that acts on it, does nothing if the current document is another one.
 
@@ -103,7 +103,7 @@ Do not clear `then` in `App::show` instead. The tab also changes without it, for
 
 **Bug.** In a terminal that reports them, the Back button acts as a left click and Forward as a middle click. Back moves the cursor and loses the selection, or opens a file in the tree.
 
-**Cause.** `mouse_event` (`crates/brk-edit-tui/src/input/parser.rs:291`) reads the button from the low two bits. The side buttons are 128 and 129.
+**Cause.** `mouse_event` (`crates/yoke-tui/src/input/parser.rs:291`) reads the button from the low two bits. The side buttons are 128 and 129.
 
 **Fix.** Return `None` if `code & 128 != 0`. The sequence is then read and ignored, like other unknown ones.
 
@@ -113,7 +113,7 @@ Do not clear `then` in `App::show` instead. The tab also changes without it, for
 
 **Bug.** Open `gen/a.rs`, switch to a Git branch without `gen`, and switch back. Later changes to the file by other programs go unnoticed until the tab changes or the file is saved.
 
-**Cause.** The kernel stops watching a deleted folder. `Watch::set` (`crates/brk-edit/src/disk.rs:484`) still has it in `folders`, so it never asks again.
+**Cause.** The kernel stops watching a deleted folder. `Watch::set` (`crates/yoke/src/disk.rs:484`) still has it in `folders`, so it never asks again.
 
 **Fix.**
 

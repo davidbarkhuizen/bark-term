@@ -1,0 +1,367 @@
+//! Searching and replacing in all files of a project.
+
+use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use ignore::{WalkBuilder, WalkState};
+use yoke_core::{Query, Replacement, Rope, find_all, replace_all};
+
+use crate::file::{BOM, Fingerprint, LoadError, SaveError, is_binary, load, read, save};
+use crate::recovery::Store;
+
+/// More matches than this are of no use in a list.
+const MOST: usize = 100_000;
+
+/// Why nothing was replaced in a file.
+pub const CHANGED: &str = "changed since the search";
+pub const NOT_UTF8: &str = "not valid UTF-8";
+
+/// How much of a line is shown before a match, and in all, in bytes.
+const BEFORE: usize = 40;
+const EXCERPT: usize = 240;
+
+/// The contents of a file that is open in the editor.
+pub struct OpenText {
+    pub text: Rope,
+    pub id: u64,
+    pub version: u64,
+    /// Not valid UTF-8 on disk, so read-only.
+    pub lossy: bool,
+}
+
+pub struct Search<'a> {
+    pub folder: &'a Path,
+    pub query: &'a Query,
+    /// Work out replacements, too.
+    pub template: Option<&'a str>,
+    /// Searched instead of the files on disk.
+    pub open: HashMap<PathBuf, OpenText>,
+    pub cancel: &'a AtomicBool,
+}
+
+pub enum SearchEvent {
+    File(FileMatches),
+    /// Always the last, unless cancelled.
+    Finished {
+        files: usize,
+        /// Stopped early because there were too many matches.
+        cut_short: bool,
+        /// Files that may hold more matches, and why.
+        incomplete: Vec<(PathBuf, String)>,
+    },
+}
+
+#[derive(Debug)]
+pub struct FileMatches {
+    pub path: PathBuf,
+    pub print: Fingerprint,
+    /// The document and its version, if the file is open.
+    pub open: Option<(u64, u64)>,
+    pub matches: Vec<LineMatch>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct LineMatch {
+    /// Counting from 0.
+    pub line: usize,
+    /// Bytes within the line.
+    pub range: Range<usize>,
+    /// Part of the line, for showing.
+    pub excerpt: String,
+    /// The match within the excerpt.
+    pub shown: Range<usize>,
+    pub replacement: Option<String>,
+}
+
+impl Search<'_> {
+    pub fn run(&self, send: impl Fn(SearchEvent) + Sync) {
+        let incomplete = Mutex::new(Vec::new());
+        let files = AtomicUsize::new(0);
+        let count = AtomicUsize::new(0);
+        let report = |path: &Path, why: String| {
+            if let Ok(mut incomplete) = incomplete.lock() {
+                incomplete.push((path.to_owned(), why));
+            }
+        };
+        let full = || count.load(Ordering::Relaxed) >= MOST;
+        let add = |found: FileMatches| {
+            if !found.matches.is_empty() {
+                count.fetch_add(found.matches.len(), Ordering::Relaxed);
+                send(SearchEvent::File(found));
+            }
+        };
+        let walk = WalkBuilder::new(self.folder)
+            .hidden(false)
+            // Only Git's own rules count.
+            .ignore(false)
+            .filter_entry(|entry| entry.file_name() != ".git")
+            .build_parallel();
+        walk.run(|| {
+            Box::new(|entry| {
+                if self.cancel.load(Ordering::Relaxed) || full() {
+                    return WalkState::Quit;
+                }
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(error) => {
+                        report(self.folder, error.to_string());
+                        return WalkState::Continue;
+                    }
+                };
+                // Links are not followed, so nothing is searched twice.
+                if !entry.file_type().is_some_and(|t| t.is_file()) {
+                    return WalkState::Continue;
+                }
+                let path = entry.path();
+                files.fetch_add(1, Ordering::Relaxed);
+                if let Some(open) = self.open.get(path) {
+                    if open.lossy {
+                        report(path, NOT_UTF8.into());
+                    }
+                    add(self.open_file(path, open));
+                    return WalkState::Continue;
+                }
+                match self.file(path) {
+                    Ok(Some((found, lossy))) => {
+                        if lossy {
+                            report(path, NOT_UTF8.into());
+                        }
+                        add(found);
+                    }
+                    Ok(None) => {}
+                    Err(error) => report(path, error.to_string()),
+                }
+                WalkState::Continue
+            })
+        });
+        // Those not saved yet are not on disk to be found.
+        for (path, open) in &self.open {
+            if path.starts_with(self.folder) && !path.exists() {
+                add(self.open_file(path, open));
+            }
+        }
+        if !self.cancel.load(Ordering::Relaxed) {
+            send(SearchEvent::Finished {
+                files: files.into_inner(),
+                cut_short: full(),
+                incomplete: incomplete.into_inner().unwrap_or_default(),
+            });
+        }
+    }
+
+    /// None if the file is binary.
+    fn file(&self, path: &Path) -> Result<Option<(FileMatches, bool)>, LoadError> {
+        let (meta, bytes) = read(path)?;
+        if is_binary(&bytes) {
+            return Ok(None);
+        }
+        let text = bytes.strip_prefix(BOM.as_bytes()).unwrap_or(&bytes);
+        let mut matches = Vec::new();
+        let mut position = Position::default();
+        let mut add = |range: Range<usize>, new: Option<String>| {
+            if matches.len() < MOST {
+                matches.push(position.describe(text, range, new));
+            }
+        };
+        match self.template {
+            Some(t) => self.query.replace(text, t, |(m, new)| add(m, Some(new))),
+            None => self.query.find(text, |m| add(m, None)),
+        }
+        let lossy = std::str::from_utf8(&bytes).is_err();
+        let print = if matches.is_empty() {
+            Fingerprint::Absent
+        } else {
+            Fingerprint::of_bytes(&meta, &bytes)
+        };
+        let found = FileMatches {
+            path: path.to_owned(),
+            print,
+            open: None,
+            matches,
+        };
+        Ok(Some((found, lossy)))
+    }
+
+    fn open_file(&self, path: &Path, open: &OpenText) -> FileMatches {
+        let rope = &open.text;
+        let found: Vec<(Range<usize>, Option<String>)> = match self.template {
+            Some(template) => {
+                let found = replace_all(rope, self.query, template, self.cancel);
+                let found = found.unwrap_or_default().into_iter();
+                found.take(MOST).map(|(m, new)| (m, Some(new))).collect()
+            }
+            None => {
+                let found = find_all(rope, self.query, self.cancel).unwrap_or_default();
+                found.into_iter().take(MOST).map(|m| (m, None)).collect()
+            }
+        };
+        let matches = found.into_iter().map(|(range, new)| {
+            let line = rope.byte_to_line(range.start);
+            let start = rope.line_to_byte(line);
+            let range = range.start - start..range.end - start;
+            // Copy only what is shown, as the line may be very long.
+            let from = range.start.saturating_sub(BEFORE + 4);
+            let to = (range.start + EXCERPT + 4).min(rope.len_bytes() - start);
+            let piece: Vec<u8> = rope
+                .byte_slice(
+                    rope.char_to_byte(rope.byte_to_char(start + from))
+                        ..rope.char_to_byte(rope.byte_to_char(start + to)),
+                )
+                .bytes()
+                .collect();
+            let from = rope.char_to_byte(rope.byte_to_char(start + from)) - start;
+            let local = range.start - from..range.end - from;
+            let (excerpt, shown) = excerpt(&piece, local);
+            LineMatch {
+                line,
+                range,
+                excerpt,
+                shown,
+                replacement: new,
+            }
+        });
+        FileMatches {
+            path: path.to_owned(),
+            print: Fingerprint::Absent,
+            open: Some((open.id, open.version)),
+            matches: matches.collect(),
+        }
+    }
+}
+
+/// Counts lines up to each match, in order.
+#[derive(Default)]
+struct Position {
+    counted: usize,
+    line: usize,
+    line_start: usize,
+}
+
+impl Position {
+    fn describe(&mut self, text: &[u8], m: Range<usize>, new: Option<String>) -> LineMatch {
+        for (i, &byte) in text[self.counted..m.start].iter().enumerate() {
+            if byte == b'\n' {
+                self.line += 1;
+                self.line_start = self.counted + i + 1;
+            }
+        }
+        self.counted = m.start;
+        let range = m.start - self.line_start..m.end - self.line_start;
+        let (excerpt, shown) = excerpt(&text[self.line_start..], range.clone());
+        LineMatch {
+            line: self.line,
+            range,
+            excerpt,
+            shown,
+            replacement: new,
+        }
+    }
+}
+
+/// The part of a line around a match, and where the match is in it.
+fn excerpt(line: &[u8], m: Range<usize>) -> (String, Range<usize>) {
+    let mut from = m.start.saturating_sub(BEFORE);
+    while from < m.start && line[from] & 0xc0 == 0x80 {
+        from += 1;
+    }
+    // Whitespace before the text says nothing here.
+    if from == 0 {
+        let blank = line.iter().take_while(|b| matches!(b, b' ' | b'\t'));
+        from = blank.count().min(m.start);
+    }
+    let mut to = line.len().min(from + EXCERPT);
+    if let Some(end) = line[from..to].iter().position(|&b| b == b'\n') {
+        to = from + end;
+    }
+    let end = m.end.min(to);
+    let before = String::from_utf8_lossy(&line[from..m.start]).into_owned();
+    let middle = String::from_utf8_lossy(&line[m.start..end.max(m.start)]);
+    let after = String::from_utf8_lossy(&line[end.max(m.start)..to.max(m.start)]);
+    let shown = before.len()..before.len() + middle.len();
+    let after = after.trim_end_matches(['\r', '\u{fffd}']);
+    (before + &middle + after, shown)
+}
+
+/// Replacements in one file that is not open.
+pub struct Replace {
+    pub path: PathBuf,
+    /// The file when it was searched.
+    pub print: Fingerprint,
+    /// Matches to leave alone, by number.
+    pub excluded: HashSet<usize>,
+}
+
+/// What happened to each file, with reasons.
+#[derive(Debug, Default)]
+pub struct Report {
+    pub changed: Vec<(PathBuf, usize)>,
+    pub skipped: Vec<(PathBuf, String)>,
+    pub failed: Vec<(PathBuf, String)>,
+}
+
+/// Loads each file again, finds its matches afresh and saves it safely.
+pub fn replace_files(
+    files: Vec<Replace>,
+    query: &Query,
+    template: &str,
+    store: Option<&Store>,
+) -> Report {
+    let mut report = Report::default();
+    for file in files {
+        let path = file.path.clone();
+        match replace_file(file, query, template, store) {
+            Ok(count) => report.changed.push((path, count)),
+            Err(Refusal::Skipped(why)) => report.skipped.push((path, why)),
+            Err(Refusal::Failed(why)) => report.failed.push((path, why)),
+        }
+    }
+    report
+}
+
+enum Refusal {
+    Skipped(String),
+    Failed(String),
+}
+
+fn replace_file(
+    file: Replace,
+    query: &Query,
+    template: &str,
+    store: Option<&Store>,
+) -> Result<usize, Refusal> {
+    let changed = || Refusal::Skipped(CHANGED.into());
+    let mut loaded = load(&file.path).map_err(|e| Refusal::Failed(e.to_string()))?;
+    if !loaded.print.same_text(&file.print) {
+        return Err(changed());
+    }
+    if loaded.lossy {
+        return Err(Refusal::Skipped(NOT_UTF8.into()));
+    }
+    let edits = replace_all(&loaded.text, query, template, &AtomicBool::new(false));
+    let edits = edits.unwrap_or_default().into_iter().enumerate();
+    let edits: Vec<Replacement> = edits
+        .filter(|(number, _)| !file.excluded.contains(number))
+        .map(|(_, edit)| edit)
+        .collect();
+    let text = &mut loaded.text;
+    for (range, new) in edits.iter().rev() {
+        let (start, end) = (text.byte_to_char(range.start), text.byte_to_char(range.end));
+        text.remove(start..end);
+        text.insert(start, new);
+    }
+    match save(&file.path, text, loaded.bom, &loaded.print, store) {
+        Ok(_) => Ok(edits.len()),
+        Err(SaveError::Changed(_)) => Err(changed()),
+        Err(SaveError::Io(error)) if error.kind() == ErrorKind::PermissionDenied => {
+            Err(Refusal::Skipped("read-only".into()))
+        }
+        Err(error) => Err(Refusal::Failed(error.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests;

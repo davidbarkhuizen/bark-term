@@ -56,12 +56,12 @@ The HTML, TOML and TypeScript figures are mostly deliberate or come from the com
 
 **4. Flags can leave a stray character on screen.** Run inside GNOME's terminal library (VTE 0.84), the prototype was edited with several kinds of emoji on screen:
 
-- GNOME draws a joined emoji such as 👩‍👩‍👧 6 columns wide and ❤️ 1 column wide, where brk-edit expects 2. The rest of the line stays correct.
+- GNOME draws a joined emoji such as 👩‍👩‍👧 6 columns wide and ❤️ 1 column wide, where yoke expects 2. The rest of the line stays correct.
 - When a line containing a flag moves left by one column, part of the old flag stays on screen until that part of the line is redrawn. The text itself is not affected.
 
 This breaks EDIT-9. M1 will redraw the whole line when it changes and contains such characters, with a test that runs in the same library.
 
-**5. Copying can go to the wrong place in a tmux session that is used both locally and over SSH.** brk-edit decides whether it is remote from variables that tmux keeps from when the session was started. The internal clipboard always works. M1 should ask tmux instead.
+**5. Copying can go to the wrong place in a tmux session that is used both locally and over SSH.** yoke decides whether it is remote from variables that tmux keeps from when the session was started. The internal clipboard always works. M1 should ask tmux instead.
 
 ## Terminal checks
 

@@ -1,4 +1,4 @@
-# brk-edit: v0.1 specification
+# yoke: v0.1 specification
 
 | | |
 |---|---|
@@ -9,7 +9,7 @@
 
 ## 1. Summary
 
-brk-edit is a small, fast text editor for the Linux terminal, written in Rust. It brings the feel of Sublime Text to the console: modeless editing, tabs, a project tree, strong search, multiple cursors, and settings kept in plain text files. It also previews Markdown, using placeholders for anything a terminal cannot show.
+yoke is a small, fast text editor for the Linux terminal, written in Rust. It brings the feel of Sublime Text to the console: modeless editing, tabs, a project tree, strong search, multiple cursors, and settings kept in plain text files. It also previews Markdown, using placeholders for anything a terminal cannot show.
 
 v0.1 delivers file handling, editing, find and replace (in a file and across a project), the project tree, syntax highlighting, and Markdown preview. Dialogs with language models are part of v0.1 too, and have [a specification of their own](spec-llm-dialog.md).
 
@@ -91,7 +91,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 **Recovery copies.** These rules define FILE-9:
 
 - Unsaved text is copied within 2 seconds of the last edit, at least every 10 seconds during continuous typing, before an in-place write, and on `SIGHUP`, `SIGTERM` and `SIGINT`. After a panic, a copy is attempted.
-- Copies are stored under `$XDG_STATE_HOME/brk-edit` (by default `~/.local/state/brk-edit`), readable only by the user.
+- Copies are stored under `$XDG_STATE_HOME/yoke` (by default `~/.local/state/yoke`), readable only by the user.
 - Each copy records the file's fingerprint and the process that owns it: process ID, start time and boot ID. A copy is offered only when that process is no longer running.
 - A copy is offered when its file is opened. Other copies are announced in the status bar at start-up and opened from the command palette, so they never delay `$EDITOR` use.
 - The previous contents kept by an interrupted in-place write are offered in the same way.
@@ -112,7 +112,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 | EDIT-2 | Undo and redo, grouped into sensible steps, kept after saving; both restore the cursors and selections (`Ctrl+Z`, `Ctrl+Y`) |
 | EDIT-3 | Cut, copy and paste through the system clipboard (`Ctrl+X`, `Ctrl+C`, `Ctrl+V`); with nothing selected, cut and copy take the whole line; a paste is one undo step |
 | EDIT-4 | Multiple cursors: `Ctrl+D` selects the word at the cursor, then adds the next match; `Alt+Up` and `Alt+Down` add one above or below. Typing, deleting, moving, selecting and the clipboard act at every cursor; each such edit is one undo step; cursors that meet are merged; `Esc` returns to one cursor. Copy joins the selections with newlines. If the text was copied from the same number of cursors, paste gives each cursor its own piece; otherwise every cursor gets all of it |
-| EDIT-5 | Tabs for open files, with a marker for modified ones. `brk-edit > ` comes before them, unless that leaves no room for the current one |
+| EDIT-5 | Tabs for open files, with a marker for modified ones. `yoke > ` comes before them, unless that leaves no room for the current one |
 | EDIT-6 | Line numbers, current-line highlight, soft wrap that can be turned on or off |
 | EDIT-7 | Automatic indentation; tabs or spaces, detected per file |
 | EDIT-8 | Syntax highlighting that never blocks typing |
@@ -127,7 +127,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 | EDIT-17 | A command that redraws the whole screen |
 | EDIT-18 | In a window smaller than 80 by 24, the status bar asks the user to enlarge it, until the next key press; it asks again only after the window has been large enough |
 | EDIT-19 | A right-click in the text opens a menu of actions for the text: Cut, Copy, Paste and Select All, as far as they apply |
-| EDIT-20 | Paste is in that menu if there is text to paste, from the desktop's clipboard or copied in brk-edit |
+| EDIT-20 | Paste is in that menu if there is text to paste, from the desktop's clipboard or copied in yoke |
 | EDIT-21 | A scroll bar on the right of the text shows which part is visible, unless all of it is; dragging its handle or clicking elsewhere on it scrolls, and leaves the cursor where it is. With soft wrap its size is approximate |
 
 [The editor menu specification](spec-editor-menu.md) has the details.
@@ -233,7 +233,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 
 | ID | Requirement |
 |---|---|
-| CONF-1 | Settings and key bindings are TOML files under `~/.config/brk-edit/`, edited in the editor itself and applied on save |
+| CONF-1 | Settings and key bindings are TOML files under `~/.config/yoke/`, edited in the editor itself and applied on save |
 | CONF-2 | An invalid file produces an error message, and the last valid settings stay in use |
 | CONF-3 | The `theme` setting names a built-in theme (`terminal`, `dark`, `light`) or one of the user's own. Colours are set only in themes |
 | CONF-4 | If there is no settings file when the editor starts, it creates one that sets every setting to its default |
@@ -259,7 +259,7 @@ Holding `Shift` usually bypasses the editor's mouse handling and uses the termin
 
 ### 4.9 Working over SSH
 
-brk-edit can run on a remote machine, inside an SSH session, with or without tmux.
+yoke can run on a remote machine, inside an SSH session, with or without tmux.
 
 | ID | Requirement |
 |---|---|
@@ -301,12 +301,12 @@ A Cargo workspace separates editing logic from the interface:
 
 | Crate | Responsibility |
 |---|---|
-| `brk-edit-core` | Buffers, selections, edits, undo, in-file search. No interface or file access |
-| `brk-edit-project` | File loading and saving, file tree, watching, project search |
-| `brk-edit-syntax` | Highlighting and the parsed Markdown model |
-| `brk-edit-tui` | Terminal input, drawing, panels, preview, the messages of a dialog |
-| `brk-edit-llm` | Asking language models |
-| `brk-edit` | The program: configuration, commands and wiring |
+| `yoke-core` | Buffers, selections, edits, undo, in-file search. No interface or file access |
+| `yoke-project` | File loading and saving, file tree, watching, project search |
+| `yoke-syntax` | Highlighting and the parsed Markdown model |
+| `yoke-tui` | Terminal input, drawing, panels, preview, the messages of a dialog |
+| `yoke-llm` | Asking language models |
+| `yoke` | The program: configuration, commands and wiring |
 
 Four rules hold the design together:
 
@@ -329,15 +329,15 @@ We write the editing area, tree, input fields and Markdown preview ourselves. Ex
 
 **Known problem: `Alt` shortcuts over slow connections.** Terminals send `Alt+S` as `Esc` followed by `s`. If the two arrive separately, `crossterm` 0.29 reports an `Esc` key press and then a typed "s", which breaks SSH-2. M0 reproduced this.
 
-**Decision:** brk-edit parses terminal input itself, which solves both problems. `crossterm` is still used for output and for switching terminal modes.
+**Decision:** yoke parses terminal input itself, which solves both problems. `crossterm` is still used for output and for switching terminal modes.
 
 ### 6.3 Highlighting
 
-brk-edit highlights with its own scanner, which reads one line at a time. All it carries from one line to the next is a small state, such as "inside a block comment", and it saves that state every 64 lines. To colour the screen it starts from the nearest saved state. After an edit it rescans only until the state matches what was saved before. Scintilla, Lite XL and micro work in a similar way.
+yoke highlights with its own scanner, which reads one line at a time. All it carries from one line to the next is a small state, such as "inside a block comment", and it saves that state every 64 lines. To colour the screen it starts from the nearest saved state. After an edit it rescans only until the state matches what was saved before. Scintilla, Lite XL and micro work in a similar way.
 
 M0 first tried `tree-sitter`, which builds a syntax tree of the whole file. That took about 40 times the file's size in memory, for detail that v0.1 does not use. `syntect` needs little memory but was too slow ([measurements](m0-results.md)).
 
-The cost is that brk-edit maintains its own language rules, and colours do not depend on the deeper structure of the code.
+The cost is that yoke maintains its own language rules, and colours do not depend on the deeper structure of the code.
 
 ### 6.4 Dependencies
 
@@ -420,7 +420,7 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 
 | Decision | Choice |
 |---|---|
-| Name | brk-edit |
+| Name | yoke |
 | Interface | Terminal application, not graphical |
 | Unsupported Markdown | Shown as placeholders |
 | Multiple cursors | Included in v0.1 |
