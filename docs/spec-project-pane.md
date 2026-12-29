@@ -31,11 +31,13 @@ TREE-4 also says that a move, like a create or rename, never replaces an existin
 
 | Right-click on | Menu |
 |---|---|
-| A folder | New File, New Folder, Rename, Move, Delete |
-| A file, or anything else listed | New File, New Folder, Rename, Move, Delete |
+| A folder | New File, New Folder, Copy File Path, Copy Relative File Path, Rename, Move, Delete |
+| A file, or anything else listed | The same |
 | Empty space below the list | New File, New Folder |
 
 New items go in the folder that was clicked, in the folder that holds the clicked file, or in the project folder for empty space. The name prompt already says where: `New folder in ~/project/src`.
+
+The two that copy (TREE-10) were added on 29 December 2026. The relative path starts at the project folder. A path that is not valid UTF-8 is refused, as the clipboard would get a different name.
 
 ### Behaviour
 
@@ -55,13 +57,15 @@ The menu is a box over the pane and, if necessary, the text. Its corner is just 
  ▾ src             │  12 fn main() {
      app.rs        │  13     let x = 1;
 >    draw.rs       │  14 }
-       ┌────────────┐
-       │>New File   │
-       │ New Folder │
-       │ Rename     │
-       │ Move       │
-       │ Delete     │
-       └────────────┘
+       ┌─────────────────────────┐
+       │>New File                │
+       │ New Folder              │
+       │ Copy File Path          │
+       │ Copy Relative File Path │
+       │ Rename                  │
+       │ Move                    │
+       │ Delete                  │
+       └─────────────────────────┘
 ```
 
 ### The target must not shift

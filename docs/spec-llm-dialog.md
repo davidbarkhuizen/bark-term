@@ -1,6 +1,6 @@
 # LLM dialog
 
-Agreed on 29 December 2026, for release 0.2. Not built. "Today" means the code at `e85268d`. Revised the same day after an independent review.
+Agreed on 29 December 2026, for release 0.2, and built. "Today" means the code before that, at `e85268d`. Revised the same day after an independent review.
 
 ## 1. Summary
 
@@ -86,7 +86,7 @@ KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse a
 
 A key has one command everywhere, whatever is in front. So `Enter` stays Insert Line Break, and the box takes that command as Send Message, as the preview takes it as "follow the link" today. A user who gives Insert Line Break another key moves sending with it.
 
-Terminals do not tell `Shift+Enter` from `Enter`, so it cannot be used. PR 2 checks `F4` and `Alt+Enter` in the test terminals (KEY-1).
+Terminals do not tell `Shift+Enter` from `Enter`, so it cannot be used. `F4` and `Alt+Enter` work in the test terminals ([checks](checks.md#checks-of-language-models)).
 
 **What a dialog does not do.** Save, Save As, Reload, Find, Replace and the preview do nothing there except say so in the status bar. Save All passes over dialogs.
 
@@ -96,7 +96,7 @@ Terminals do not tell `Shift+Enter` from `Enter`, so it cannot be used. PR 2 che
 
 | Where | What |
 |---|---|
-| `brk-edit-llm` (new crate) | Servers, requests, streams, errors. Knows nothing about files or the interface |
+| `brk-edit-llm` (new crate) | Servers, what they say about their models, requests, streams, errors. Knows nothing about files or the interface |
 | `brk-edit/src/dialogs.rs` (new) | The files of dialogs, on a thread of their own |
 | `brk-edit/src/app/dialog.rs` (new) | The tab: state, commands, keys and mouse |
 | `brk-edit/src/document.rs` | `dialog: Option<Dialog>`, beside `preview`. The document's own buffer is the message box |
@@ -130,14 +130,19 @@ pub enum Event {
     Waiting(Phase),        // loading the model, reading the messages
     Thinking(String),
     Text(String),
-    Done(Usage, Ending),   // complete, or why it was cut off
-    Failed(Error),
+    Done(Usage, Ending),   // complete, or cut off by a limit
+    Stopped,
+    Failed(String),        // in words, for the user
 }
 
 /// Starts a thread. `report` is called for each event; it returns false to stop.
 pub fn ask(request: Request, report: impl FnMut(Event) -> bool + Send + 'static) -> Stop;
 
-impl Stop { pub fn stop(&self); }
+impl Stop { pub fn stop(&self); }   // dropping it stops too
+
+/// These two wait for the server's answer.
+pub fn models(server: &Server) -> Result<Vec<Model>, String>;
+pub fn details(server: &Server, model: &str) -> Result<Details, String>;   // remote, context, levels of thinking
 ```
 
 `Server` is an enumeration with two kinds, not a trait: there are two, and both are ours. The kinds differ in how a request is written, how a line of the stream is read, and what happens in the silence. All else is shared.
@@ -213,27 +218,32 @@ Nothing is tried again by itself: with DeepSeek, that would cost money unseen.
 A new file, `~/.config/brk-edit/llm.toml`, which Open LLM Settings offers as a template until it is saved. `settings.toml` is not used, for two reasons: an older brk-edit refuses a file with a setting it does not know, and the code that changes one setting adds a new one after the last value, which would be inside a table.
 
 ```toml
-# The server for new dialogs.
+# Settings for dialogs with language models. New dialogs use them.
+
+# The server: "deepseek", or "ollama" for your own.
 server = "deepseek"
 
 [deepseek]
+# The key does not go here, but in deepseek.key beside this file, which only
+# you may be able to read, or in the variable DEEPSEEK_API_KEY.
 model = "deepseek-flash"
 # off, low, high or max
 think = "high"
 
 [ollama]
 address = "http://localhost:11434"
-# Empty: asks, with the list of models that the server has.
-model = ""
+# Leave out to choose from the models that the server has.
+# model = ""
 # off, on, or a level that the model has. Leave out for the model's own default.
 # think = "on"
-# In tokens. Leave out for the model's own. A change makes the server load the model again.
+# The size of the context, in tokens. Leave out for the model's own.
 # num-ctx = 32768
 ```
 
 - A change made with the commands is for that dialog only. The file sets what new dialogs start with.
 - The file is read when a dialog is opened or started, and not watched. Saving it in brk-edit also applies it to dialogs that have not begun.
 - A new model that does not have the level of thinking in use gets its own default.
+- Without a model, sending shows the list of models that the server has.
 - An error in it is shown in the header, and stops new messages, not the editor. The next try to send reads the file again.
 
 **The key** is read from the environment variable `DEEPSEEK_API_KEY` or, failing that, from the file `~/.config/brk-edit/deepseek.key`. It is not a setting, as people publish their settings. If other users can read the key file, brk-edit refuses it and says how to fix it. If there is no key, the message says both ways to give one.
@@ -263,7 +273,7 @@ Nothing is deleted by age. The files are small.
 - If a question comes back to the box, so does what was attached to it.
 - More than 256 KB is refused. On a slow local server even 16 KB, some 4,000 tokens, takes about a minute to read at the 70 tokens a second measured for yoke.
 
-The v0.1 specification says that the editor "makes no network requests". From PR 1 on it says: "makes no network request unless the user starts an LLM dialog" and points here.
+The v0.1 specification said that the editor "makes no network requests". It now says that it makes none unless the user starts an LLM dialog, and points here.
 
 ## 9. Dependencies
 
@@ -275,7 +285,7 @@ The v0.1 specification says that the editor "makes no network requests". From PR
 
 `deny.toml` must allow two more licences: `BSD-3-Clause` (`subtle`) and `CDLA-Permissive-2.0` (the list of certificate authorities in `webpki-roots`). Together they bring 29 packages into `Cargo.lock`.
 
-**Size.** The limit for what this adds was 3 MB, and 10 MB for the whole program. With `aws-lc-rs`, the default of `rustls`, the program grew from 6.2 to 10.5 MB; with `ring`, to 8.4 MB. So it is `ring`, although `rustls` marks it as deprecated: it has no post-quantum key exchange. Someone who records what is sent to DeepSeek today, and has a large quantum computer one day, could then read it. Changing back takes a few lines.
+**Size.** The limit for what this adds was 3 MB, and 10 MB for the whole program. With `aws-lc-rs`, the default of `rustls`, the program grew from 6.2 to 10.5 MB; with `ring`, to 8.4 MB. The tab and all the rest brought it to 8.7 MB. So it is `ring`, although `rustls` marks it as deprecated: it has no post-quantum key exchange. Someone who records what is sent to DeepSeek today, and has a large quantum computer one day, could then read it. Changing back takes a few lines.
 
 ## 10. Tests
 
@@ -290,7 +300,7 @@ The v0.1 specification says that the editor "makes no network requests". From PR
 - files: written and read back, an incomplete last line, two in one second, modes, two editors, clearing with one open
 - the tab: sending, stopping, switching tabs during a reply, closing, quitting, resizing
 
-**Against the real servers.** `brk-edit --ask SERVER` reads questions from standard input, one per line, and prints each reply and its token counts. The questions form one dialog. `Ctrl+C` stops a reply as `Esc` will, and ends the program if none is arriving. It is how both servers are tried from PR 1 on, before there is a tab. A list in [checks.md](checks.md) is gone through for both servers in every pull request that touches the crate, and its results are recorded there:
+**Against the real servers.** `brk-edit --ask SERVER` reads questions from standard input, one per line, and prints each reply and its token counts. The questions form one dialog. `Ctrl+C` stops a reply as `Esc` does in the tab, and ends the program if none is arriving. A list in [checks.md](checks.md) is gone through for both servers in every pull request that touches the crate, and its results are recorded there:
 
 1. A short question. The reply streams.
 2. A second question that refers to the first.
@@ -300,17 +310,17 @@ The v0.1 specification says that the editor "makes no network requests". From PR
 
 ## 11. Order of work
 
-One pull request at a time, each merged before the next begins, as in [the last workplan](workplan-review-fixes.md).
+All of it is merged. One pull request at a time, each merged before the next began, as in [the last workplan](workplan-review-fixes.md).
 
-| PR | What | Done when |
-|---|---|---|
-| 1 | The crate: both servers, streams, stopping, errors, with the fake server; `llm.toml`, the key, and `--ask` | The tests of section 10 for the crate pass; both real servers answer and stop; the size is measured |
-| 2 | The tab: box, messages, sending, stopping, closing and quitting, and a header with the server, the model and `remote` | A dialog of several messages works with both |
-| 3 | The rest of the header, changing server, model and thinking, and Open LLM Settings, which makes `llm.toml` | LLM-5 and LLM-6 |
-| 4 | Keeping, opening and clearing dialogs | LLM-7 and LLM-8 |
-| 5 | Attaching, copying, opening a reply in a tab | LLM-9 and LLM-10 |
+| PR | What | Done when | Merged |
+|---|---|---|---|
+| 1 | The crate: both servers, streams, stopping, errors, with the fake server; `llm.toml`, the key, and `--ask` | The tests of section 10 for the crate pass; both real servers answer and stop; the size is measured | #37 |
+| 2 | The tab: box, messages, sending, stopping, closing and quitting, and a header with the server, the model and `remote` | A dialog of several messages works with both | #38 |
+| 3 | The rest of the header, changing server, model and thinking, and Open LLM Settings, which makes `llm.toml` | LLM-5 and LLM-6 | #40 |
+| 4 | Keeping, opening and clearing dialogs | LLM-7 and LLM-8 | #39 |
+| 5 | Attaching, copying, opening a reply in a tab | LLM-9 and LLM-10 | #41 |
 
-PR 4 is built before PR 3. Until then, dialogs are lost on exit, and the header says `not kept`. PR 1 is the largest. If it grows past what can be reviewed in one sitting, `llm.toml` moves to a PR of its own, and `--ask` takes the address and model from the command line until then.
+PR 4 was built before PR 3. Later came showing past thinking (#42) and keeping single line breaks in replies (#44).
 
 ## 12. Decisions
 

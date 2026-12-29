@@ -6,6 +6,8 @@ Line numbers are those of `564b456`. Search for the function name if they have m
 
 ## Status
 
+Done: all six are merged.
+
 | PR | Branch | Fixes | Requirement | Merged |
 |---|---|---|---|---|
 | 1 | `recover-open-file` | Recover Unsaved Text does nothing for an open file | FILE-9 | #29 |
@@ -129,4 +131,4 @@ This costs one system call for each watched folder when the tab changes, on the 
 
 ## After this plan
 
-For the next features, investigate a vertical scroll bar on the right of the active tab. It is an idea to look into, not a decision, and it must be worth its code. It is not part of this plan.
+The next idea was a vertical scroll bar on the right of the active tab. It has been built since (EDIT-21 in [the specification](spec-v0.1.md)).
