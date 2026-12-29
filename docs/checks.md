@@ -1,6 +1,6 @@
-# Checks for v0.1
+# Checks
 
-How each requirement in the [specification](spec-v0.1.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbered list at the end.
+How each requirement in the [v0.1 specification](spec-v0.1.md) and in [that of LLM dialogs](spec-llm-dialog.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
 
 ## Requirements
 
@@ -54,6 +54,7 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | TREE-7 | `a_right_click_opens_a_menu_for_what_was_clicked`, `a_click_outside_the_menu_only_closes_it`, `the_menu_fits_wherever_the_click_was`, `a_menu_never_acts_on_another_file` | 9 |
 | TREE-8 | `a_file_is_dragged_to_a_folder_with_its_tab`, `a_folder_is_moved_with_the_tabs_inside_it`, `drops_that_cannot_be_done_say_why`, `a_drag_that_is_cancelled_does_nothing`, `selecting_text_and_dragging_in_the_tree_stay_apart`, `a_drag_scrolls_a_long_list`, `moving_works_through_links` | 10, 11 |
 | TREE-9 | `the_move_command_asks_for_a_folder`, `moving_works_through_links` | |
+| TREE-10 | `paths_are_copied_from_the_tree`, `commands_in_the_tree_say_what_is_missing` | |
 | MD-1, MD-3 | `a_preview_beside_the_source_follows_edits`, `a_preview_in_a_narrow_window_replaces_the_source`, `a_preview_scrolls_with_the_source_and_by_itself` | |
 | MD-2, MD-5 | `the_page_looks_as_stored`, `styles`, `commonmark_examples`, `tabs_are_as_wide_as_the_setting_says` | |
 | MD-4 | `links_open_files_beside_the_document`, `web_links_open_in_the_browser_or_show_their_address` | 6 |
@@ -71,22 +72,34 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | SSH-1 | | 8 |
 | SSH-2 | `shortcuts_in_pieces_never_type_text`, `whole_and_split_input_mean_the_same`, `alt_and_the_start_of_a_sequence_is_a_key`, `alt_and_a_letter_never_silences_the_keyboard` | |
 | SSH-3 | `losing_the_terminal_keeps_the_text` | |
+| LLM-1, LLM-2 | `a_dialog_goes_on`, `a_dialog_is_not_a_file` | Tab 1, 4 |
+| LLM-3 | `a_reply_arrives_in_pieces`, `the_end_stays_in_sight_unless_the_user_scrolls_up`, `typing_in_the_messages_goes_to_the_box`, `past_thinking_can_be_shown` | Tab 1, 3, 7 |
+| LLM-4 | `a_request_stops_at_once_even_in_silence`, `a_stopped_question_comes_back_and_is_not_sent_again` | Tab 2 |
+| LLM-5 | `the_whole_dialog_is_sent_as_each_server_wants_it`, `the_server_can_be_changed`, `the_model_and_its_thinking_can_be_changed`, `without_a_model_sending_asks_for_one` | Tab 5 |
+| LLM-6 | `servers_describe_their_models`, `addresses_are_near_or_remote`, `a_silent_ollama_is_asked_what_it_does`, `the_model_and_its_thinking_can_be_changed` | Tab 1 |
+| LLM-7 | `a_dialog_is_kept_and_goes_on_where_it_was`, `dialogs_come_back_whole_and_go_on`, `quitting_waits_until_the_reply_is_kept`, `a_dialog_that_cannot_be_kept_says_so` | Tab 8 |
+| LLM-8 | `dialogs_are_cleared_after_asking`, `clearing_leaves_open_dialogs_and_other_files` | |
+| LLM-9 | `files_and_selections_are_attached`, `attachments_come_before_the_question` | Tab 6 |
+| LLM-10 | `a_reply_can_be_copied_or_opened` | |
+| LLM-11 | `errors_are_explained_and_never_show_the_key`, `the_key_must_be_private`, `nothing_goes_to_another_address` | |
+| LLM-12 | None. By reading the code: only dialogs and `--ask` use `brk-edit-llm` | |
+| Endings, errors and settings of dialogs | `replies_that_are_not_whole_say_why`, `servers_that_cannot_be_reached_are_named`, `a_dead_server_is_noticed`, `mistakes_in_the_settings_can_be_corrected`, `the_settings_begin_as_a_template_and_apply_when_saved` | |
 
 ## Quality targets
 
-Measured with `tools/measure.py`, the search on 27 December 2026 and the rest on 29 December with soft wrap on, on the reference machine described in [the M0 results](m0-results.md).
+Measured with `tools/measure.py` on 29 December 2026, with the release build of `5025401` and soft wrap on, on the reference machine described in [the M0 results](m0-results.md).
 
 | Measure | Target | Result |
 |---|---|---|
-| Start to an editable screen | 50 ms | 11 ms |
-| Key press to screen update, 95th percentile, 10 MB file | 16 ms | 2.2 ms |
-| Open a 10 MB file | 200 ms | 65 ms |
+| Start to an editable screen | 50 ms | 9 ms |
+| Key press to screen update, 95th percentile, 10 MB file | 16 ms | 2.5 ms |
+| Open a 10 MB file | 200 ms | 69 ms |
 | Memory with one small file | 50 MB | 7 MB |
 | Memory just after opening a 100 MB file | under 300 MB | 123 MB, with a peak of 223 MB |
-| Typing in a 10 MB line | exempt | 4.3 ms, 95th percentile |
-| Search a project of 10,000 files, 95 MB | 500 ms | about 30 ms |
+| Typing in a 10 MB line | exempt | 4.6 ms, 95th percentile |
+| Search a project of 10,000 files, 95 MB | 500 ms | about 40 ms |
 | Processor use when idle | about 0% | 0.0% |
-| Program size | 10 MB | 6.1 MB; 8.4 MB with `brk-edit-llm` |
+| Program size | 10 MB | 8.7 MB, of which about 2.5 MB is for dialogs with language models |
 
 ## Checks by hand
 

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft for review |
+| Status | Built. Not released yet: in daily use and being [checked](checks.md) |
 | Date | 2026-12-27 |
 | Owner | David Barkhuizen |
 | Licence | MIT |
@@ -11,7 +11,7 @@
 
 brk-edit is a small, fast text editor for the Linux terminal, written in Rust. It brings the feel of Sublime Text to the console: modeless editing, tabs, a project tree, strong search, multiple cursors, and settings kept in plain text files. It also previews Markdown, using placeholders for anything a terminal cannot show.
 
-v0.1 delivers file handling, editing, find and replace (in a file and across a project), the project tree, syntax highlighting, and Markdown preview.
+v0.1 delivers file handling, editing, find and replace (in a file and across a project), the project tree, syntax highlighting, and Markdown preview. Dialogs with language models have [a specification of their own](spec-llm-dialog.md).
 
 The owner's decisions are recorded in [section 10](#10-decisions).
 
@@ -121,7 +121,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 | EDIT-11 | Move by character, word, line and page, and to the start or end of the line or file; the same keys with `Shift` select, and `Alt+Shift+Left` and `Alt+Shift+Right` also select by word; Select All (`Ctrl+A`) |
 | EDIT-12 | Scroll to keep the cursor visible, including sideways when soft wrap is off |
 | EDIT-13 | Switch tabs from the keyboard (`Alt+Left`, `Alt+Right`) |
-| EDIT-14 | Move between editor, tree, preview and search results (`F9`); `Esc` does the first that applies: close a prompt or bar, return to the editor, return to one cursor |
+| EDIT-14 | Move between editor, tree, preview (or the messages of a dialog) and search results (`F9`); `Esc` does the first that applies: close a prompt or bar, stop a reply in a dialog, return to the editor, return to one cursor |
 | EDIT-15 | Status bar with file name, modified marker, line and column, and messages |
 | EDIT-16 | Show control characters as visible symbols, and never send them to the terminal; this applies to file names, search results and the preview too |
 | EDIT-17 | A command that redraws the whole screen |
@@ -304,7 +304,7 @@ A Cargo workspace separates editing logic from the interface:
 | `brk-edit-core` | Buffers, selections, edits, undo, in-file search. No interface or file access |
 | `brk-edit-project` | File loading and saving, file tree, watching, project search |
 | `brk-edit-syntax` | Highlighting and the parsed Markdown model |
-| `brk-edit-tui` | Terminal input, drawing, panels, preview |
+| `brk-edit-tui` | Terminal input, drawing, panels, preview, the messages of a dialog |
 | `brk-edit-llm` | Asking language models |
 | `brk-edit` | The program: configuration, commands and wiring |
 
@@ -339,9 +339,9 @@ M0 first tried `tree-sitter`, which builds a syntax tree of the whole file. That
 
 The cost is that brk-edit maintains its own language rules, and colours do not depend on the deeper structure of the code.
 
-### 6.4 Candidate dependencies
+### 6.4 Dependencies
 
-Versions are the latest stable releases on crates.io on 2026-12-27, except where noted.
+Versions are those in `Cargo.lock` on 2026-12-29. Dialogs with language models need [three more](spec-llm-dialog.md#9-dependencies).
 
 | Purpose | Crate | Version | Notes |
 |---|---|---|---|
@@ -359,7 +359,7 @@ Versions are the latest stable releases on crates.io on 2026-12-27, except where
 | Settings files | `toml` | 1.2.3 | |
 | Signals | `signal-hook` | 0.4.6 | Our own crates forbid the `unsafe` code that handling signals needs |
 
-The minimum Rust version is set at M0; the ripgrep libraries already require 1.96.
+The minimum Rust version is 1.96, which the ripgrep libraries require.
 
 In-file and project search use the same `grep-regex` matcher, so they accept the same patterns and give the same results. In-file search runs line by line on a background snapshot, which avoids copying the whole file. This is why a pattern cannot span lines in v0.1.
 

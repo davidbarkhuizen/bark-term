@@ -33,7 +33,7 @@ Then run `brk-edit --version`. If the command is not found, add `~/.cargo/bin` (
 
 ## Use
 
-Status: every feature in the [specification](docs/spec-v0.1.md) works. Version 0.1 is not released yet: we are still [checking it](docs/checks.md) in daily use.
+Status: every feature in the [specification](docs/spec-v0.1.md) works, and so do [dialogs with language models](docs/spec-llm-dialog.md). Version 0.1 is not released yet: we are still [checking it](docs/checks.md) in daily use.
 
 ```
 brk-edit FILE      # edit a file
@@ -54,7 +54,7 @@ It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux,
 | `Ctrl+X`, `Ctrl+C`, `Ctrl+V` | Cut, copy, paste |
 | `Ctrl+D` | Select the word, then add the next match |
 | `Alt+Up`, `Alt+Down` | Add a cursor above or below |
-| `Esc` | Close a prompt, or return to one cursor |
+| `Esc` | Close a prompt, stop a reply in a dialog, return to the text, or return to one cursor |
 | `Ctrl+G` | Go to a line, or `line:column` |
 | `Ctrl+F`, `Ctrl+R` | Find, replace in this file. `F3` and `F2` go to the next and previous match, and `Alt+A` replaces all |
 | `Alt+C`, `Alt+W`, `Alt+X` | Find with matching case, whole words, or a regular expression |
@@ -155,7 +155,9 @@ To paste from your desktop, use the terminal's own paste command.
 
 ## More
 
-- [Specification](docs/spec-v0.1.md)
+- [Specification](docs/spec-v0.1.md), with details of [the project pane](docs/spec-project-pane.md), [the menu in the text](docs/spec-editor-menu.md), and [settings and themes](docs/spec-settings.md)
+- [Specification of dialogs with language models](docs/spec-llm-dialog.md)
+- [Checks and their results](docs/checks.md)
 - [Prototype results](docs/m0-results.md)
 
 ## Development
