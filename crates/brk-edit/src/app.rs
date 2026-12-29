@@ -857,6 +857,8 @@ impl App {
             // Its tab was closed meanwhile. Leave the copy for the next time.
             return;
         };
+        self.current = index;
+        self.focus = Focus::Editor;
         let document = &mut self.documents[index];
         document.buffer.replace_all(&text);
         document.bom = copy.details.bom;
@@ -886,11 +888,18 @@ impl App {
             return;
         }
         let item = |copy: &Copy| match &copy.details.path {
-            // The copy is offered again once its file is open.
             Some(path) => Item {
                 title: shown(path),
                 note: age(copy.written),
-                action: Action::OpenFile(path.clone()),
+                action: match self
+                    .documents
+                    .iter()
+                    .find(|d| d.path.as_ref() == Some(path))
+                {
+                    Some(document) => Action::Restore(Some(document.id), copy.clone()),
+                    // The copy is offered again once its file is open.
+                    None => Action::OpenFile(path.clone()),
+                },
             },
             None => Item {
                 title: "untitled".into(),
