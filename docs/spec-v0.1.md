@@ -39,7 +39,7 @@ The owner's decisions are recorded in [section 10](#10-decisions).
 
 **Platforms.** v0.1 supports Linux only.
 
-**Terminals.** v0.1 supports Ptyxis, the default terminal in Ubuntu, with or without tmux, locally and over SSH. Other terminals that offer UTF-8, 256 colours and xterm-style key and mouse input will probably work, but are not tested. It uses 24-bit colour where the terminal offers it. The minimum size is 80 columns by 24 rows; in a smaller window it asks the user to enlarge it. "The test terminals" below means Ptyxis and tmux.
+**Terminals.** v0.1 supports Ptyxis, the default terminal in Ubuntu, with or without tmux, locally and over SSH. Other terminals that offer UTF-8, 256 colours and xterm-style key and mouse input will probably work, but are not tested. The light and dark themes use the 256-colour palette; the terminal theme uses the terminal's own 16 colours. The minimum size is 80 columns by 24 rows; in a smaller window it asks the user to enlarge it. "The test terminals" below means Ptyxis and tmux.
 
 **Out of scope:**
 
