@@ -110,18 +110,18 @@ Made at `b02d8ec` with Ptyxis (VTE 0.84). "Passed" was seen by a person; "by scr
 
 | Check | Ptyxis | tmux in Ptyxis | Over SSH |
 |---|---|---|---|
-| 1 `git commit`, also cancelling one | Passed | Not done | |
-| 2 Clipboard | Passed | Not done | |
+| 1 `git commit`, also cancelling one | Passed | By script | |
+| 2 Clipboard | Passed | Passed | |
 | 3 Themes, also one of the user's own | Passed | Passed, built-in ones only | |
-| 4 Wide characters | Not done | Not done | Not done |
-| 4 Redraw Screen | Passed | Not done | By script |
-| 5 A file made by another program | Passed | Not done | |
-| 6 Web link | Passed | Not done | By script: the address is shown |
-| 7 `--check` | Passed: 64 of 64 shortcuts, 6 of 8 widths agree | Not done | By script: 64 of 64 shortcuts |
-| 9 Menu in the project pane | Passed | Not done | |
+| 4 Wide characters | Not done | By script: Chinese, Japanese and accents; not emoji | Not done |
+| 4 Redraw Screen | Passed | By script | By script |
+| 5 A file made by another program | Passed | By script | |
+| 6 Web link | Passed | Passed | By script: the address is shown |
+| 7 `--check` | Passed: 64 of 64 shortcuts, 6 of 8 widths agree | By script: 64 of 64 shortcuts, 8 of 8 widths agree | By script: 64 of 64 shortcuts |
+| 9 Menu in the project pane | Passed | By script | |
 | 10 Dragging a file | Passed | Passed | |
 | 11 A drag that ends in another pane | | Passed | |
 | 12 Menu in the text | Passed | Passed, with text only | By script; `Shift` with a right-click, and pasting with `Ctrl+Shift+V`: passed |
 | The connection is lost with unsaved text (SSH-3) | | | By script: the editor ends, the file is unchanged, and the text is offered and restored |
 
-The two widths that differ are those of joined emoji and ❤️, as in [the M0 results](m0-results.md).
+The scripts for tmux ran in a private tmux that was not shown in Ptyxis. The two widths that differ in Ptyxis are those of joined emoji and ❤️, as in [the M0 results](m0-results.md).
