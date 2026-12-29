@@ -20,6 +20,9 @@ pub struct Theme {
     pub chosen: Style,
     /// Code in the Markdown preview.
     pub code: Style,
+    /// Lines that a model wants to take away and to add.
+    pub removed: Style,
+    pub added: Style,
     /// The kinds of code, in the order of `Kind`.
     kinds: [Style; 11],
 }
@@ -86,6 +89,8 @@ impl Theme {
         current_tab: Style::new().add_modifier(Modifier::BOLD),
         chosen: Style::new().add_modifier(Modifier::REVERSED),
         code: Style::new().fg(Color::White).bg(Color::DarkGray),
+        removed: Style::new().fg(Color::Red),
+        added: Style::new().fg(Color::Green),
         kinds: kinds([
             Color::DarkGray,
             Color::LightMagenta,
@@ -112,6 +117,8 @@ impl Theme {
         current_tab: on(255, 234).add_modifier(Modifier::BOLD),
         chosen: on(255, 24),
         code: bg(237),
+        removed: bg(52),
+        added: bg(22),
         kinds: palette([244, 180, 252, 117, 117, 176, 117, 152, 150, 252, 222]),
     };
 
@@ -126,6 +133,8 @@ impl Theme {
         current_tab: on(232, 231).add_modifier(Modifier::BOLD),
         chosen: on(232, 153),
         code: bg(254),
+        removed: bg(224),
+        added: bg(194),
         kinds: palette([243, 130, 235, 25, 25, 90, 25, 24, 28, 235, 94]),
     };
 
@@ -139,7 +148,7 @@ impl Theme {
     }
 
     /// The parts of the screen, by the names that theme files use.
-    pub fn screen(&mut self) -> [(&'static str, &mut Style); 10] {
+    pub fn screen(&mut self) -> [(&'static str, &mut Style); 12] {
         [
             ("text", &mut self.text),
             ("dim", &mut self.dim),
@@ -151,6 +160,8 @@ impl Theme {
             ("current-tab", &mut self.current_tab),
             ("chosen", &mut self.chosen),
             ("code", &mut self.code),
+            ("removed", &mut self.removed),
+            ("added", &mut self.added),
         ]
     }
 

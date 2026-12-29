@@ -42,6 +42,8 @@ pub struct Exchange {
     pub model: String,
     pub think: Option<String>,
     pub tools: Tools,
+    /// The model could propose changes.
+    pub edits: bool,
     /// What came before the reply, if the model used tools.
     pub steps: Vec<Step>,
     pub thinking: String,
@@ -151,6 +153,7 @@ impl Exchange {
             "model": self.model,
             "think": self.think,
             "tools": self.tools.name(),
+            "edits": self.edits,
             "text": self.question,
             "attached": attached.collect::<Vec<_>>(),
         });
@@ -196,6 +199,7 @@ impl Exchange {
                 Value::Null => Tools::Off,
                 name => Tools::parse(name.as_str()?)?,
             },
+            edits: line["edits"].as_bool().unwrap_or(false),
             steps: Vec::new(),
             thinking: String::new(),
             reply: String::new(),
@@ -531,6 +535,7 @@ mod tests {
             model: "small".into(),
             think: Some("low".into()),
             tools: Tools::Off,
+            edits: false,
             steps: Vec::new(),
             thinking: "hm".into(),
             reply: reply.into(),

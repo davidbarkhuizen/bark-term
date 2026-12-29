@@ -69,6 +69,8 @@ struct Choice {
     model: String,
     think: Option<String>,
     tools: Tools,
+    /// The model may propose changes to files.
+    edits: bool,
 }
 
 impl Default for Settings {
@@ -79,6 +81,7 @@ impl Default for Settings {
                 model: "deepseek-flash".into(),
                 think: Some("high".into()),
                 tools: Tools::Off,
+                edits: false,
             },
             ollama: Choice::default(),
             address: "http://localhost:11434".into(),
@@ -155,6 +158,7 @@ pub struct Start {
     pub model: String,
     pub think: Option<String>,
     pub tools: Tools,
+    pub edits: bool,
     context: Option<u32>,
 }
 
@@ -189,6 +193,7 @@ pub struct Wanted {
     pub model: String,
     pub think: Option<String>,
     pub tools: Tools,
+    pub edits: bool,
 }
 
 /// Reads what is needed to ask the server that is wanted, or else the one in
@@ -205,12 +210,14 @@ pub fn start(folder: &Path, want: Option<Want>) -> Result<Start, String> {
         model: choice.model,
         think: choice.think,
         tools: choice.tools,
+        edits: choice.edits,
     });
     Ok(Start {
         server,
         model: wanted.model,
         think: wanted.think,
         tools: wanted.tools,
+        edits: wanted.edits,
         context,
     })
 }
@@ -231,6 +238,9 @@ think = \"high\"
 # Whether the model may list, read and search the files of the open project.
 # What it finds is sent to DeepSeek. off, ask (before each step) or on
 tools = \"off\"
+# Whether it may also propose changes to them. Each is shown first, and made
+# only if you agree. off or ask
+edits = \"off\"
 
 [ollama]
 address = \"http://localhost:11434\"
@@ -240,8 +250,9 @@ address = \"http://localhost:11434\"
 # think = \"on\"
 # The size of the context, in tokens. Leave out for the model's own.
 # num-ctx = 32768
-# The same as above, for what is sent to this server.
+# The same as above, for this server.
 tools = \"off\"
+edits = \"off\"
 ";
 
 pub fn check(text: &str) -> Result<(), String> {
@@ -277,6 +288,13 @@ impl Choice {
                 "tools" => {
                     let tools = value.as_str().and_then(Tools::parse);
                     self.tools = tools.ok_or("tools must be off, ask or on, as text")?;
+                }
+                "edits" => {
+                    self.edits = match value.as_str() {
+                        Some("off") => false,
+                        Some("ask") => true,
+                        _ => return Err("edits must be off or ask, as text".into()),
+                    };
                 }
                 _ => other(&name, &value)?,
             }
@@ -540,7 +558,9 @@ pub fn ask_each_line(server: &str, project: Option<&Path>, edits: bool) -> io::R
                     thread::spawn(move || {
                         let refused = |call: &Call| Outcome::refused(call, tools::NO_MORE);
                         let outcomes = match project {
-                            Some(project) if edits => project.with_edits().run(&calls, &cancel),
+                            Some(project) if edits => {
+                                project.with_edits(Vec::new()).run(&calls, &cancel)
+                            }
                             Some(project) => project.run(&calls, &cancel),
                             None => calls.iter().map(refused).collect(),
                         };
@@ -609,6 +629,7 @@ mod tests {
             model: model.into(),
             think: Some(think.into()),
             tools: Tools::Off,
+            edits: false,
         };
         assert_eq!(settings.deepseek, choice("x", "off"));
         assert_eq!(settings.ollama, choice("y", "on"));

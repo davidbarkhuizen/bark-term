@@ -17,7 +17,7 @@ use yoke_core::{Query, Rope};
 use yoke_llm::{Call, Tool, Usage};
 use yoke_project::{LoadError, OpenText, Search, SearchEvent, files, is_writable, load};
 
-pub use self::edit::Change;
+pub use self::edit::{Change, Seen, together, visible};
 
 /// How often a model may use tools for one question.
 pub const STEPS: usize = 20;
@@ -160,6 +160,8 @@ pub struct Project {
     private: Vec<PathBuf>,
     /// By their real paths.
     open: HashMap<PathBuf, OpenText>,
+    /// Files with unsaved text from an earlier session.
+    unsaved: Vec<PathBuf>,
     /// The model may propose changes.
     edits: bool,
 }
@@ -202,12 +204,21 @@ impl Project {
             root: root.canonicalize()?,
             private: private.collect(),
             open,
+            unsaved: Vec::new(),
             edits: false,
         })
     }
 
-    pub fn with_edits(mut self) -> Self {
+    pub fn without_edits(mut self) -> Self {
+        self.edits = false;
+        self
+    }
+
+    /// The model may propose changes, but not to files with unsaved text from
+    /// an earlier session: the user has to say first what is to become of that.
+    pub fn with_edits(mut self, unsaved: Vec<PathBuf>) -> Self {
         self.edits = true;
+        self.unsaved = unsaved;
         self
     }
 
@@ -348,13 +359,14 @@ impl Project {
     }
 
     /// Also whether it is not valid UTF-8.
-    fn text(&self, real: &Path, path: &str) -> Result<(Rope, bool), Failure> {
+    fn text(&self, real: &Path, path: &str) -> Result<(Rope, bool, Seen), Failure> {
         if let Some(open) = self.open.get(real) {
-            return Ok((open.text.clone(), open.lossy));
+            let (id, version) = (open.id, open.version);
+            return Ok((open.text.clone(), open.lossy, Seen::Open { id, version }));
         }
         match load(real) {
             Ok(loaded) if loaded.binary => Err(telling(format!("{path} is a binary file"))),
-            Ok(loaded) => Ok((loaded.text, loaded.lossy)),
+            Ok(loaded) => Ok((loaded.text, loaded.lossy, Seen::Disk(loaded.print))),
             Err(error @ LoadError::TooLarge) => Err(telling(format!("{path} is {error}"))),
             Err(_) => Err(missing(path, "it cannot be read")),
         }
@@ -364,7 +376,7 @@ impl Project {
     fn edit(
         &self,
         arguments: &Arguments,
-        texts: &mut HashMap<PathBuf, Rope>,
+        texts: &mut HashMap<PathBuf, (Rope, Seen)>,
         cancel: &AtomicBool,
     ) -> Result<Change, Failure> {
         let path = arguments.needed("path")?;
@@ -389,16 +401,20 @@ impl Project {
         if !is_writable(&real) {
             return Err(never("it is read-only"));
         }
-        let text = match texts.get(&real) {
-            Some(text) => text.clone(),
+        if self.unsaved.contains(&real) {
+            return Err(never("it has unsaved text from earlier: open it first"));
+        }
+        let (text, seen) = match texts.get(&real) {
+            Some(found) => found.clone(),
             None => match self.text(&real, path)? {
-                (_, true) => return Err(never("it is not valid UTF-8")),
-                (text, false) => text,
+                (_, true, _) => return Err(never("it is not valid UTF-8")),
+                (text, false, seen) => (text, seen),
             },
         };
         let name = self.name(&real);
-        let change = edit::replace(&text, (real.clone(), &name), old, new).map_err(telling)?;
-        texts.insert(real, change.text.clone());
+        let change =
+            edit::replace((&text, seen), (real.clone(), &name), old, new).map_err(telling)?;
+        texts.insert(real, (change.text.clone(), seen));
         Ok(change)
     }
 
@@ -407,7 +423,7 @@ impl Project {
         let first = arguments.number("first_line")?.unwrap_or(1);
         let count = arguments.number("line_count")?.unwrap_or(usize::MAX);
         let real = self.file(path, cancel)?;
-        let (text, lossy) = self.text(&real, path)?;
+        let (text, lossy, _) = self.text(&real, path)?;
         let mut result = numbered(&text, first, count)
             .ok_or_else(|| telling(format!("{path} has only {} lines", line_count(&text))))?;
         if lossy {
@@ -499,6 +515,16 @@ impl Project {
         }
         Ok(result)
     }
+}
+
+/// The lines of a call that is an edit, as the model wrote them.
+pub fn asked(call: &Call) -> Option<(Vec<String>, Vec<String>)> {
+    let arguments = Arguments::of(call, true).ok()?;
+    let lines = |name| {
+        let text = arguments.text(name).ok()??;
+        Some(text.lines().map(str::to_owned).collect())
+    };
+    Some((lines("old_text")?, lines("new_text")?))
 }
 
 fn missing(path: &str, why: &'static str) -> Failure {

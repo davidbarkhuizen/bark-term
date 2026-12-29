@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use yoke_core::{Format, Rope};
+use yoke_project::Fingerprint;
 
 /// Larger files are not changed.
 const LARGEST: usize = 10_000_000;
@@ -15,11 +16,20 @@ const PLACES: usize = 10;
 /// Lines that are shown before and after a change.
 const AROUND: usize = 2;
 
+/// The text that a change was worked out for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seen {
+    Open { id: u64, version: u64 },
+    Disk(Fingerprint),
+}
+
 /// A replacement in a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     /// The real one.
     pub path: PathBuf,
+    /// The text before the first change of its step.
+    pub seen: Seen,
     /// Where it is for the user.
     pub name: String,
     /// The first line that differs, from 1.
@@ -27,6 +37,9 @@ pub struct Change {
     /// The lines that differ and some around them. Each starts with `-`, `+`
     /// or a space, and is not safe to show as it is.
     pub shown: Vec<String>,
+    /// What is replaced, in characters, after the earlier changes of its step.
+    pub place: Range<usize>,
+    pub new: String,
     /// The whole file afterwards.
     pub text: Rope,
 }
@@ -77,7 +90,7 @@ impl Flat {
 /// Works out the replacement of `old`, which must be there exactly once.
 /// Returns what to tell the model if it is not.
 pub fn replace(
-    rope: &Rope,
+    (rope, seen): (&Rope, Seen),
     (path, name): (PathBuf, &str),
     old: &str,
     new: &str,
@@ -131,11 +144,41 @@ pub fn replace(
     text.insert(range.start, &new);
     Ok(Change {
         path,
+        seen,
+        place: range,
+        new,
         name: name.to_owned(),
         line,
         shown,
         text,
     })
+}
+
+/// The changes of a step to one file as replacements in the text before them,
+/// in order. None if one is in what another has put there.
+pub fn together(changes: &[&Change]) -> Option<Vec<(Range<usize>, String)>> {
+    // Where each is now, where it was, and its text.
+    let mut all: Vec<(Range<usize>, Range<usize>, &str)> = Vec::new();
+    for change in changes {
+        let Range { start, end } = change.place;
+        let before = all.iter().take_while(|(now, ..)| now.end <= start).count();
+        if all.get(before).is_some_and(|(now, ..)| now.start < end) {
+            return None;
+        }
+        // What the ones before it have added or taken away.
+        let was = |at: usize| match all[..before].last() {
+            Some((now, was, _)) => was.end + (at - now.end),
+            None => at,
+        };
+        let was = was(start)..was(end);
+        let added = start + change.new.chars().count();
+        for (now, ..) in &mut all[before..] {
+            *now = now.start - end + added..now.end - end + added;
+        }
+        all.insert(before, (start..added, was, &change.new));
+    }
+    let edits = all.into_iter().map(|(_, was, new)| (was, new.to_owned()));
+    Some(edits.collect())
 }
 
 /// How many bytes are the same.
@@ -185,7 +228,7 @@ fn show(text: &str, changed: Range<usize>, new: &str) -> (usize, Vec<String>) {
 }
 
 /// Shows tabs, and spaces at the end.
-fn visible(line: &str) -> String {
+pub fn visible(line: &str) -> String {
     let text = line.trim_end_matches(' ');
     text.replace('\t', "→") + &"·".repeat(line.len() - text.len())
 }

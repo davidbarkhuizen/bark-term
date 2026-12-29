@@ -59,6 +59,17 @@ pub struct Destination {
     range: std::ops::Range<usize>,
 }
 
+impl Destination {
+    /// The start of a line, counting from 0.
+    pub fn line(path: PathBuf, line: usize) -> Self {
+        Self {
+            path,
+            line,
+            range: 0..0,
+        }
+    }
+}
+
 impl Results {
     pub fn rows(&self) -> usize {
         match &self.outcome {

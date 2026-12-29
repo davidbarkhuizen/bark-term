@@ -1,6 +1,7 @@
 //! A tab for a dialog with a language model. The document's own text is the
 //! message being written.
 
+mod edits;
 mod steps;
 
 use std::collections::BTreeSet;
@@ -11,11 +12,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use yoke_core::{Buffer, Motion, Rope, Selection};
-use yoke_llm::{Details, Kind, Model, models};
+use yoke_llm::{Call, Details, Kind, Model, models};
 use yoke_llm::{Ending, Event, Message, Phase, Usage};
 use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, start_dialog};
 
+use self::edits::{Files, is_open};
 use self::steps::Running;
 use super::preview::Page;
 use super::{App, Focus, Message as AppMessage, Wait, age, shown};
@@ -24,7 +26,7 @@ use crate::disk::Id;
 use crate::document::Document;
 use crate::llm::{self, Start, Tools, Want, Wanted};
 use crate::prompt::{Action, Item, List, Prompt};
-use crate::tools::{self, Outcome};
+use crate::tools::{self, Outcome, visible};
 
 /// The most characters of the first message in the title.
 const TITLE: usize = 30;
@@ -44,9 +46,13 @@ pub enum Update {
     Ready(u64, Result<Start, String>),
     Details(u64, Details),
     Models(u64, Result<Vec<Model>, String>),
-    /// These two are for the request or the tools with this number.
+    /// These four are for the request or the tools with this number.
     Reply(u64, Event),
     Results(u64, Vec<Outcome>),
+    /// Files for changes that the user has agreed to.
+    Loaded(u64, Files),
+    /// Changes that were worked out again.
+    Again(u64, Vec<Outcome>),
     Notice(&'static str),
     Sheet(Sheet),
 }
@@ -245,21 +251,20 @@ impl Dialog {
     }
 
     fn parts(&self) -> Vec<Part> {
-        let part = |show, text: &str| Part {
-            show,
-            text: text.into(),
-        };
+        let dim = |text: &str| vec![part(Show::Dim, text)];
         let mut parts = Vec::new();
         let mut rows = 0;
-        let mut fold = |parts: &mut Vec<Part>, row: String, text: &str| {
-            let open = self.unfolded.contains(&rows);
+        // `opened` rows are open until the user folds them.
+        let mut fold = |parts: &mut Vec<Part>, row: String, opened: bool, inside: Vec<Part>| {
+            let open = self.unfolded.contains(&rows) != opened;
             let mark = if open { '▾' } else { '▸' };
             parts.push(part(Show::Fold(rows), &format!("{mark} {row}")));
             if open {
-                parts.push(part(Show::Dim, text));
+                parts.extend(inside);
             }
             rows += 1;
         };
+
         let thought = |text: &str| format!("thinking: {} characters", text.chars().count());
         for exchange in &self.exchanges {
             parts.push(part(Show::Name, "You"));
@@ -273,18 +278,34 @@ impl Dialog {
             parts.push(part(Show::Name, &exchange.model));
             for step in &exchange.steps {
                 if !step.thinking.is_empty() {
-                    fold(&mut parts, thought(&step.thinking), &step.thinking);
+                    fold(
+                        &mut parts,
+                        thought(&step.thinking),
+                        false,
+                        dim(&step.thinking),
+                    );
                 }
                 parts.push(part(Show::Markdown, &step.text));
-                for (_, outcome) in &step.calls {
-                    fold(&mut parts, row(outcome), &outcome.result);
+                for (call, outcome) in &step.calls {
+                    let opened = is_open(outcome, step.sent);
+                    let mut inside = change(call, outcome);
+                    // Before it is made, that is not true yet.
+                    if !opened {
+                        inside.extend(dim(&outcome.result));
+                    }
+                    fold(&mut parts, row(outcome), opened, inside);
                 }
             }
             let arriving = exchange.end.is_none();
             if arriving && exchange.reply.is_empty() {
                 parts.push(part(Show::Dim, &exchange.thinking));
             } else if !exchange.thinking.is_empty() {
-                fold(&mut parts, thought(&exchange.thinking), &exchange.thinking);
+                fold(
+                    &mut parts,
+                    thought(&exchange.thinking),
+                    false,
+                    dim(&exchange.thinking),
+                );
             }
             parts.push(part(Show::Markdown, &exchange.reply));
             let not_sent = if exchange.made_changes() {
@@ -433,8 +454,43 @@ fn step_messages(step: &Step) -> impl Iterator<Item = Message> {
 }
 
 /// A call and what came of it, safe to show.
+fn part(show: Show, text: &str) -> Part {
+    Part {
+        show,
+        text: text.into(),
+    }
+}
+
+/// What a model changes or wanted to change, safe to show. Empty for anything
+/// else.
+fn change(call: &Call, outcome: &Outcome) -> Vec<Part> {
+    if let Some(change) = &outcome.change {
+        let place = format!("{}:{}", change.name, change.line);
+        let lines = change.shown.iter().map(|line| {
+            let show = match line.as_bytes().first() {
+                Some(b'-') => Show::Removed,
+                Some(b'+') => Show::Added,
+                _ => Show::Plain,
+            };
+            part(show, line)
+        });
+        return [part(Show::File, &place)]
+            .into_iter()
+            .chain(lines)
+            .collect();
+    }
+    let asked = Some(call).filter(|call| call.name == "edit_file");
+    let (old, new) = asked.and_then(tools::asked).unwrap_or_default();
+    let line = |show, mark| move |line: &String| part(show, &format!("{mark} {}", visible(line)));
+    let old = old.iter().map(line(Show::Removed, '-'));
+    old.chain(new.iter().map(line(Show::Added, '+'))).collect()
+}
+
 fn row(outcome: &Outcome) -> String {
     let label = printable(&outcome.label);
+    if !outcome.failed && outcome.label.starts_with("edit_file ") {
+        return label;
+    }
     if !outcome.failed {
         return format!("{label} ({})", size(outcome.result.len() as u64));
     }
@@ -527,6 +583,7 @@ impl App {
                         Tools::On => Tools::Ask,
                         tools => tools,
                     },
+                    edits: e.edits,
                 };
                 (e.kind, Some(wanted))
             }),
@@ -771,7 +828,11 @@ impl App {
                     self.notice = notice.into();
                 }
             }
-            Update::Reply(number, _) | Update::Results(number, _) if dialog.is_late(number) => {}
+            Update::Reply(number, _)
+            | Update::Results(number, _)
+            | Update::Loaded(number, _)
+            | Update::Again(number, _)
+                if dialog.is_late(number) => {}
             Update::Reply(_, event) => {
                 if dialog.reply(event) {
                     self.run_tools(id);
@@ -780,6 +841,8 @@ impl App {
                 }
             }
             Update::Results(_, outcomes) => self.tools_ran(id, outcomes),
+            Update::Loaded(_, files) => self.make_changes(id, files),
+            Update::Again(_, outcomes) => self.worked_out_again(id, outcomes),
         }
     }
 
@@ -862,6 +925,7 @@ impl App {
             model: start.model.clone(),
             think: start.think.clone(),
             tools,
+            edits: start.edits,
             steps: Vec::new(),
             thinking: String::new(),
             reply: String::new(),

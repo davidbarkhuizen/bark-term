@@ -57,6 +57,7 @@ pub enum Command {
     ChangeModel,
     ChangeThinking,
     ChangeTools,
+    ToggleEdits,
     LlmSettings,
     Attach,
     CopyReply,
@@ -341,6 +342,12 @@ pub const COMMANDS: &[Entry] = &[
         &[],
     ),
     entry(C::ChangeTools, "change-llm-tools", "Change LLM Tools", &[]),
+    entry(
+        C::ToggleEdits,
+        "toggle-llm-edits",
+        "Allow or Stop LLM Edits",
+        &[],
+    ),
     entry(
         C::Attach,
         "attach",

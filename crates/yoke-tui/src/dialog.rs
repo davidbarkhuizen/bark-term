@@ -5,6 +5,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 
 use ratatui::style::{Modifier, Style};
+use yoke_syntax::Kind;
 use yoke_syntax::markdown::{Span, parse_lines};
 
 use crate::preview::{Look, Row, Sheet, wrap};
@@ -21,6 +22,12 @@ pub enum Show {
     Dim,
     /// The same, as a link to the address that `fold` gives this number.
     Fold(usize),
+    /// Lines that a change takes away.
+    Removed,
+    Added,
+    /// The name of a file and a line of it, with a colon between them. A link
+    /// to that.
+    File,
     Markdown,
 }
 
@@ -99,14 +106,37 @@ fn lay_out(part: &Part, request: &DialogRequest) -> Sheet {
         }
         Show::Plain => plain(&part.text, theme.text, request),
         Show::Dim => plain(&part.text, theme.dim, request),
-        Show::Fold(number) => {
-            let mut sheet = plain(&part.text, theme.dim, request);
-            let pieces = sheet.rows.iter_mut().flat_map(|row| &mut row.pieces);
-            pieces.for_each(|piece| piece.link = Some(0));
-            sheet.links.push(fold(number));
-            sheet
+        Show::Fold(number) => linked(&part.text, theme.dim, fold(number), request),
+        Show::Removed => plain(&part.text, theme.text.patch(theme.removed), request),
+        Show::Added => plain(&part.text, theme.text.patch(theme.added), request),
+        Show::File => {
+            let (name, line) = part.text.rsplit_once(':').unwrap_or((&part.text, "1"));
+            let style = theme.text.patch(theme.kind(Kind::Link));
+            linked(&part.text, style, file(name, line), request)
         }
     }
+}
+
+/// The address of a line in a file of the project.
+fn file(name: &str, line: &str) -> String {
+    let mut address = String::from("./");
+    for byte in name.bytes() {
+        match byte {
+            b'%' | b'#' | b'?' => address += &format!("%{byte:02x}"),
+            // The rest of a character that was not ASCII comes one by one.
+            byte if byte.is_ascii() => address.push(byte.into()),
+            byte => address += &format!("%{byte:02x}"),
+        }
+    }
+    format!("{address}#L{line}")
+}
+
+fn linked(text: &str, style: Style, address: String, request: &DialogRequest) -> Sheet {
+    let mut sheet = plain(text, style, request);
+    let pieces = sheet.rows.iter_mut().flat_map(|row| &mut row.pieces);
+    pieces.for_each(|piece| piece.link = Some(0));
+    sheet.links.push(address);
+    sheet
 }
 
 fn plain(text: &str, style: Style, request: &DialogRequest) -> Sheet {
