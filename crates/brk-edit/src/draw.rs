@@ -493,6 +493,9 @@ fn fill(screen: &mut Screen, area: Rect, text: &str, style: Style) {
     screen.set_stringn(area.x, area.y, text, width, style);
 }
 
+/// Comes before the tabs.
+const MARKER: &str = concat!(env!("CARGO_PKG_NAME"), " > ");
+
 fn draw_tabs(
     screen: &mut Screen,
     area: Rect,
@@ -518,6 +521,18 @@ fn draw_tabs(
             }
         })
         .collect();
+    // The current tab matters more, if there is no room for both.
+    let marker = MARKER.width();
+    let area = if usize::from(area.width) >= marker + labels[current].width() {
+        fill(screen, area, MARKER, theme.bar);
+        Rect {
+            x: area.x + marker as u16,
+            width: area.width - marker as u16,
+            ..area
+        }
+    } else {
+        area
+    };
     // Leave out tabs on the left until the current one fits.
     let width = usize::from(area.width);
     let mut first = 0;
