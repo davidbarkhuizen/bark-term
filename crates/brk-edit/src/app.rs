@@ -1,6 +1,7 @@
 //! The running editor: turns input and finished background work into changes.
 
 mod find;
+mod menu;
 mod preview;
 mod project;
 mod settings;
@@ -99,6 +100,8 @@ enum Enlarge {
 /// Something that must arrive before more input is used.
 enum Wait {
     Paste(Instant),
+    /// A right-click there waits to know whether there is something to paste.
+    Menu(Instant, (u16, u16)),
     Open(u64),
     Restore,
     Themes,
@@ -146,6 +149,8 @@ pub struct App {
     keys: Keymap,
     files: Files,
     clipboard: Clipboard,
+    /// Questions that the clipboard has not answered yet.
+    clipboard_asked: usize,
     sender: Sender<Message>,
     disk: Sender<Job>,
     keeper: Option<Sender<Keep>>,
@@ -242,6 +247,7 @@ impl App {
             keys,
             files: setup.files,
             clipboard,
+            clipboard_asked: 0,
             sender,
             disk,
             keeper,
@@ -352,7 +358,7 @@ impl App {
 
     fn deadline(&self) -> Option<Instant> {
         let paste = match self.wait {
-            Some(Wait::Paste(until)) => Some(until),
+            Some(Wait::Paste(until) | Wait::Menu(until, _)) => Some(until),
             _ => None,
         };
         let documents = self.documents.iter();
@@ -370,6 +376,11 @@ impl App {
             && until <= now
         {
             self.paste(None);
+        }
+        if let Some(Wait::Menu(until, at)) = self.wait
+            && until <= now
+        {
+            self.open_text_menu(at, menu::Answer::Late);
         }
         let tree = self.tree.as_ref().and_then(Tree::due);
         if tree.is_some_and(|due| due <= now) {
@@ -559,8 +570,15 @@ impl App {
                     };
                 }
                 ClipboardReply::Desktop(text) => {
-                    if matches!(self.wait, Some(Wait::Paste(_))) {
-                        self.paste(text);
+                    self.clipboard_asked -= 1;
+                    // Otherwise it answers an earlier question.
+                    let last = self.clipboard_asked == 0;
+                    match self.wait {
+                        Some(Wait::Paste(_)) if last => self.paste(text),
+                        Some(Wait::Menu(_, at)) if last => {
+                            self.open_text_menu(at, menu::Answer::Text(text));
+                        }
+                        _ => {}
                     }
                 }
             },
@@ -1306,6 +1324,13 @@ impl App {
         if self.mouse_in_panel(mouse) {
             return;
         }
+        if mouse.kind == MouseEventKind::Down(MouseButton::Right) {
+            self.dragging = false;
+            if self.document().view.contains(x, y) {
+                self.right_click_in_text(x, y);
+            }
+            return;
+        }
         let dragging = std::mem::take(&mut self.dragging);
         let mut drag = dragging;
         let document = self.document();
@@ -1654,8 +1679,15 @@ impl App {
         }
     }
 
+    /// Returns false if there will be no answer.
+    fn ask_clipboard(&mut self) -> bool {
+        let asked = self.clipboard.ask();
+        self.clipboard_asked += usize::from(asked);
+        asked
+    }
+
     fn start_paste(&mut self) {
-        if self.clipboard.ask() {
+        if self.ask_clipboard() {
             self.wait = Some(Wait::Paste(Instant::now() + PASTE_WAIT));
         } else {
             self.paste(None);
@@ -1908,8 +1940,8 @@ impl App {
                 }
             }
             Some(Prompt::Menu(menu)) => {
-                if let Some((_, action)) = menu.items.into_iter().nth(menu.chosen) {
-                    self.act(action);
+                if let Some(item) = menu.items.into_iter().nth(menu.chosen) {
+                    self.act(item.action);
                 }
             }
             other => self.prompt = other,
@@ -1993,13 +2025,13 @@ fn home() -> Option<PathBuf> {
     absolute_var("HOME")
 }
 
-/// A typed path, where `~` may stand for the home folder.
 /// Whether a resolved path is this file, which may be a link.
 fn is_file(file: &Option<PathBuf>, path: &Path) -> bool {
     let file = file.as_ref();
     file.is_some_and(|f| f == path || f.canonicalize().is_ok_and(|f| f == path))
 }
 
+/// A typed path, where `~` may stand for the home folder.
 fn expand(text: &str) -> PathBuf {
     match (text.strip_prefix("~/"), home()) {
         (Some(rest), Some(home)) => home.join(rest),

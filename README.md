@@ -77,6 +77,8 @@ Project search covers the files that Git would track, and uses the unsaved text 
 
 Images, diagrams, mathematics and HTML blocks appear as labels such as `[image: A cat (cat.png)]`.
 
+Right-click in the text for a menu with Cut, Copy, Paste and Select All, as far as they apply. Over SSH, brk-edit cannot see the clipboard of your own computer: use `Shift` and a right-click for the terminal's menu.
+
 ## Settings
 
 Run **Open Settings** or **Open Key Bindings** from the palette. Changes apply when you save the file. Both are kept in `~/.config/brk-edit/`.

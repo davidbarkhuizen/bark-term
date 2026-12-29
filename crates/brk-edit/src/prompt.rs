@@ -164,17 +164,33 @@ impl List {
     }
 }
 
+pub struct MenuItem {
+    pub name: &'static str,
+    /// The shortcuts that do the same, or empty.
+    pub keys: String,
+    pub action: Action,
+}
+
 /// Actions for the item that was clicked.
 pub struct Menu {
     /// Where the click was.
     pub at: (u16, u16),
-    pub items: Vec<(&'static str, Action)>,
+    pub items: Vec<MenuItem>,
     pub chosen: usize,
     /// The first item shown, if there is no room for all.
     pub top: usize,
 }
 
 impl Menu {
+    pub fn new(at: (u16, u16), items: Vec<MenuItem>) -> Self {
+        Self {
+            at,
+            items,
+            chosen: 0,
+            top: 0,
+        }
+    }
+
     pub fn step(&mut self, down: bool) {
         self.chosen = step(self.chosen, self.items.len(), down);
     }

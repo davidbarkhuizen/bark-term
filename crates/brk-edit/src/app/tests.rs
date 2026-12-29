@@ -1530,7 +1530,7 @@ impl Run {
 
     fn menu(&self) -> Vec<&'static str> {
         match &self.app.prompt {
-            Some(Prompt::Menu(menu)) => menu.items.iter().map(|(name, _)| *name).collect(),
+            Some(Prompt::Menu(menu)) => menu.items.iter().map(|item| item.name).collect(),
             _ => Vec::new(),
         }
     }
@@ -1606,7 +1606,7 @@ fn a_right_click_opens_a_menu_for_what_was_clicked() {
 #[test]
 fn a_click_outside_the_menu_only_closes_it() {
     let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
-    for (kind, column, row) in [(LEFT, 3, 1), (LEFT, 50, 5), (LEFT, 12, 0), (RIGHT, 50, 1)] {
+    for (kind, column, row) in [(LEFT, 3, 1), (LEFT, 50, 5), (LEFT, 12, 0), (RIGHT, 50, 11)] {
         run.mouse(RIGHT, 5, 2);
         run.mouse(kind, column, row);
         assert!(run.app.prompt.is_none());
@@ -2362,6 +2362,137 @@ fn quitting_does_not_wait_for_ever_for_a_setting() {
     let start = Instant::now();
     run.app.close();
     assert!(start.elapsed() < LAST_SETTING * 2);
+}
+
+// ---- the text's context menu ----
+
+impl Run {
+    /// Right-clicks on a character of the first line.
+    fn right_click(&mut self, character: u16) {
+        self.screen();
+        let left = self.app.places.text.x + 3;
+        self.mouse(RIGHT, left + character, 1);
+        self.screen();
+    }
+
+    /// As if the desktop's clipboard had been asked.
+    fn ask_as_menu(&mut self) {
+        self.app.prompt = None;
+        self.app.clipboard_asked = 1;
+        self.app.wait = Some(Wait::Menu(Instant::now() + PASTE_WAIT, (5, 1)));
+    }
+
+    fn desktop(&mut self, text: Option<&str>) {
+        let text = text.map(str::to_owned);
+        let reply = ClipboardReply::Desktop(text);
+        self.app.handle(Message::Clipboard(reply));
+    }
+}
+
+#[test]
+fn a_right_click_in_the_text_offers_what_applies() {
+    let mut run = start(&[("a.txt", "one two\n")], &["a.txt"]);
+    run.right_click(5);
+    assert_eq!((run.menu(), run.head()), (vec!["Select All"], 5));
+    run.pick("Select All");
+    // Inside the selection, it stays.
+    run.right_click(1);
+    assert_eq!(run.menu(), ["Cut", "Copy", "Select All"]);
+    let screen = run.screen().join("\n");
+    assert!(screen.contains(">Cut         Ctrl+X │"), "{screen}");
+    run.pick("Copy");
+    assert_eq!(run.selected(), "one two\n");
+    run.right_click(1);
+    assert_eq!(run.menu(), ["Cut", "Copy", "Paste", "Select All"]);
+    run.pick("Cut");
+    assert_eq!(run.text(), "");
+    run.right_click(0);
+    assert_eq!(run.menu(), ["Paste"]);
+    run.press("enter");
+    assert_eq!(run.text(), "one two\n");
+    // Outside the selection, it moves the cursor, and so where Paste goes.
+    run.press("ctrl+a");
+    run.press("left");
+    run.press("shift+right");
+    run.right_click(4);
+    assert_eq!(run.menu(), ["Paste", "Select All"]);
+    run.pick("Paste");
+    assert_eq!(run.text(), "one one two\ntwo\n");
+}
+
+#[test]
+fn the_text_menu_leaves_out_what_is_not_allowed() {
+    let mut run = start(&[("a.txt", "")], &["a.txt"]);
+    run.right_click(0);
+    assert!(run.app.prompt.is_none());
+    assert_eq!(run.app.notice, "nothing to do here");
+
+    let mut run = start(&[("a.txt", "one")], &["a.txt"]);
+    run.press("ctrl+a");
+    run.press("ctrl+c");
+    run.app.document().lossy = true;
+    run.right_click(1);
+    assert_eq!(run.menu(), ["Copy", "Select All"]);
+    // Neither the tabs nor the status bar have a menu.
+    run.press("esc");
+    for row in [0, 11] {
+        run.mouse(RIGHT, 3, row);
+        assert!(run.app.prompt.is_none() && run.app.wait.is_none());
+    }
+}
+
+#[test]
+fn the_text_menu_waits_a_moment_for_the_clipboard() {
+    let mut run = start(&[("a.txt", "one")], &["a.txt"]);
+    for (text, expected) in [
+        (Some("x"), vec!["Paste", "Select All"]),
+        (Some(""), vec!["Select All"]),
+        (None, vec!["Select All"]),
+    ] {
+        run.ask_as_menu();
+        // Keys wait for the menu, and go there.
+        run.press("down");
+        assert!(run.app.prompt.is_none());
+        run.desktop(text);
+        assert_eq!(run.menu(), expected);
+        let Some(Prompt::Menu(menu)) = &run.app.prompt else {
+            unreachable!()
+        };
+        assert_eq!(menu.chosen, expected.len() - 1);
+    }
+    // Without an answer in time, Paste is there, and says if it was wrong.
+    run.ask_as_menu();
+    assert!(run.app.deadline().is_some());
+    run.app.tick(Instant::now() + PASTE_WAIT);
+    assert_eq!(run.menu(), ["Paste", "Select All"]);
+    // The late answer is not taken for the answer to a later question.
+    run.app.prompt = None;
+    run.app.clipboard_asked = 2;
+    run.app.wait = Some(Wait::Paste(Instant::now() + PASTE_WAIT));
+    run.desktop(Some("old"));
+    assert_eq!(run.text(), "one");
+    run.desktop(Some("new "));
+    assert_eq!(run.text(), "new one");
+}
+
+#[test]
+fn a_right_click_elsewhere_changes_to_the_other_menu() {
+    let mut run = project(&[("a.txt", "one")]);
+    run.screen();
+    run.mouse(RIGHT, 5, 1);
+    assert!(run.menu().contains(&"Rename"));
+    run.app.document().buffer.insert("text");
+    run.screen();
+    run.mouse(RIGHT, 60, 1);
+    run.screen();
+    assert_eq!(
+        (run.menu(), run.app.focus),
+        (vec!["Select All"], Focus::Editor)
+    );
+    run.mouse(RIGHT, 5, 1);
+    assert!(run.menu().contains(&"Rename"));
+    run.mouse(LEFT, 60, 9);
+    assert!(run.app.prompt.is_none());
 }
 
 // ---- small windows ----

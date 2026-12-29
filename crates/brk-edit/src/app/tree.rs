@@ -13,7 +13,7 @@ use brk_edit_tui::{Field, printable};
 use super::{App, Focus, SAVING, WHEEL, expand, shown, shown_folder};
 use crate::command::{Command, Movement};
 use crate::disk::{Job, TreeJob};
-use crate::prompt::{Action, Menu, Naming, PathField, Prompt};
+use crate::prompt::{Action, Menu, MenuItem, Naming, PathField, Prompt};
 
 /// Lets a burst of changes finish before listing a folder again.
 const SETTLE: Duration = Duration::from_millis(150);
@@ -400,41 +400,13 @@ impl App {
             (tree.root.clone(), Kind::Folder)
         };
         let action = |command| Action::Tree(command, path.clone(), kind);
-        let items = commands.into_iter().map(|(name, c)| (name, action(c)));
+        let items = commands.into_iter().map(|(name, command)| MenuItem {
+            name,
+            keys: String::new(),
+            action: action(command),
+        });
         self.focus = Focus::Tree;
-        // Until it is drawn, it is nowhere, and an earlier place is wrong.
-        self.places.menu = None;
-        self.prompt = Some(Prompt::Menu(Menu {
-            at: (x, y),
-            items: items.collect(),
-            chosen: 0,
-            top: 0,
-        }));
-    }
-
-    pub(super) fn mouse_with_menu(&mut self, mouse: MouseEvent) {
-        let Some(Prompt::Menu(menu)) = &mut self.prompt else {
-            return;
-        };
-        let MouseEventKind::Down(button) = mouse.kind else {
-            return;
-        };
-        let at = (mouse.column, mouse.row).into();
-        let place = self.places.menu.as_ref();
-        if let Some(place) = place.filter(|place| place.area.contains(at)) {
-            let item = menu.top + usize::from(mouse.row.saturating_sub(place.items.y));
-            if button == MouseButton::Left && place.items.contains(at) && item < menu.items.len() {
-                menu.chosen = item;
-                self.notice.clear();
-                self.accept();
-            }
-            return;
-        }
-        if button == MouseButton::Right && self.places.tree.contains(at) {
-            self.open_menu(mouse.column, mouse.row);
-        } else {
-            self.prompt = None;
-        }
+        self.show_menu(Menu::new((x, y), items.collect()));
     }
 
     /// Runs a command from the menu, unless the item has gone meanwhile.

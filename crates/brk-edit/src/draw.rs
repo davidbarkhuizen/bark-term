@@ -200,9 +200,13 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
 
 /// Draws a box with its corner just below the click, or as near as it fits.
 fn draw_menu(screen: &mut Screen, within: Rect, menu: &mut Menu, theme: &Theme) -> MenuPlace {
-    let names = menu.items.iter().map(|(name, _)| name.width());
+    let names = menu.items.iter().map(|item| item.name.width());
+    let names = names.max().unwrap_or(0);
+    let keys = menu.items.iter().map(|item| item.keys.width());
+    // With a gap before them, if there are any.
+    let keys = keys.max().filter(|width| *width > 0).map_or(0, |w| w + 2);
     // The mark, a space at the end, and the border.
-    let width = (names.max().unwrap_or(0) as u16 + 4).min(within.width);
+    let width = ((names + keys + 4) as u16).min(within.width);
     let height = (menu.items.len() as u16 + 2).min(within.height);
     let (x, y) = menu.at;
     // The clicked row stays in sight.
@@ -234,14 +238,15 @@ fn draw_menu(screen: &mut Screen, within: Rect, menu: &mut Menu, theme: &Theme) 
     let rows = usize::from(items.height).max(1);
     keep_visible(&mut menu.top, menu.chosen, rows);
     let shown = menu.items.iter().enumerate().skip(menu.top);
-    for ((index, (name, _)), y) in shown.zip(items.top()..items.bottom()) {
+    for ((index, item), y) in shown.zip(items.top()..items.bottom()) {
         let (style, mark) = row_style(index == menu.chosen, true, theme);
         let row = Rect {
             y,
             height: 1,
             ..items
         };
-        fill(screen, row, &format!("{mark}{name}"), style);
+        let name = format!("{mark}{:names$}{:>keys$}", item.name, item.keys);
+        fill(screen, row, &name, style);
     }
     MenuPlace { area, items }
 }
