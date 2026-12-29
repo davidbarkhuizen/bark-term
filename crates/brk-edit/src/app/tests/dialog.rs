@@ -569,3 +569,79 @@ fn the_settings_begin_as_a_template_and_apply_when_saved() {
     run.press("alt+right");
     run.header("Ollama at 127.0.0.1:1 (remote?)  m");
 }
+
+#[test]
+fn files_and_selections_are_attached() {
+    let (mut run, asked) = dialog();
+    run.app.open(run.path("a.txt"), false);
+    run.until("open", |app| app.documents.len() == 2);
+    run.app.run_command(Command::SelectAll);
+    // From the file to the dialog, and with what is not saved.
+    run.typed("one\ntwo\nthree\n");
+    run.press("ctrl+home");
+    run.press("shift+down");
+    run.press("shift+down");
+    run.app.run_command(Command::Attach);
+    assert!(run.app.document().dialog.is_some());
+    // From the dialog, which takes the file that was in front.
+    run.app.documents[1]
+        .buffer
+        .set_selections(vec![Selection::at(0)]);
+    run.app.run_command(Command::Attach);
+    let rule = |run: &mut Run| run.screen()[7].clone();
+    let expected = "─ attached: a.txt, lines 1-2 (1 KB); a.txt (1 KB) ───";
+    assert!(rule(&mut run).starts_with(expected), "{}", rule(&mut run));
+    run.press("enter");
+    assert!(run.app.notice.contains("write a message"));
+    run.typed("a");
+    run.press("backspace");
+    assert!(rule(&mut run).contains("; a.txt"));
+    run.press("backspace");
+    assert!(!rule(&mut run).contains("; a.txt"));
+    run.typed("why?");
+    run.press("enter");
+    let first = next(&asked);
+    let sent = r#""a.txt, lines 1-2:\n```\none\ntwo\n```\n\nwhy?""#;
+    assert!(first.body.contains(sent), "{}", first.body);
+    let screen = run.shows("[attached: a.txt, lines 1-2 (1 KB)]");
+    assert!(screen[7].starts_with("────"), "{screen:#?}");
+    // It comes back with its question.
+    run.press("esc");
+    run.shows("[stopped");
+    assert_eq!(run.text(), "why?");
+    assert!(rule(&mut run).contains("attached: a.txt, lines 1-2"));
+    run.press("enter");
+    let mut second = next(&asked);
+    assert!(second.body.contains(sent));
+    second.reply("**be**cause");
+    second.end();
+    run.header("7 tokens");
+    // Later questions still have it.
+    run.exchange(&asked, "and?", "x");
+
+    let name = "0".repeat(300_000);
+    run.app.documents[1].buffer.select_all();
+    run.app.documents[1].buffer.insert(&name);
+    run.app.run_command(Command::Attach);
+    assert_eq!(run.app.notice, "not attached: a.txt is over 256 KB");
+}
+
+#[test]
+fn a_reply_can_be_copied_or_opened() {
+    let (mut run, asked) = dialog();
+    run.app.run_command(Command::CopyReply);
+    assert_eq!(run.app.notice, "there is no reply yet");
+    run.exchange(&asked, "one", "**be**cause");
+    run.app.run_command(Command::CopyReply);
+    run.press("ctrl+v");
+    run.until("paste", |app| app.wait.is_none());
+    assert_eq!(run.text(), "**be**cause");
+    run.app.run_command(Command::OpenReply);
+    assert!(run.app.document().dialog.is_none());
+    assert_eq!(run.text(), "**be**cause");
+    // Attaching without a dialog begins one.
+    let mut run = start(&[("a.txt", "x")], &["a.txt"]);
+    run.app.run_command(Command::Attach);
+    assert!(run.app.document().dialog.is_some());
+    assert!(run.screen()[7].contains("attached: a.txt (1 KB)"));
+}

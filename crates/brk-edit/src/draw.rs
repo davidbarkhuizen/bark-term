@@ -128,6 +128,8 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         let style = if focused { theme.text } else { theme.dim };
         if !line.is_empty() {
             screen.set_string(line.x, line.y, "─".repeat(line.width.into()), style);
+            let width = line.width.into();
+            screen.set_stringn(line.x, line.y, dialog.attached(), width, style);
         }
         (Some(message), Some(messages))
     } else if document.preview.is_some() {

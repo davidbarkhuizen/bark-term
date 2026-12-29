@@ -7,7 +7,7 @@ use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use brk_edit_core::{Buffer, Motion, Rope};
+use brk_edit_core::{Buffer, Motion, Rope, Selection};
 use brk_edit_llm::{Details, Kind, Model, models};
 use brk_edit_llm::{Ending, Event, From, Message, Phase, Stop, Usage, ask};
 use brk_edit_tui::ratatui::layout::Rect;
@@ -15,7 +15,7 @@ use brk_edit_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, sta
 
 use super::preview::Page;
 use super::{App, Focus, Message as AppMessage, Wait, age, shown};
-use crate::dialogs::{Done, End, Entry, Exchange, Job};
+use crate::dialogs::{Attachment, Done, End, Entry, Exchange, Job};
 use crate::disk::Id;
 use crate::document::Document;
 use crate::llm::{self, Start, Want};
@@ -26,6 +26,9 @@ const TITLE: usize = 30;
 
 /// The same in the list of dialogs.
 const LISTED: usize = 50;
+
+/// The most to attach at once, in bytes.
+const LARGEST: usize = 256 << 10;
 
 /// The fewest rows of the message box.
 const BOX: u16 = 3;
@@ -53,6 +56,8 @@ pub struct Dialog {
     /// The model was changed, and may not have the same levels of thinking.
     new_model: bool,
     exchanges: Vec<Exchange>,
+    /// Goes with the next message.
+    attached: Vec<Attachment>,
     /// Its messages could not be written to a file.
     not_kept: bool,
     running: Option<Running>,
@@ -173,20 +178,19 @@ impl Dialog {
     }
 
     /// What is sent: only what has a reply, and then the new question.
-    fn messages(&self, question: &str) -> Vec<Message> {
-        let message = |from, text: &str| Message {
-            from,
-            text: text.to_owned(),
-        };
+    fn messages(&self, question: &Exchange) -> Vec<Message> {
+        let message = |from, text| Message { from, text };
         let replied = |e: &&Exchange| matches!(e.end, Some(End::Whole | End::CutOff));
         let before = self.exchanges.iter().filter(replied);
         let before = before.flat_map(|exchange| {
             [
-                message(From::User, &exchange.question),
-                message(From::Model, &exchange.reply),
+                message(From::User, exchange.sent()),
+                message(From::Model, exchange.reply.clone()),
             ]
         });
-        before.chain([message(From::User, question)]).collect()
+        before
+            .chain([message(From::User, question.sent())])
+            .collect()
     }
 
     fn parts(&self) -> Vec<Part> {
@@ -198,6 +202,12 @@ impl Dialog {
         for exchange in &self.exchanges {
             parts.push(part(Show::Name, "You"));
             parts.push(part(Show::Plain, &exchange.question));
+            for attachment in &exchange.attached {
+                parts.push(part(
+                    Show::Dim,
+                    &format!("[attached: {}]", label(attachment)),
+                ));
+            }
             parts.push(part(Show::Name, &exchange.model));
             let arriving = exchange.end.is_none();
             if arriving && exchange.reply.is_empty() {
@@ -217,6 +227,15 @@ impl Dialog {
             parts.push(part(Show::Dim, &end));
         }
         parts
+    }
+
+    /// What goes with the next message, safe to show, or nothing.
+    pub fn attached(&self) -> String {
+        let labels: Vec<_> = self.attached.iter().map(label).collect();
+        if labels.is_empty() {
+            return String::new();
+        }
+        format!("─ attached: {} ", labels.join("; "))
     }
 
     /// Takes in an event.
@@ -264,6 +283,18 @@ impl Dialog {
 
     fn usage(&self) -> Option<Usage> {
         self.exchanges.iter().rev().find_map(|e| e.usage)
+    }
+}
+
+fn label(attachment: &Attachment) -> String {
+    let size = size(attachment.text.len() as u64);
+    format!("{} ({size})", printable(&attachment.name))
+}
+
+fn size(bytes: u64) -> String {
+    match bytes {
+        0..1_000_000 => format!("{} KB", bytes.div_ceil(1_000)),
+        _ => format!("{:.1} MB", bytes as f64 / 1e6),
     }
 }
 
@@ -336,6 +367,7 @@ impl App {
             question: 0,
             new_model: false,
             exchanges,
+            attached: Vec::new(),
             not_kept: self.dialogs.is_none(),
             running: None,
             version: 0,
@@ -578,6 +610,9 @@ impl App {
                 if !replied && document.buffer.rope().len_chars() == 0 {
                     // To change it, or to try again.
                     let question = last.question.clone();
+                    if dialog.attached.is_empty() {
+                        dialog.attached = last.attached.clone();
+                    }
                     document.start_again(&question);
                 }
                 self.add_to_file(id, line);
@@ -598,6 +633,9 @@ impl App {
         };
         let question = document.buffer.rope().to_string();
         if question.trim().is_empty() {
+            if !dialog.attached.is_empty() {
+                self.notice = "write a message to go with what is attached".into();
+            }
             return;
         }
         if dialog.running.is_some() {
@@ -624,7 +662,18 @@ impl App {
         if dialog.exchanges.is_empty() {
             dialog.title = title(&question);
         }
-        let request = start.request(dialog.messages(&question));
+        let exchange = Exchange {
+            question,
+            attached: std::mem::take(&mut dialog.attached),
+            kind: start.server.kind(),
+            model: start.model.clone(),
+            think: start.think.clone(),
+            thinking: String::new(),
+            reply: String::new(),
+            usage: None,
+            end: None,
+        };
+        let request = start.request(dialog.messages(&exchange));
         let stop = ask(request, move |event| {
             let update = Update::Reply(event);
             sender.send(AppMessage::Dialog(id, update)).is_ok()
@@ -634,16 +683,6 @@ impl App {
             doing: "waiting",
             since: Instant::now(),
         });
-        let exchange = Exchange {
-            question,
-            kind: start.server.kind(),
-            model: start.model.clone(),
-            think: start.think.clone(),
-            thinking: String::new(),
-            reply: String::new(),
-            usage: None,
-            end: None,
-        };
         let line = exchange.question_line();
         dialog.exchanges.push(exchange);
         dialog.version += 1;
@@ -651,6 +690,97 @@ impl App {
         document.start_again("");
         self.focus = Focus::Editor;
         self.add_to_file(id, line);
+    }
+
+    // ---- attachments and replies ----
+
+    /// Attaches the selections of a file, or all of it, to a dialog. One of
+    /// the two is in front, and the other was so last.
+    pub(super) fn attach(&mut self) {
+        let in_dialog = self.document().dialog.is_some();
+        let file = if in_dialog {
+            self.last_file.and_then(|id| self.index(id))
+        } else {
+            Some(self.current)
+        };
+        let Some(file) = file else {
+            self.notice = "there is no tab to attach from".into();
+            return;
+        };
+        let attached = self.attachments(file);
+        let size: usize = attached.iter().map(|a| a.text.len()).sum();
+        if size == 0 || size > LARGEST {
+            let why = if size == 0 { "empty" } else { "over 256 KB" };
+            let name = self.documents[file].name();
+            self.notice = format!("not attached: {name} is {why}");
+            return;
+        }
+        if !in_dialog {
+            match self.last_dialog.and_then(|id| self.index(id)) {
+                Some(index) => self.show(index),
+                None => self.new_dialog(),
+            }
+        }
+        self.focus = Focus::Editor;
+        if let Some(dialog) = &mut self.document().dialog {
+            dialog.attached.extend(attached);
+        }
+    }
+
+    fn attachments(&self, index: usize) -> Vec<Attachment> {
+        let document = &self.documents[index];
+        // Where it is outside the project is nobody's business.
+        let name = match &document.path {
+            Some(path) => match path.strip_prefix(self.project_folder()) {
+                Ok(path) => path.to_string_lossy().into_owned(),
+                Err(_) => document.name(),
+            },
+            None => document.name(),
+        };
+        let rope = document.buffer.rope();
+        let selected = document.buffer.selections().iter().map(|s| s.range());
+        let selected: Vec<_> = selected.filter(|range| !range.is_empty()).collect();
+        if selected.is_empty() {
+            let text = rope.to_string();
+            return vec![Attachment { name, text }];
+        }
+        let part = |range: std::ops::Range<usize>| {
+            let first = rope.char_to_line(range.start) + 1;
+            let last = rope.char_to_line(range.end - 1) + 1;
+            let lines = if first == last {
+                format!("line {first}")
+            } else {
+                format!("lines {first}-{last}")
+            };
+            Attachment {
+                name: format!("{name}, {lines}"),
+                text: rope.slice(range).to_string(),
+            }
+        };
+        selected.into_iter().map(part).collect()
+    }
+
+    /// Removes the last attachment, if the cursor is where there is nothing
+    /// else to delete.
+    pub(super) fn detach(&mut self) -> bool {
+        let document = self.document();
+        let at_start = document.buffer.selections() == [Selection::at(0)];
+        let dialog = document.dialog.as_mut().filter(|_| at_start);
+        dialog.is_some_and(|dialog| dialog.attached.pop().is_some())
+    }
+
+    /// The last reply in the dialog in front, or says why there is none.
+    pub(super) fn last_reply(&mut self) -> Option<String> {
+        let Some(dialog) = &self.document().dialog else {
+            self.notice = ONLY_IN_DIALOG.into();
+            return None;
+        };
+        let mut replies = dialog.exchanges.iter().rev().map(|e| &e.reply);
+        let reply = replies.find(|reply| !reply.is_empty()).cloned();
+        if reply.is_none() {
+            self.notice = "there is no reply yet".into();
+        }
+        reply
     }
 
     // ---- files ----
@@ -742,10 +872,7 @@ impl App {
                 self.notice = "there are no dialogs to delete, except open ones".into();
             }
             Done::Counted { files, bytes } => {
-                let size = match bytes {
-                    0..1_000_000 => format!("{} KB", bytes.div_ceil(1_000)),
-                    _ => format!("{:.1} MB", bytes as f64 / 1e6),
-                };
+                let size = size(bytes);
                 let which = "of all projects, for good";
                 self.prompt = Some(Prompt::Choice {
                     question: format!("Delete {} ({size}) {which}?", dialogs(files)),

@@ -163,6 +163,9 @@ pub struct App {
     keeper: Option<Sender<Keep>>,
     /// Keeps dialogs. None if there is no folder for them.
     dialogs: Option<Sender<dialogs::Job>>,
+    /// The last tabs of each sort that were in front.
+    last_file: Option<Id>,
+    last_dialog: Option<Id>,
     /// Paths still to be opened.
     to_open: VecDeque<PathBuf>,
     wait: Option<Wait>,
@@ -269,6 +272,8 @@ impl App {
             disk,
             keeper,
             dialogs,
+            last_file: None,
+            last_dialog: None,
             to_open: setup.paths.into(),
             wait: None,
             held: VecDeque::new(),
@@ -650,6 +655,12 @@ impl App {
         }
         self.refresh_matches();
         self.open_next();
+        let document = &self.documents[self.current];
+        if document.dialog.is_some() {
+            self.last_dialog = Some(document.id);
+        } else {
+            self.last_file = Some(document.id);
+        }
         if self.focus == Focus::Preview && self.document().page().is_none() {
             self.focus = Focus::Editor;
         }
@@ -1635,6 +1646,19 @@ impl App {
             Command::ChangeServer => self.change_server(),
             Command::ChangeModel => self.change_model(),
             Command::ChangeThinking => self.change_thinking(),
+            Command::DeleteLeft if self.detach() => {}
+            Command::Attach => self.attach(),
+            Command::CopyReply => {
+                if let Some(reply) = self.last_reply() {
+                    self.clipboard.copy(vec![reply]);
+                }
+            }
+            Command::OpenReply => {
+                if let Some(reply) = self.last_reply() {
+                    self.add_untitled(Rope::from_str(&reply));
+                    self.focus = Focus::Editor;
+                }
+            }
             Command::LlmSettings => self.open_config(self.files.llm.clone()),
             Command::Cancel if self.is_replying() => self.stop_reply(),
             Command::New => {
