@@ -13,6 +13,7 @@ use yoke_core::Motion;
 use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{PageRequest, Sheet, Theme, folded, is_remote, printable, start_preview};
 
+use super::messages::Mark;
 use super::{App, Focus, Message};
 use crate::command::{self, Command, Movement};
 use crate::disk::Id;
@@ -41,6 +42,8 @@ pub struct Page {
     pub area: Rect,
     /// The link that `Enter` follows.
     pub link: Option<usize>,
+    /// Only in the messages of a dialog.
+    pub mark: Option<Mark>,
 }
 
 impl Preview {
@@ -55,6 +58,12 @@ impl Preview {
 
 impl Page {
     pub fn show(&mut self, sheet: Sheet) {
+        // In other rows, it would select another text.
+        let same = |mark: &Mark| {
+            let (from, to) = mark.rows();
+            self.sheet.same_rows(&sheet, from, to)
+        };
+        self.mark = self.mark.filter(same);
         self.sheet = sheet;
         self.link = self.link.filter(|l| *l < self.sheet.links.len());
     }

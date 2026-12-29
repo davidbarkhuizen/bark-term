@@ -43,6 +43,7 @@ Tools came later, and have [a specification of their own](spec-llm-tools.md).
 | LLM-10 | A reply can be copied, or opened in a tab of its own, where any part of it can be selected |
 | LLM-11 | The API key is never shown, logged, or written by yoke |
 | LLM-12 | yoke makes no network request until a dialog needs one |
+| LLM-13 | Any part of the messages can be selected and copied, by mouse or keyboard, and so can the whole dialog |
 
 KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse action has a key.
 
@@ -83,12 +84,21 @@ KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse a
 | Change LLM Server, Change LLM Model, Change LLM Thinking, Change LLM Tools | | For this dialog |
 | Attach Selection or File to LLM Dialog | | In a file: to the dialog that was in front last, or a new one. In a dialog: from the file that was in front last |
 | Copy Reply, Open Reply in a Tab | | The last one |
+| Copy LLM Dialog | | All of it. In the right-click menu it is called Copy All |
 | Open LLM Settings | | |
 | Clear LLM Dialog Logs | | |
 
 A key has one command everywhere, whatever is in front. So `Enter` stays Insert Line Break, and the box takes that command as Send Message, as the preview takes it as "follow the link" today. A user who gives Insert Line Break another key moves sending with it.
 
 Terminals do not tell `Shift+Enter` from `Enter`, so it cannot be used. `F4` and `Alt+Enter` work in the test terminals ([checks](checks.md#checks-of-language-models)).
+
+**Selecting in the messages.** Dragging selects, and a right-click opens a menu with Copy, if something is selected, and Copy All.
+
+- *By keyboard,* `F9` goes to the messages. `Left`, `Right` and their word-wise forms show a cursor there, which all movements then move; until then, the arrows scroll. With `Shift` they select. `Ctrl+A` selects all, and `Ctrl+C` copies. `Esc` ends the selection, and the next one goes back to the box. While a reply arrives, `Esc` stops that first.
+- *What is copied* is what is on screen, but lines that were only broken to fit the window are whole again, and bars beside quotes are left out.
+- *Copy All* takes the Markdown of the replies instead, and the rows of tool calls and thinking. What is folded is left out.
+- A link opens when the button is released, as a selection may begin on it.
+- While something is selected, a growing reply does not scroll. The selection ends if its rows change, as when a row above it is unfolded, or when something goes to the box.
 
 **What a dialog does not do.** Save, Save As, Reload, Find, Replace and the preview do nothing there except say so in the status bar. Save All passes over dialogs.
 
@@ -327,16 +337,7 @@ All of it is merged. One pull request at a time, each merged before the next beg
 | 4 | Keeping, opening and clearing dialogs | LLM-7 and LLM-8 | #39 |
 | 5 | Attaching, copying, opening a reply in a tab | LLM-9 and LLM-10 | #41 |
 
-PR 4 was built before PR 3. Later came showing past thinking (#42) and keeping single line breaks in replies (#44).
-
-### Planned
-
-Asked for by the owner on 29 December 2026, and not built yet:
-
-- **Selecting text in the messages** of a dialog, and copying the selection from a right-click menu. Today only the box has a selection; from the messages, one can only copy the last reply, or open it in a tab.
-- **Copying the whole dialog**, from the same menu.
-
-By KEY-2 and KEY-3, both also need a command in the palette and a way to select with the keyboard.
+PR 4 was built before PR 3. Later came showing past thinking (#42), keeping single line breaks in replies (#44), and selecting in the messages (#58).
 
 ## 12. Decisions
 

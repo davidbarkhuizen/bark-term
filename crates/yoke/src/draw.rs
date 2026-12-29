@@ -182,6 +182,11 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         dialog.page.area = area;
         dialog.follow();
         link = draw_page(screen, &dialog.page, focused, theme);
+        if let Some(selection) = dialog.page.selection() {
+            let (sheet, top) = (&dialog.page.sheet, dialog.page.top);
+            sheet.draw_selection(screen, area, top, selection, theme);
+        }
+        cursor = cursor.or(dialog.page.cursor().filter(|_| focused));
     }
     let above = Rect {
         y: area.y + 1.min(area.height),
@@ -192,7 +197,7 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         None | Some(Prompt::Menu(_)) => {
             let text = match link {
                 Some(link) if scene.notice.is_empty() => match folded(&link) {
-                    Some(_) => " Enter shows or hides the thinking".into(),
+                    Some(_) => " Enter shows or hides what belongs to this row".into(),
                     None => format!(" link: {link}"),
                 },
                 _ => status(document, scene.notice),

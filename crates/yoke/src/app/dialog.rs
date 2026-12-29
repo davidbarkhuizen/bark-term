@@ -185,7 +185,9 @@ impl Dialog {
 
     /// Moves to the end if the end was in sight.
     pub fn follow(&mut self) {
-        if self.at_end && self.folding.is_none() {
+        // What is being selected stays where it is.
+        let selects = self.page.selection().is_some();
+        if self.at_end && self.folding.is_none() && !selects {
             self.page.top = usize::MAX;
         }
         self.page.keep_inside();
@@ -308,6 +310,27 @@ impl Dialog {
             }
         }
         parts
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.exchanges.is_empty()
+    }
+
+    /// All of it as text, as it is on screen: what is folded is left out.
+    /// Replies are the Markdown that the model wrote.
+    pub fn text(&self) -> String {
+        let mut text = String::new();
+        for part in self.parts() {
+            if part.show == Show::Name && !text.is_empty() {
+                text.push('\n');
+            }
+            let lines = part.text.trim_end_matches('\n');
+            if !lines.is_empty() {
+                text += lines;
+                text.push('\n');
+            }
+        }
+        text
     }
 
     /// What goes with the next message, safe to show, or nothing.
@@ -1115,7 +1138,7 @@ impl App {
     }
 }
 
-const ONLY_IN_DIALOG: &str = "only in an LLM dialog";
+pub(super) const ONLY_IN_DIALOG: &str = "only in an LLM dialog";
 
 impl Document {
     /// Replaces the message. Undo does not bring back what was sent.

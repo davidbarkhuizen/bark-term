@@ -1,5 +1,6 @@
 use super::*;
 use std::time::Duration;
+use yoke_core::Motion;
 
 fn sheet(source: &str, width: u16) -> Sheet {
     sheet_with_tab(source, width, 4)
@@ -153,4 +154,97 @@ fn only_the_latest_request_matters() {
             break;
         }
     }
+}
+
+fn all(sheet: &Sheet) -> String {
+    sheet.text(sheet.place(0, 0), sheet.end())
+}
+
+#[test]
+fn selected_text_is_whole_again() {
+    // Lines that were broken to fit are joined, with the spaces they had.
+    let source = "one two  three four\nfive six\n\n- a list item that is long\n  - inner words go on\n\n\
+        > quoted words that go on\n\n```\nfn long_name() { body(1); }\n\n  x\n```\n";
+    let expected = "one two  three four five six\n\n• a list item that is long\n  • inner words go on\n\n\
+        quoted words that go on\n\nfn long_name() { body(1); }\n\n  x";
+    for width in [12, 13, 17, 80] {
+        assert_eq!(all(&sheet(source, width)), expected, "{width}");
+    }
+    assert_eq!(all(&sheet("", 20)), "");
+    // Only spaces came after the break.
+    let theme = &Theme::DARK;
+    let line = |text: &str| Span {
+        text: text.into(),
+        look: Default::default(),
+    };
+    let rows = wrap(&vec![line("abc   ")], 3, theme.text, theme);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0][0].glue, None);
+}
+
+#[test]
+fn places_are_between_characters() {
+    let sheet = sheet("a日b [link](x)\n\n> two", 40);
+    let at = |row, column| Place { row, column };
+    // The middle of a wide character is its start, and what is beyond an end
+    // is that end. The bar beside a quote is not text.
+    for (given, expected) in [
+        ((0, 2), at(0, 1)),
+        ((0, 3), at(0, 3)),
+        ((0, 99), at(0, 9)),
+        ((1, 5), at(1, 0)),
+        ((2, 0), at(2, 2)),
+        ((9, 0), at(2, 5)),
+    ] {
+        assert_eq!(sheet.place(given.0, given.1), expected, "{given:?}");
+    }
+    assert_eq!(sheet.text(at(0, 1), at(0, 5)), "日b ");
+    assert_eq!(sheet.text(at(0, 5), at(2, 3)), "link\n\nt");
+    for (from, motion, expected) in [
+        (at(0, 0), Motion::Right, at(0, 1)),
+        (at(0, 1), Motion::Right, at(0, 3)),
+        (at(0, 3), Motion::Left, at(0, 1)),
+        (at(0, 9), Motion::Right, at(1, 0)),
+        (at(1, 0), Motion::Right, at(2, 2)),
+        (at(2, 2), Motion::Left, at(1, 0)),
+        (at(0, 0), Motion::Left, at(0, 0)),
+        (at(2, 5), Motion::Right, at(2, 5)),
+        (at(0, 0), Motion::WordRight, at(0, 4)),
+        (at(0, 4), Motion::WordRight, at(0, 9)),
+        (at(2, 5), Motion::WordLeft, at(2, 2)),
+        (at(2, 2), Motion::WordLeft, at(0, 5)),
+        (at(2, 4), Motion::LineStart, at(2, 2)),
+        (at(0, 0), Motion::LineEnd, at(0, 9)),
+        (at(2, 4), Motion::FileStart, at(0, 0)),
+        (at(0, 0), Motion::FileEnd, at(2, 5)),
+    ] {
+        assert_eq!(sheet.step(from, motion), expected, "{from:?} {motion:?}");
+    }
+    assert_eq!(Sheet::default().step(at(3, 3), Motion::Left), at(0, 0));
+}
+
+#[test]
+fn only_what_is_selected_is_marked() {
+    let theme = &Theme::TERMINAL;
+    let look = Look { tab: 4, theme };
+    let sheet = Sheet::new(&parse("> a日b\n>\n> cd"), 1, 14, look);
+    // The end of the first row is not on screen.
+    let area = Rect::new(1, 0, 6, 4);
+    let mut screen = Screen::empty(Rect::new(0, 0, 12, 4));
+    sheet.draw(&mut screen, area, 0, None, theme);
+    let selection = (sheet.place(0, 3), sheet.place(2, 3));
+    sheet.draw_selection(&mut screen, area, 0, selection, theme);
+    let row = |y| -> String {
+        let marked = |x| screen[(x, y)].bg == theme.selection.bg.unwrap();
+        (0..12).map(|x| if marked(x) { '#' } else { '.' }).collect()
+    };
+    assert_eq!(
+        [row(0), row(1), row(2), row(3)],
+        [
+            "....###.....",
+            ".#..........",
+            "...#........",
+            "............"
+        ]
+    );
 }
