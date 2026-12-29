@@ -33,7 +33,9 @@ fn start_in(folder: tempfile::TempDir, open: &[&str]) -> Run {
         keys_text: None,
         store: Store::at(&path("state")),
     };
-    let app = App::new(setup, Clipboard::internal(), sender);
+    let mut app = App::new(setup, Clipboard::internal(), sender);
+    // The screens in these tests are small on purpose.
+    app.enlarge = Enlarge::Asked;
     let mut run = Run {
         app,
         messages,
@@ -1989,6 +1991,42 @@ fn moving_works_through_links() {
     run.notices("moved out to real");
     let link = fs::symlink_metadata(run.path("project/real/out")).unwrap();
     assert!(link.is_symlink() && run.path("outside/b.txt").exists());
+}
+
+// ---- small windows ----
+
+#[test]
+fn a_window_that_is_too_small_is_mentioned_once() {
+    let mut run = start(&[("a.txt", "a")], &["a.txt"]);
+    let bar = |run: &mut Run, width, height| {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| run.app.draw(frame)).unwrap();
+        let screen = terminal.backend().buffer();
+        let row = (0..width).map(|x| screen[(x, height - 1)].symbol());
+        row.collect::<String>()
+    };
+    let message = "window too small: enlarge to 80x24";
+    assert!(!bar(&mut run, 80, 24).contains(message));
+    for (width, height) in [(79, 24), (80, 23), (40, 5)] {
+        // Enlarging it takes the message away.
+        assert!(bar(&mut run, width, height).contains(message));
+        assert!(!bar(&mut run, 80, 24).contains(message));
+    }
+    // A notice comes first, and does not use the message up.
+    run.app.notice = "something else".into();
+    let text = bar(&mut run, 80, 10);
+    assert!(text.contains("something else") && !text.contains(message));
+    run.press("right");
+    // The usual status is still there, after it.
+    let text = bar(&mut run, 80, 10);
+    assert!(text.contains(message) && text.contains("a.txt"), "{text}");
+    // The next key works as always, and the message does not come back until
+    // the window has been large enough.
+    run.typed("b");
+    assert_eq!(run.text(), "ab");
+    assert!(!bar(&mut run, 70, 10).contains(message));
+    assert!(!bar(&mut run, 80, 24).contains(message));
+    assert!(bar(&mut run, 70, 10).contains(message));
 }
 
 // ---- rules that are kept in one place ----
