@@ -279,13 +279,14 @@ impl App {
             let all = calls.iter();
             outcomes = all.map(|c| Outcome::refused(c, tools::FULL)).collect();
         }
-        // Errors have nothing in them that the model did not say itself.
-        let empty = outcomes.iter().all(|outcome| outcome.failed);
+        // Most errors have nothing in them that the model did not say itself.
+        let empty = outcomes.iter().all(|o| o.failed && !o.tells);
         exchange.steps.push(Step {
             thinking: std::mem::take(&mut exchange.thinking),
             text: std::mem::take(&mut exchange.reply),
             calls: calls.into_iter().zip(outcomes).collect(),
             usage: running.usage,
+            sent: false,
         });
         dialog.version += 1;
         match running.start.tools {
@@ -302,8 +303,10 @@ impl App {
         let Some(dialog) = self.dialog(id) else {
             return;
         };
-        let step = dialog.exchanges.last().and_then(|e| e.steps.last());
-        if let Some(line) = step.map(Step::line) {
+        let step = dialog.exchanges.last_mut();
+        if let Some(step) = step.and_then(|e| e.steps.last_mut()) {
+            step.sent = true;
+            let line = step.line();
             self.add_to_file(id, line);
         }
         self.ask_model(id);

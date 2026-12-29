@@ -396,3 +396,80 @@ fn a_web_link_asks_if_tools_were_used() {
     run.press("esc");
     assert!(run.app.prompt.is_none() && run.app.notice.is_empty());
 }
+
+#[test]
+fn an_error_about_what_is_in_a_file_is_not_sent_without_asking() {
+    let (mut run, asked) = project("tools = 'ask'");
+    run.send("one");
+    let far = r#"{"path":"a.txt","first_line":7}"#;
+    run.next(&asked).call(&[("read_file", far)]);
+    run.asks_to_send();
+    run.quiet();
+    assert!(asked.try_recv().is_err());
+    run.answer("r");
+    let second = run.next(&asked);
+    assert_eq!(second.results(), ["error: the user refused"]);
+}
+
+/// Otherwise the model could make the same changes again.
+#[test]
+fn a_question_that_changed_files_is_sent_even_if_it_was_stopped() {
+    let (mut run, asked) = project("tools = 'on'");
+    let folder = run.path("state/dialogs");
+    fs::create_dir_all(&folder).unwrap();
+    let place = run.place.display().to_string();
+    let write = |name: &str, tool: &str, end: &[Value]| {
+        let step = json!({
+            "from": "step", "thinking": "hm", "text": "", "tokens_read": 1, "tokens_written": 1,
+            "calls": [{ "id": "x", "name": tool, "arguments": "{}", "result": "done",
+                        "failed": false, "why": null }],
+        });
+        let mut lines = vec![
+            json!({ "yoke_dialog": 2, "project": place }),
+            json!({ "from": "user", "server": "ollama", "model": "small", "tools": "on",
+                    "text": "change it" }),
+            step,
+        ];
+        lines.extend(end.iter().cloned());
+        let lines: Vec<_> = lines.iter().map(|line| format!("{line}\n")).collect();
+        let file = folder.join(name);
+        fs::write(&file, lines.concat()).unwrap();
+        file
+    };
+    let ended = |end: &str| json!({ "from": "model", "text": "part", "thinking": "", "end": end });
+    let changed = "its changes were made, and it is part of what is sent next]";
+    let files = [
+        (write("a.jsonl", "edit_file", &[ended("stopped")]), true),
+        (write("b.jsonl", "edit_file", &[ended("failed")]), true),
+        // The editor crashed.
+        (write("c.jsonl", "edit_file", &[]), true),
+        (write("d.jsonl", "read_file", &[ended("stopped")]), false),
+    ];
+    for (file, sent) in files {
+        run.app.open_dialog(file);
+        run.until("opened", |app| app.wait.is_none());
+        run.header("small");
+        let screen = run.shows(if sent {
+            "its changes were made"
+        } else {
+            "not part of"
+        });
+        assert_eq!(
+            screen.concat().contains(changed.split(',').next().unwrap()),
+            sent
+        );
+        run.send("next");
+        let body = run.next(&asked).json();
+        let messages = body["messages"].as_array().unwrap().iter();
+        let roles: Vec<_> = messages.map(|m| m["role"].as_str().unwrap()).collect();
+        // Not the part of a reply that came.
+        let expected: &[_] = if sent {
+            &["user", "assistant", "tool", "user"]
+        } else {
+            &["user"]
+        };
+        assert_eq!(roles, expected);
+        run.press("esc");
+        run.quiet();
+    }
+}
