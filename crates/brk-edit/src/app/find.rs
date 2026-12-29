@@ -51,7 +51,8 @@ pub struct Find {
     found: Option<(Key, Vec<Range<usize>>)>,
     searching: Option<Key>,
     cancel: Arc<AtomicBool>,
-    then: Option<Then>,
+    /// Only for the document it was asked in.
+    then: Option<(Id, Then)>,
 }
 
 impl Find {
@@ -254,8 +255,8 @@ impl App {
             self.find.found = None;
             return;
         }
-        if then.is_some() {
-            self.find.then = then;
+        if let Some(then) = then {
+            self.find.then = Some((self.documents[self.current].id, then));
         }
         if self.matches().is_some() {
             self.go_to_match();
@@ -313,9 +314,12 @@ impl App {
     }
 
     fn go_to_match(&mut self) {
-        let Some(then) = self.find.then.take() else {
+        let Some((id, then)) = self.find.then.take() else {
             return;
         };
+        if id != self.documents[self.current].id {
+            return;
+        }
         let selected = self.primary_bytes();
         let rope = self.documents[self.current].buffer.rope();
         let all = self.matches().unwrap_or_default();

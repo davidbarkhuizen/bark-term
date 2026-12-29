@@ -693,6 +693,21 @@ fn finds_while_typing_and_steps_through() {
 }
 
 #[test]
+fn a_search_does_not_move_the_cursor_of_another_tab() {
+    let mut run = start(&[("a", "a foo\n"), ("b", "b foo\n")], &["a", "b"]);
+    run.until("both", |app| app.documents.len() == 2);
+    run.press("ctrl+f");
+    run.typed("foo");
+    run.summary("1 of 1");
+    run.press("esc");
+    run.typed("x");
+    run.press("f3");
+    run.press("alt+left");
+    run.until("search", |app| !app.find_summary().contains("searching"));
+    assert_eq!((run.text().as_str(), run.head()), ("a foo\n", 0));
+}
+
+#[test]
 fn patterns_are_checked_and_shown() {
     let mut run = start(&[("a", "a1 b22\n")], &["a"]);
     run.press("ctrl+f");

@@ -37,7 +37,7 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | EDIT-18 | `a_window_that_is_too_small_is_mentioned_once`, `edits_saves_resizes_and_quits` | |
 | EDIT-19 | `a_right_click_in_the_text_offers_what_applies`, `the_text_menu_leaves_out_what_is_not_allowed`, `a_right_click_elsewhere_changes_to_the_other_menu` | 12 |
 | EDIT-20 | `the_text_menu_waits_a_moment_for_the_clipboard` | 12 |
-| FIND-1, FIND-2, FIND-3 | `finds_while_typing_and_steps_through`, `matches_do_not_span_lines`, `the_start_and_end_of_the_text_are_not_those_of_a_block`, `a_line_pasted_into_a_prompt_loses_its_ending` | |
+| FIND-1, FIND-2, FIND-3 | `finds_while_typing_and_steps_through`, `a_search_does_not_move_the_cursor_of_another_tab`, `matches_do_not_span_lines`, `the_start_and_end_of_the_text_are_not_those_of_a_block`, `a_line_pasted_into_a_prompt_loses_its_ending` | |
 | FIND-4, FIND-5 | `replaces_one_or_all_with_groups`, `a_great_many_replacements_are_one_quick_step` | |
 | FIND-6 | `patterns_are_checked_and_shown` | |
 | PROJ-1, PROJ-2 | `searches_the_project_and_opens_results` | |
