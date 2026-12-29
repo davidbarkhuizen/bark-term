@@ -12,8 +12,10 @@ workspace = true
 
 [dependencies]
 brk-edit-core = { path = "../brk-edit-core" }
+brk-edit-llm = { path = "../brk-edit-llm" }
 brk-edit-tui = { path = "../brk-edit-tui" }
 brk-edit-syntax = { path = "../brk-edit-syntax" }
+signal-hook = "0.4.6"
 toml = "1"
 notify = "9"
 brk-edit-project = { path = "../brk-edit-project" }

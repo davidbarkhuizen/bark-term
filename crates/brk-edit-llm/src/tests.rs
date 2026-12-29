@@ -1,0 +1,553 @@
+//! Every case runs against a server inside the test, which plays back a script.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::ask::{Limits, ask_within};
+use crate::{Ending, Event, From, Key, Kind, Message, Model, Phase, Request, Server, Usage};
+use crate::{Stop, models};
+
+const BOTH: [Kind; 2] = [Kind::Ollama, Kind::DeepSeek];
+
+#[derive(Clone)]
+enum Step {
+    Send(Vec<u8>),
+    Pause(u64),
+    /// Until the other side closes the connection.
+    Hang,
+}
+
+use Step::{Hang, Pause, Send};
+
+struct Fake {
+    address: String,
+    /// The heading and body of each question.
+    asked: Receiver<(String, String)>,
+    /// A question's connection was closed by the other side.
+    closed: Receiver<()>,
+}
+
+/// Plays the script for a question, and answers `running` when asked for the
+/// loaded models. Without it, that question hangs.
+fn fake(script: Vec<Step>, running: Option<Value>) -> Fake {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (ask, asked) = channel();
+    let (close, closed) = channel();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let (script, running) = (script.clone(), running.clone());
+            let (ask, close) = (ask.clone(), close.clone());
+            thread::spawn(move || {
+                let mut stream = stream.unwrap();
+                let (heading, body) = question(&stream);
+                if heading.starts_with("GET /api/ps") {
+                    match running {
+                        Some(value) => stream.write_all(&whole(200, &value.to_string())).unwrap(),
+                        None => hang(&mut stream),
+                    }
+                    return;
+                }
+                let _ = ask.send((heading, body));
+                for step in script {
+                    match step {
+                        Send(bytes) => {
+                            if stream.write_all(&bytes).is_err() {
+                                break;
+                            }
+                        }
+                        Pause(time) => thread::sleep(Duration::from_millis(time)),
+                        Hang => {
+                            hang(&mut stream);
+                            let _ = close.send(());
+                        }
+                    }
+                }
+            });
+        }
+    });
+    Fake {
+        address,
+        asked,
+        closed,
+    }
+}
+
+fn hang(stream: &mut TcpStream) {
+    while stream.read(&mut [0; 64]).is_ok_and(|read| read > 0) {}
+}
+
+fn question(stream: &TcpStream) -> (String, String) {
+    let mut reader = BufReader::new(stream);
+    let mut heading = String::new();
+    while !heading.ends_with("\r\n\r\n") {
+        if reader.read_line(&mut heading).unwrap() == 0 {
+            break;
+        }
+    }
+    let lower = heading.to_ascii_lowercase();
+    let length = lower
+        .lines()
+        .find_map(|l| l.strip_prefix("content-length: "));
+    let mut body = vec![0; length.map_or(0, |l| l.parse().unwrap())];
+    reader.read_exact(&mut body).unwrap();
+    (heading, String::from_utf8(body).unwrap())
+}
+
+fn whole(status: u16, body: &str) -> Vec<u8> {
+    let length = body.len();
+    format!("HTTP/1.1 {status} X\r\nContent-Length: {length}\r\n\r\n{body}").into_bytes()
+}
+
+/// The start of a reply whose end is that of the connection.
+fn start() -> Step {
+    Send(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec())
+}
+
+fn thinking(kind: Kind, text: &str) -> Vec<u8> {
+    match kind {
+        Kind::Ollama => line(
+            kind,
+            &json!({ "message": { "thinking": text, "content": "" } }),
+        ),
+        Kind::DeepSeek => delta(&json!({ "reasoning_content": text, "content": null }), None),
+    }
+}
+
+fn text(kind: Kind, text: &str) -> Vec<u8> {
+    match kind {
+        Kind::Ollama => line(
+            kind,
+            &json!({ "message": { "content": text }, "done": false }),
+        ),
+        Kind::DeepSeek => delta(&json!({ "content": text }), None),
+    }
+}
+
+fn delta(delta: &Value, reason: Option<&str>) -> Vec<u8> {
+    let choice = json!({ "delta": delta, "finish_reason": reason });
+    line(
+        Kind::DeepSeek,
+        &json!({ "choices": [choice], "usage": null }),
+    )
+}
+
+fn end(kind: Kind, reason: &str) -> Vec<u8> {
+    match kind {
+        Kind::Ollama => line(
+            kind,
+            &json!({ "message": { "content": "" }, "done": true, "done_reason": reason,
+                "prompt_eval_count": 7, "eval_count": 3 }),
+        ),
+        Kind::DeepSeek => {
+            let mut last = line(
+                kind,
+                &json!({ "choices": [{ "delta": { "content": "" }, "finish_reason": reason }],
+                    "usage": { "prompt_tokens": 7, "completion_tokens": 3 } }),
+            );
+            last.extend(b"data: [DONE]\n\n");
+            last
+        }
+    }
+}
+
+fn line(kind: Kind, value: &Value) -> Vec<u8> {
+    match kind {
+        Kind::Ollama => format!("{value}\n").into_bytes(),
+        Kind::DeepSeek => format!("data: {value}\n\n").into_bytes(),
+    }
+}
+
+fn request(kind: Kind, address: &str) -> Request {
+    let message = |from, text: &str| Message {
+        from,
+        text: text.into(),
+    };
+    Request {
+        server: Server::fake(kind, address.into()),
+        model: "small".into(),
+        think: None,
+        context: None,
+        messages: vec![
+            message(From::User, "one"),
+            message(From::Model, "two"),
+            message(From::User, "three"),
+        ],
+    }
+}
+
+/// No limit that a test on a slow machine could reach.
+const PATIENT: Limits = Limits {
+    quiet: Duration::from_millis(20),
+    dead: Duration::from_secs(60),
+    silent: Duration::from_secs(60),
+};
+
+fn ask(limits: Limits, request: Request) -> (Stop, Receiver<Event>) {
+    let (send, events) = channel();
+    let stop = ask_within(limits, request, move |event| send.send(event).is_ok());
+    (stop, events)
+}
+
+fn next(events: &Receiver<Event>) -> Event {
+    events.recv_timeout(Duration::from_secs(10)).unwrap()
+}
+
+/// All events to the end, except those about waiting.
+fn rest(events: &Receiver<Event>) -> Vec<Event> {
+    let mut all = Vec::new();
+    loop {
+        match events.recv_timeout(Duration::from_secs(10)) {
+            Ok(Event::Waiting(_)) => {}
+            Ok(event) => all.push(event),
+            Err(RecvTimeoutError::Disconnected) => return all,
+            Err(RecvTimeoutError::Timeout) => panic!("no end after {all:?}"),
+        }
+    }
+}
+
+fn play(kind: Kind, script: Vec<Step>) -> Vec<Event> {
+    let server = fake(script, Some(json!({ "models": [] })));
+    let (_stop, events) = ask(PATIENT, request(kind, &server.address));
+    rest(&events)
+}
+
+fn failure(events: &[Event]) -> &str {
+    match events.last() {
+        Some(Event::Failed(why)) => why,
+        other => panic!("did not fail: {other:?}"),
+    }
+}
+
+const COUNTED: Usage = Usage {
+    read: 7,
+    written: 3,
+};
+
+#[test]
+fn a_reply_arrives_in_pieces() {
+    for kind in BOTH {
+        let mut bytes = thinking(kind, "hm");
+        bytes.extend(text(kind, "é日"));
+        bytes.extend(text(kind, " and 🙂"));
+        bytes.extend(end(kind, "stop"));
+        // The pieces end anywhere, also inside a character.
+        let mut script = vec![start(), Send(b": keep-alive\n\n".to_vec())];
+        if kind == Kind::Ollama {
+            script.pop();
+        }
+        for piece in bytes.chunks(5) {
+            script.push(Send(piece.to_vec()));
+            script.push(Pause(1));
+        }
+        assert_eq!(
+            play(kind, script),
+            [
+                Event::Thinking("hm".into()),
+                Event::Text("é日".into()),
+                Event::Text(" and 🙂".into()),
+                Event::Done(COUNTED, Ending::Whole),
+            ],
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn the_whole_dialog_is_sent_as_each_server_wants_it() {
+    let sent = |kind, think: Option<&str>, context| {
+        let server = fake(vec![Send(whole(200, ""))], None);
+        let request = Request {
+            think: think.map(str::to_owned),
+            context,
+            ..request(kind, &server.address)
+        };
+        let (_stop, _events) = ask(PATIENT, request);
+        let (heading, body) = server.asked.recv_timeout(Duration::from_secs(10)).unwrap();
+        (heading, serde_json::from_str::<Value>(&body).unwrap())
+    };
+    let messages = json!([
+        { "role": "user", "content": "one" },
+        { "role": "assistant", "content": "two" },
+        { "role": "user", "content": "three" },
+    ]);
+    let (heading, body) = sent(Kind::Ollama, None, None);
+    assert!(heading.starts_with("POST /api/chat "), "{heading}");
+    assert!(!heading.to_lowercase().contains("authorization"));
+    let plain = json!({ "model": "small", "stream": true, "messages": messages });
+    assert_eq!(body, plain);
+    let (_, body) = sent(Kind::Ollama, Some("off"), Some(4096));
+    assert_eq!(
+        (&body["think"], &body["options"]["num_ctx"]),
+        (&json!(false), &json!(4096))
+    );
+    assert_eq!(sent(Kind::Ollama, Some("on"), None).1["think"], true);
+    assert_eq!(sent(Kind::Ollama, Some("low"), None).1["think"], "low");
+
+    let (heading, body) = sent(Kind::DeepSeek, None, None);
+    assert!(heading.starts_with("POST /chat/completions "), "{heading}");
+    assert!(
+        heading
+            .to_lowercase()
+            .contains("authorization: bearer secret-key")
+    );
+    assert_eq!(body["messages"], messages);
+    assert_eq!(body["stream_options"]["include_usage"], true);
+    assert_eq!(body.get("thinking"), None);
+    let (_, body) = sent(Kind::DeepSeek, Some("off"), None);
+    assert_eq!(body["thinking"]["type"], "disabled");
+    let (_, body) = sent(Kind::DeepSeek, Some("max"), None);
+    assert_eq!(body["thinking"]["type"], "enabled");
+    assert_eq!(body["reasoning_effort"], "max");
+}
+
+#[test]
+fn a_request_stops_at_once_even_in_silence() {
+    for kind in BOTH {
+        for script in [
+            vec![Hang],
+            vec![start(), Hang],
+            vec![start(), Send(text(kind, "a")), Hang],
+        ] {
+            let replies = script.len() == 3;
+            // Ollama does not answer the other question either.
+            let server = fake(script, None);
+            let (stop, events) = ask(PATIENT, request(kind, &server.address));
+            server.asked.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert_eq!(next(&events), Event::Waiting(Phase::Sent));
+            if replies {
+                assert_eq!(next(&events), Event::Text("a".into()));
+            }
+            thread::sleep(Duration::from_millis(50));
+            let begin = Instant::now();
+            stop.stop();
+            assert_eq!(rest(&events), [Event::Stopped]);
+            assert!(begin.elapsed() < Duration::from_secs(1));
+            // The server notices, so it can stop working on it.
+            server.closed.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+    }
+    // Dropping it, as when a tab is closed, does the same.
+    let server = fake(vec![Hang], None);
+    let (stop, _events) = ask(PATIENT, request(Kind::DeepSeek, &server.address));
+    server.asked.recv_timeout(Duration::from_secs(10)).unwrap();
+    drop(stop);
+    server.closed.recv_timeout(Duration::from_secs(10)).unwrap();
+}
+
+#[test]
+fn replies_that_are_not_whole_say_why() {
+    for kind in BOTH {
+        let ended = |reason| {
+            play(
+                kind,
+                vec![start(), Send(text(kind, "a")), Send(end(kind, reason))],
+            )
+        };
+        assert_eq!(
+            ended("length"),
+            [
+                Event::Text("a".into()),
+                Event::Done(COUNTED, Ending::CutOff)
+            ]
+        );
+        assert!(failure(&ended("content_filter")).contains("content_filter"));
+        // The connection closes without the mark at the end.
+        let events = play(kind, vec![start(), Send(text(kind, "a"))]);
+        assert_eq!(events[0], Event::Text("a".into()));
+        assert!(failure(&events).contains("early"), "{events:?}");
+        // The status is good, but an error follows.
+        let error = line(kind, &json!({ "error": "out of memory" }));
+        let events = play(kind, vec![start(), Send(text(kind, "a")), Send(error)]);
+        assert!(failure(&events).contains("out of memory"), "{events:?}");
+        let events = play(kind, vec![start(), Send(b"data: {nonsense\n".to_vec())]);
+        assert!(failure(&events).contains("cannot be read"), "{events:?}");
+    }
+}
+
+#[test]
+fn errors_are_explained_and_never_show_the_key() {
+    let answer = |kind, status, body: &str| {
+        let events = play(kind, vec![Send(whole(status, body))]);
+        failure(&events).to_owned()
+    };
+    for (status, words) in [
+        (401, "key is wrong"),
+        (402, "no credit"),
+        (429, "too many"),
+        (500, "has failed"),
+        (503, "busy"),
+    ] {
+        let error = answer(Kind::DeepSeek, status, "secret-key");
+        assert!(error.contains(words), "{error}");
+        assert!(!error.contains("secret-key"));
+    }
+    let echo = r#"{"error": {"message": "bad header: secret-key"}}"#;
+    assert_eq!(
+        answer(Kind::DeepSeek, 422, echo),
+        "DeepSeek: status 422: bad header: [key]"
+    );
+    let error = answer(Kind::Ollama, 404, r#"{"error": "model 'small' not found"}"#);
+    assert!(
+        error.ends_with("status 404: model 'small' not found"),
+        "{error}"
+    );
+    let long = answer(Kind::Ollama, 500, &"x".repeat(100_000));
+    assert!(long.len() < 500);
+    let key = Key::new(" secret-key\n").unwrap();
+    assert!(!format!("{:?}", Server::deepseek(key)).contains("secret"));
+    assert!(Key::new("two words").is_none() && Key::new("\n").is_none());
+}
+
+#[test]
+fn servers_that_cannot_be_reached_are_named() {
+    // Nothing listens there any more.
+    let gone = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let address = format!("http://{gone}");
+    let (_stop, events) = ask(PATIENT, request(Kind::Ollama, &address));
+    let events = rest(&events);
+    assert_eq!(
+        failure(&events),
+        format!("cannot reach Ollama at {address}")
+    );
+}
+
+#[test]
+fn nothing_goes_to_another_address() {
+    for kind in BOTH {
+        let other = fake(vec![Hang], None);
+        let to = format!(
+            "HTTP/1.1 307 X\r\nLocation: {}/\r\nContent-Length: 0\r\n\r\n",
+            other.address
+        );
+        let events = play(kind, vec![Send(to.into_bytes())]);
+        assert!(failure(&events).contains("307"), "{events:?}");
+        assert!(other.asked.try_recv().is_err());
+    }
+}
+
+#[test]
+fn a_silent_ollama_is_asked_what_it_does() {
+    let limits = Limits {
+        quiet: Duration::from_millis(20),
+        dead: Duration::from_millis(500),
+        silent: Duration::from_secs(60),
+    };
+    // It loads the model, for longer than a dead server gets.
+    let script = |kind| vec![Pause(1_000), start(), Send(end(kind, "stop"))];
+    let server = fake(script(Kind::Ollama), Some(json!({ "models": [] })));
+    let (_stop, events) = ask(limits, request(Kind::Ollama, &server.address));
+    assert_eq!(next(&events), Event::Waiting(Phase::Sent));
+    assert_eq!(next(&events), Event::Waiting(Phase::LoadingModel));
+    assert_eq!(rest(&events), [Event::Done(COUNTED, Ending::Whole)]);
+
+    let loaded = json!({ "models": [{ "name": "small:latest" }] });
+    let server = fake(script(Kind::Ollama), Some(loaded.clone()));
+    let (_stop, events) = ask(limits, request(Kind::Ollama, &server.address));
+    next(&events);
+    assert_eq!(next(&events), Event::Waiting(Phase::ReadingMessages));
+
+    // It answers that question, but never this one.
+    let limits = Limits {
+        silent: Duration::from_millis(500),
+        dead: Duration::from_secs(60),
+        ..limits
+    };
+    let server = fake(vec![Hang], Some(loaded));
+    let (_stop, events) = ask(limits, request(Kind::Ollama, &server.address));
+    assert!(failure(&rest(&events)).contains("nothing for"));
+    server.closed.recv_timeout(Duration::from_secs(10)).unwrap();
+}
+
+#[test]
+fn a_dead_server_is_noticed() {
+    let limits = Limits {
+        quiet: Duration::from_millis(20),
+        dead: Duration::from_millis(500),
+        silent: Duration::from_secs(60),
+    };
+    for kind in BOTH {
+        let server = fake(vec![start(), Hang], None);
+        let (_stop, events) = ask(limits, request(kind, &server.address));
+        assert!(failure(&rest(&events)).contains("nothing for"));
+        server.closed.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+    // Signs of life keep DeepSeek's connection.
+    let mut script = vec![start()];
+    for _ in 0..10 {
+        script.extend([Pause(100), Send(b": keep-alive\n\n".to_vec())]);
+    }
+    script.push(Send(end(Kind::DeepSeek, "stop")));
+    let server = fake(script, None);
+    let (_stop, events) = ask(limits, request(Kind::DeepSeek, &server.address));
+    assert_eq!(rest(&events), [Event::Done(COUNTED, Ending::Whole)]);
+}
+
+#[test]
+fn addresses_are_near_or_remote() {
+    for (address, remote) in [
+        ("http://localhost:11434", false),
+        ("http://127.0.0.1:11434/", false),
+        ("http://[::1]:11434", false),
+        ("http://192.168.1.5:11434", false),
+        ("http://10.0.0.2", false),
+        ("http://jebel.local:11434", false),
+        ("http://jebel:11434", false),
+        ("http://8.8.8.8:11434", true),
+        ("https://ollama.com", true),
+        ("http://local.example.com", true),
+        ("http://[2001:db8::1]:11434", true),
+    ] {
+        let server = Server::ollama(address).unwrap();
+        assert_eq!(server.is_remote(), remote, "{address}");
+    }
+    for address in [
+        "",
+        "localhost:11434",
+        "ftp://localhost",
+        "http://",
+        "http://a b",
+    ] {
+        assert!(Server::ollama(address).is_err(), "{address}");
+    }
+    let deepseek = Server::deepseek(Key::new("k").unwrap());
+    assert!(deepseek.is_remote());
+    assert!(deepseek.url("/x").starts_with("https://"));
+}
+
+#[test]
+fn models_are_listed() {
+    let list = |kind, body: Value| {
+        let server = fake(vec![Send(whole(200, &body.to_string()))], None);
+        models(&Server::fake(kind, server.address)).unwrap()
+    };
+    let model = |name: &str, remote, context| Model {
+        name: name.into(),
+        remote,
+        context,
+    };
+    let ollama = json!({ "models": [
+        { "name": "small:latest" },
+        { "name": "huge:cloud", "remote_host": "https://ollama.com" },
+    ] });
+    assert_eq!(
+        list(Kind::Ollama, ollama),
+        [
+            model("small:latest", false, None),
+            model("huge:cloud", true, None)
+        ]
+    );
+    let deepseek = json!({ "data": [{ "id": "deepseek-flash", "context_window": 1_048_576 }] });
+    assert_eq!(
+        list(Kind::DeepSeek, deepseek),
+        [model("deepseek-flash", true, Some(1_048_576))]
+    );
+}

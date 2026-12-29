@@ -288,7 +288,7 @@ Highlighting works at every supported file size, but lines over 100 KB are left 
 
 The first screen never waits for the terminal to answer a query, such as which features it supports. Some terminals do not reply, and `crossterm` can wait up to 2 seconds.
 
-**Safety and privacy.** Our own crates forbid `unsafe` code, except in small, documented modules where a platform requires it. The editor collects no telemetry and makes no network requests.
+**Safety and privacy.** Our own crates forbid `unsafe` code, except in small, documented modules where a platform requires it. The editor collects no telemetry. It makes no network request unless the user starts [an LLM dialog](spec-llm-dialog.md).
 
 **Accessibility.** All v0.1 functions work from the keyboard. Colour is never the only signal. Text size is set in the terminal. Full-screen terminal programs work poorly with screen readers, and v0.1 does not solve this.
 
@@ -304,6 +304,7 @@ A Cargo workspace separates editing logic from the interface:
 | `brk-edit-project` | File loading and saving, file tree, watching, project search |
 | `brk-edit-syntax` | Highlighting and the parsed Markdown model |
 | `brk-edit-tui` | Terminal input, drawing, panels, preview |
+| `brk-edit-llm` | Asking language models |
 | `brk-edit` | The program: configuration, commands and wiring |
 
 Four rules hold the design together:

@@ -4,6 +4,7 @@ mod config;
 mod disk;
 mod document;
 mod draw;
+mod llm;
 mod prompt;
 mod themes;
 
@@ -30,6 +31,7 @@ A text editor for the terminal.
   brk-edit [FILE]...               open files, or an empty one
   brk-edit --check                 check this terminal's keys, mouse and clipboard
   brk-edit --search PATTERN PATH   time a regular expression search of a file or folder
+  brk-edit --ask SERVER            ask ollama or deepseek each line of the input
   brk-edit --version
 
 Use -- before a file name that starts with a dash.";
@@ -51,6 +53,7 @@ fn main() -> ExitCode {
             brk_edit_tui::check(&keys)
         }),
         ["--search", pattern, _] => search(pattern, Path::new(&args[2])),
+        ["--ask", server] => llm::ask_each_line(server),
         ["--", ..] => edit(args[1..].iter().map(PathBuf::from).collect()),
         _ if words.iter().any(|w| w.starts_with('-')) => {
             eprintln!("{USAGE}");

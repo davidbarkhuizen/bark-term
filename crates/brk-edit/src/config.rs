@@ -90,6 +90,13 @@ indent = {indent}
     }
 }
 
+/// `$XDG_CONFIG_HOME/brk-edit`, or `~/.config/brk-edit`.
+pub fn folder() -> Option<PathBuf> {
+    let all =
+        absolute_var("XDG_CONFIG_HOME").or_else(|| Some(absolute_var("HOME")?.join(".config")));
+    Some(all?.join("brk-edit"))
+}
+
 /// Where the two files are, if the user has a home folder.
 #[derive(Clone, Default)]
 pub struct Files {
@@ -101,9 +108,8 @@ pub struct Files {
 
 impl Files {
     pub fn find() -> Self {
-        let folder =
-            absolute_var("XDG_CONFIG_HOME").or_else(|| Some(absolute_var("HOME")?.join(".config")));
-        let file = |name| Some(folder.as_ref()?.join("brk-edit").join(name));
+        let folder = folder();
+        let file = |name| Some(folder.as_ref()?.join(name));
         Self {
             settings: file("settings.toml"),
             keys: file("keys.toml"),

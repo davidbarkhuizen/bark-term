@@ -86,7 +86,7 @@ Measured with `tools/measure.py`, the search on 27 December 2026 and the rest on
 | Typing in a 10 MB line | exempt | 4.3 ms, 95th percentile |
 | Search a project of 10,000 files, 95 MB | 500 ms | about 30 ms |
 | Processor use when idle | about 0% | 0.0% |
-| Program size | 10 MB | 6.1 MB |
+| Program size | 10 MB | 6.1 MB; 8.4 MB with `brk-edit-llm` |
 
 ## Checks by hand
 
