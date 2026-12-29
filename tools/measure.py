@@ -22,7 +22,7 @@ import termios
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PROGRAM = os.path.join(ROOT, "target/release/bark-term")
+PROGRAM = os.path.join(ROOT, "target/release/brk-edit")
 MB = 1_000_000
 
 
@@ -181,7 +181,7 @@ def repeat(text, size):
 
 
 def main():
-    folder = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="bark-term-")
+    folder = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="brk-edit-")
     os.makedirs(folder, exist_ok=True)
     paths = files(folder)
     part = sys.argv[2] if len(sys.argv) > 2 else None

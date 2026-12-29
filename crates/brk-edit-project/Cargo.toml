@@ -1,0 +1,18 @@
+[package]
+name = "brk-edit-project"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+brk-edit-core = { path = "../brk-edit-core" }
+ignore = "0.4"
+rustix = { workspace = true, features = ["fs", "process"] }
+tempfile.workspace = true
+trash = "5"

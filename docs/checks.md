@@ -83,13 +83,13 @@ Measured on 27 December 2026 with `tools/measure.py`, on the reference machine d
 
 Do these in Ptyxis, and again in tmux.
 
-1. Run `EDITOR=bark-term git commit` in a repository, write a message, save and quit. The commit has the message.
-2. Copy text, quit, and paste it into another program. Copy in another program, and paste into bark-term.
+1. Run `EDITOR=brk-edit git commit` in a repository, write a message, save and quit. The commit has the message.
+2. Copy text, quit, and paste it into another program. Copy in another program, and paste into brk-edit.
 3. Open a source file with each `theme` setting. The text is easy to read, and the current line and selection stand out (the `terminal` theme marks only the line number).
 4. Open a file with emoji and Chinese text and move through it. The cursor stays on the characters. Then run **Redraw Screen** from the palette. Nothing changes.
 5. Open a project, create a file in it from another terminal, and run **Project Tree: Refresh**. The file is listed once.
 6. In the Markdown preview, open a web link. It opens in the browser.
-7. Run `bark-term --check` and press every key that it lists.
+7. Run `brk-edit --check` and press every key that it lists.
 8. Over SSH, repeat checks 4 and 7, and open a web link. Its address is shown.
 9. Right-click a folder in the project pane, and create a folder with the menu. The terminal's own menu does not appear.
 10. Drag a file in the project pane to another folder, and press `m`. The file is in that folder, and its tab still works.

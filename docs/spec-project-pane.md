@@ -8,13 +8,13 @@ Both features are possible in Ptyxis and in tmux, with no new dependency and no 
 
 | Wanted | Possible? | What exists already |
 |---|---|---|
-| Right-click for a context menu, with New Folder | Yes | Right-clicks reach bark-term and are decoded, then ignored. New File, New Folder, Rename and Delete exist as palette commands |
+| Right-click for a context menu, with New Folder | Yes | Right-clicks reach brk-edit and are decoded, then ignored. New File, New Folder, Rename and Delete exist as palette commands |
 | Drag a file from one folder to another | Yes | Drags are decoded. Renaming already moves a path without ever replacing anything, and updates open tabs |
 
 Three points shape the design:
 
 1. **A click in the tree must act when the button is released, not when it is pressed.** Today, pressing on a file opens it, so every drag would open the file first.
-2. **In tmux, a drag can end without bark-term being told.** This happens when the button is released over another pane.
+2. **In tmux, a drag can end without brk-edit being told.** This happens when the button is released over another pane.
 3. **One row is a small target.** A slip of one row while clicking could move a file into the folder next to it, and there is no undo for moves. A drop therefore asks before moving.
 
 ## 2. Requirements
@@ -75,7 +75,7 @@ The tree can change while the menu is open, for example during a build. The menu
 1. **Press** the left button on a row: the row is chosen, and its path is remembered. Nothing opens.
 2. **Release** on the same row, without having left it: the file opens, or the folder expands or collapses. This is an ordinary click.
 3. **Move** to another row with the button held: a drag begins. The status bar shows `move draw.rs to src/app`, or why it cannot be moved there.
-4. **Release** on a valid target: bark-term asks `Move src/draw.rs to src/app?  [m] Move  [Esc] Cancel`.
+4. **Release** on a valid target: brk-edit asks `Move src/draw.rs to src/app?  [m] Move  [Esc] Cancel`.
 5. Afterwards the status bar says `moved draw.rs to src/app`.
 
 Returning to the starting row and releasing there cancels the drag; it does not count as a click.
@@ -155,13 +155,13 @@ A smaller fault nearby: moving a folder into itself through a link gives `EINVAL
 
 | File | Change |
 |---|---|
-| `bark-term/src/app.rs` | `mouse_in_panel`: act on release in the tree, and handle right-press and drag. `mouse`: pass clicks to an open menu instead of ignoring them. `deadline` and `tick`: scrolling during a drag. `prompt_key` and `accept`: the menu and the Move prompt |
-| `bark-term/src/app/tree.rs` | Drag state (source path, target, whether the pointer has left the row). Commands take an explicit target path. `tree_changed` lists both parents. The fix in section 7 |
-| `bark-term/src/prompt.rs` | A `Menu` prompt (position, items, chosen item) and a `Move` prompt with a `PathField`. Actions that carry a path |
-| `bark-term/src/draw.rs` | Draw the menu and the drop target, and report the menu's place for the mouse. Scroll separately from the chosen row during a drag |
-| `bark-term/src/command.rs` | `TreeMove` |
-| `bark-term/src/disk.rs` | Completion that offers folders only. `TreeJob::Rename` is reused |
-| `bark-term-project/src/tree.rs` | A clear message for `EXDEV` |
+| `brk-edit/src/app.rs` | `mouse_in_panel`: act on release in the tree, and handle right-press and drag. `mouse`: pass clicks to an open menu instead of ignoring them. `deadline` and `tick`: scrolling during a drag. `prompt_key` and `accept`: the menu and the Move prompt |
+| `brk-edit/src/app/tree.rs` | Drag state (source path, target, whether the pointer has left the row). Commands take an explicit target path. `tree_changed` lists both parents. The fix in section 7 |
+| `brk-edit/src/prompt.rs` | A `Menu` prompt (position, items, chosen item) and a `Move` prompt with a `PathField`. Actions that carry a path |
+| `brk-edit/src/draw.rs` | Draw the menu and the drop target, and report the menu's place for the mouse. Scroll separately from the chosen row during a drag |
+| `brk-edit/src/command.rs` | `TreeMove` |
+| `brk-edit/src/disk.rs` | Completion that offers folders only. `TreeJob::Rename` is reused |
+| `brk-edit-project/src/tree.rs` | A clear message for `EXDEV` |
 | `README.md`, `docs/spec-v0.1.md`, `docs/checks.md` | The new actions, requirements, tests and checks by hand |
 
 The input parser and the terminal set-up do not change. The search results panel keeps acting on press.
