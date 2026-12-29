@@ -5,7 +5,7 @@ use brk_edit_tui::ratatui::buffer::Buffer as Screen;
 use brk_edit_tui::ratatui::layout::Rect;
 use brk_edit_tui::ratatui::style::Style;
 use brk_edit_tui::ratatui::widgets::{Block, Clear, Widget};
-use brk_edit_tui::{Theme, printable};
+use brk_edit_tui::{Theme, folded, printable};
 use unicode_width::UnicodeWidthStr;
 
 use brk_edit_project::LineMatch;
@@ -189,7 +189,10 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
     match scene.prompt {
         None | Some(Prompt::Menu(_)) => {
             let text = match link {
-                Some(link) if scene.notice.is_empty() => format!(" link: {link}"),
+                Some(link) if scene.notice.is_empty() => match folded(&link) {
+                    Some(_) => " Enter shows or hides the thinking".into(),
+                    None => format!(" link: {link}"),
+                },
                 _ => status(document, scene.notice),
             };
             // In front, as a narrow window cuts off the end.

@@ -88,6 +88,8 @@ The row at the top names the server and the model. It says `remote` if messages 
 
 **Attach Selection or File to LLM Dialog**, in the palette, takes what is selected in a file, or all of it, as it is in the tab. Use it in the file, or in the dialog for the file that you were in last. What is attached is listed above the box and goes with the next message; `Backspace` at the start of the box removes the last one.
 
+What the model thought before a reply is folded into one row, such as `▸ thinking: 1204 characters`. Click on it to show or hide it, or press `F9`, choose it with `Tab` and press `Enter`.
+
 **Copy Reply** copies the last reply, and **Open Reply in a Tab** opens it as text, to take out a part.
 
 Dialogs are kept as you go, in `~/.local/state/brk-edit/dialogs/`, readable only by you. **Open LLM Dialog** in the palette lists them, those of the current project first. A dialog goes on with the server and model that it had. **Clear LLM Dialog Logs** deletes them all, after asking, except those that are open.

@@ -19,7 +19,20 @@ pub enum Show {
     Plain,
     /// The same, but less important.
     Dim,
+    /// The same, as a link to the address that `fold` gives this number.
+    Fold(usize),
     Markdown,
+}
+
+const FOLD: &str = "fold:";
+
+fn fold(number: usize) -> String {
+    format!("{FOLD}{number}")
+}
+
+/// The number of a `Show::Fold`, if the address is of one.
+pub fn folded(address: &str) -> Option<usize> {
+    address.strip_prefix(FOLD)?.parse().ok()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +99,13 @@ fn lay_out(part: &Part, request: &DialogRequest) -> Sheet {
         }
         Show::Plain => plain(&part.text, theme.text, request),
         Show::Dim => plain(&part.text, theme.dim, request),
+        Show::Fold(number) => {
+            let mut sheet = plain(&part.text, theme.dim, request);
+            let pieces = sheet.rows.iter_mut().flat_map(|row| &mut row.pieces);
+            pieces.for_each(|piece| piece.link = Some(0));
+            sheet.links.push(fold(number));
+            sheet
+        }
     }
 }
 

@@ -11,7 +11,7 @@ use std::thread;
 
 use brk_edit_core::Motion;
 use brk_edit_tui::ratatui::layout::Rect;
-use brk_edit_tui::{PageRequest, Sheet, Theme, is_remote, printable, start_preview};
+use brk_edit_tui::{PageRequest, Sheet, Theme, folded, is_remote, printable, start_preview};
 
 use super::{App, Focus, Message};
 use crate::command::{self, Command, Movement};
@@ -230,6 +230,12 @@ impl App {
         let Some(address) = page.and_then(|page| page.address().map(str::to_owned)) else {
             return;
         };
+        if let Some(dialog) = &mut self.document().dialog
+            && let Some(number) = folded(&address)
+        {
+            dialog.fold(number);
+            return;
+        }
         let (folder, why) = if self.document().dialog.is_some() {
             let root = self.tree.as_ref().map(|tree| tree.root.clone());
             (root, "open a project to follow links to its files")

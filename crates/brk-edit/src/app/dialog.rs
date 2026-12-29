@@ -1,6 +1,7 @@
 //! A tab for a dialog with a language model. The document's own text is the
 //! message being written.
 
+use std::collections::BTreeSet;
 use std::env;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -69,6 +70,11 @@ pub struct Dialog {
     pub page: Page,
     /// Keeps the end in sight while a reply grows.
     at_end: bool,
+    /// The exchanges whose past thinking is shown.
+    unfolded: BTreeSet<usize>,
+    /// The version that changed that, until its rows are here. Those above
+    /// must stay where they are.
+    folding: Option<u64>,
 }
 
 struct Running {
@@ -166,10 +172,23 @@ impl Dialog {
 
     /// Moves to the end if the end was in sight.
     pub fn follow(&mut self) {
-        if self.at_end {
+        if self.at_end && self.folding.is_none() {
             self.page.top = usize::MAX;
         }
         self.page.keep_inside();
+        if self.folding.is_some_and(|v| v <= self.page.sheet.version) {
+            self.folding = None;
+            self.scrolled();
+        }
+    }
+
+    /// Shows or hides the past thinking of an exchange.
+    pub fn fold(&mut self, number: usize) {
+        if !self.unfolded.remove(&number) {
+            self.unfolded.insert(number);
+        }
+        self.version += 1;
+        self.folding = Some(self.version);
     }
 
     /// The user may have scrolled.
@@ -199,7 +218,7 @@ impl Dialog {
             text: text.into(),
         };
         let mut parts = Vec::new();
-        for exchange in &self.exchanges {
+        for (number, exchange) in self.exchanges.iter().enumerate() {
             parts.push(part(Show::Name, "You"));
             parts.push(part(Show::Plain, &exchange.question));
             for attachment in &exchange.attached {
@@ -214,7 +233,13 @@ impl Dialog {
                 parts.push(part(Show::Dim, &exchange.thinking));
             } else if !exchange.thinking.is_empty() {
                 let count = exchange.thinking.chars().count();
-                parts.push(part(Show::Dim, &format!("thinking: {count} characters")));
+                let open = self.unfolded.contains(&number);
+                let mark = if open { '▾' } else { '▸' };
+                let row = format!("{mark} thinking: {count} characters");
+                parts.push(part(Show::Fold(number), &row));
+                if open {
+                    parts.push(part(Show::Dim, &exchange.thinking));
+                }
             }
             parts.push(part(Show::Markdown, &exchange.reply));
             let not_sent = "not part of what is sent next";
@@ -375,6 +400,8 @@ impl App {
             asked: None,
             page: Page::default(),
             at_end: true,
+            unfolded: BTreeSet::new(),
+            folding: None,
         }));
         self.add(document);
         self.focus = Focus::Editor;
@@ -686,6 +713,8 @@ impl App {
         let line = exchange.question_line();
         dialog.exchanges.push(exchange);
         dialog.version += 1;
+        // Also if the user had scrolled up.
+        dialog.page.scroll(isize::MAX);
         dialog.at_end = true;
         document.start_again("");
         self.focus = Focus::Editor;

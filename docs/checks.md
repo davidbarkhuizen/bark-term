@@ -139,7 +139,8 @@ The tab, for both servers:
 4. Press `Ctrl+Q` with an unsent message. It asks first.
 5. Change the server, the model and the thinking in the middle of a dialog. The next reply still knows the first message.
 6. Attach a selection that is not saved, and ask about it.
-7. Kill brk-edit during a second reply, and open the dialog again. The first exchange is there, and the second question says that no reply was kept.
+7. Show and hide past thinking, by mouse and by keyboard, also in a dialog that was opened again.
+8. Kill brk-edit during a second reply, and open the dialog again. The first exchange is there, and the second question says that no reply was kept.
 
 ### Results on 29 December 2026
 
@@ -159,4 +160,4 @@ By script. Ollama 0.40.25 ran on another machine in the local network, with `qwe
 
 **One failure without a known cause.** Of ten long replies from DeepSeek, one failed after 36 seconds. The script did not keep the message, and it did not happen again.
 
-**The tab.** By script, with real key presses in a Ptyxis on a virtual screen: 1, with DeepSeek; 5, from DeepSeek to Ollama; and 6 with both. By script in tmux: 1, 2 and 4 with both servers, and 3 and 7 with DeepSeek.
+**The tab.** By script, with real key presses in a Ptyxis on a virtual screen: 1, with DeepSeek; 5, from DeepSeek to Ollama; and 6 with both. By script in tmux: 1, 2 and 4 with both servers, and 3 and 8 with DeepSeek.
