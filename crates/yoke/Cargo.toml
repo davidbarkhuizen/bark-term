@@ -1,0 +1,28 @@
+[package]
+name = "yoke"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+yoke-core = { path = "../yoke-core" }
+yoke-llm = { path = "../yoke-llm" }
+yoke-tui = { path = "../yoke-tui" }
+yoke-syntax = { path = "../yoke-syntax" }
+serde_json = "1"
+signal-hook = "0.4.6"
+toml = "1"
+notify = "9"
+yoke-project = { path = "../yoke-project" }
+unicode-width.workspace = true
+
+[dev-dependencies]
+rustix = { workspace = true, features = ["process", "pty", "termios"] }
+tempfile.workspace = true
+vt100 = "0.18.1"

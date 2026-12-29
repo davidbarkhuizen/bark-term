@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT"
-repository = "https://github.com/davidbarkhuizen/brk-edit"
+repository = "https://github.com/davidbarkhuizen/yoke"
 
 # Used by more than one crate.
 [workspace.dependencies]

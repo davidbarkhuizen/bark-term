@@ -105,18 +105,18 @@ Measured with `tools/measure.py` on 29 December 2026, with the release build of 
 
 Do these in Ptyxis, and again in tmux.
 
-1. Run `EDITOR=brk-edit git commit` in a repository, write a message, save and quit. The commit has the message.
-2. Copy text, quit, and paste it into another program. Copy in another program, and paste into brk-edit.
+1. Run `EDITOR=yoke git commit` in a repository, write a message, save and quit. The commit has the message.
+2. Copy text, quit, and paste it into another program. Copy in another program, and paste into yoke.
 3. Open a source file with each `theme` setting. The text is easy to read, and the current line and selection stand out (the `terminal` theme marks only the line number).
 4. Open a file with emoji and Chinese text and move through it. The cursor stays on the characters. Then run **Redraw Screen** from the palette. Nothing changes.
 5. Open a project, create a file in it from another terminal, and run **Project Tree: Refresh**. The file is listed once.
 6. In the Markdown preview, open a web link. It opens in the browser.
-7. Run `brk-edit --check` and press every key that it lists.
+7. Run `yoke --check` and press every key that it lists.
 8. Over SSH, repeat checks 4 and 7, and open a web link. Its address is shown.
 9. Right-click a folder in the project pane, and create a folder with the menu. The terminal's own menu does not appear.
 10. Drag a file in the project pane to another folder, and press `m`. The file is in that folder, and its tab still works.
 11. In tmux with two panes, begin to drag a file, release over the other pane, and move back. Nothing moves, and nothing is asked.
-12. Right-click in the text with text, then with an image, on the desktop's clipboard. Paste is in the menu only for text. Over SSH, it is there only for text copied in brk-edit, and `Shift` with a right-click opens the terminal's own menu.
+12. Right-click in the text with text, then with an image, on the desktop's clipboard. Paste is in the menu only for text. Over SSH, it is there only for text copied in yoke, and `Shift` with a right-click opens the terminal's own menu.
 
 ### Results on 29 December 2026
 
@@ -142,7 +142,7 @@ The scripts for tmux ran in a private tmux that was not shown in Ptyxis. The two
 
 ## Checks of language models
 
-Do these with `brk-edit --ask ollama` and `brk-edit --ask deepseek` in every pull request that touches `brk-edit-llm`. The list is in [the specification](spec-llm-dialog.md#10-tests).
+Do these with `yoke --ask ollama` and `yoke --ask deepseek` in every pull request that touches `yoke-llm`. The list is in [the specification](spec-llm-dialog.md#10-tests).
 
 The tab, for both servers:
 
@@ -153,7 +153,7 @@ The tab, for both servers:
 5. Change the server, the model and the thinking in the middle of a dialog. The next reply still knows the first message.
 6. Attach a selection that is not saved, and ask about it.
 7. Show and hide past thinking, by mouse and by keyboard, also in a dialog that was opened again.
-8. Kill brk-edit during a second reply, and open the dialog again. The first exchange is there, and the second question says that no reply was kept.
+8. Kill yoke during a second reply, and open the dialog again. The first exchange is there, and the second question says that no reply was kept.
 
 ### Results on 29 December 2026
 

@@ -120,79 +120,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "brk-edit"
-version = "0.1.0"
-dependencies = [
- "brk-edit-core",
- "brk-edit-llm",
- "brk-edit-project",
- "brk-edit-syntax",
- "brk-edit-tui",
- "notify",
- "rustix",
- "serde_json",
- "signal-hook 0.4.6",
- "tempfile",
- "toml",
- "unicode-width",
- "vt100",
-]
-
-[[package]]
-name = "brk-edit-core"
-version = "0.1.0"
-dependencies = [
- "grep-matcher",
- "grep-regex",
- "memchr",
- "ropey",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "brk-edit-llm"
-version = "0.1.0"
-dependencies = [
- "rustls",
- "serde_json",
- "ureq",
-]
-
-[[package]]
-name = "brk-edit-project"
-version = "0.1.0"
-dependencies = [
- "brk-edit-core",
- "ignore",
- "rustix",
- "tempfile",
- "trash",
-]
-
-[[package]]
-name = "brk-edit-syntax"
-version = "0.1.0"
-dependencies = [
- "brk-edit-core",
- "pulldown-cmark",
-]
-
-[[package]]
-name = "brk-edit-tui"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "brk-edit-core",
- "brk-edit-syntax",
- "crossterm",
- "ratatui",
- "rustix",
- "signal-hook 0.4.6",
- "unicode-segmentation",
- "unicode-width",
-]
-
-[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2891,6 +2818,79 @@ name = "xxhash-rust"
 version = "0.8.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
+
+[[package]]
+name = "yoke"
+version = "0.1.0"
+dependencies = [
+ "notify",
+ "rustix",
+ "serde_json",
+ "signal-hook 0.4.6",
+ "tempfile",
+ "toml",
+ "unicode-width",
+ "vt100",
+ "yoke-core",
+ "yoke-llm",
+ "yoke-project",
+ "yoke-syntax",
+ "yoke-tui",
+]
+
+[[package]]
+name = "yoke-core"
+version = "0.1.0"
+dependencies = [
+ "grep-matcher",
+ "grep-regex",
+ "memchr",
+ "ropey",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "yoke-llm"
+version = "0.1.0"
+dependencies = [
+ "rustls",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
+name = "yoke-project"
+version = "0.1.0"
+dependencies = [
+ "ignore",
+ "rustix",
+ "tempfile",
+ "trash",
+ "yoke-core",
+]
+
+[[package]]
+name = "yoke-syntax"
+version = "0.1.0"
+dependencies = [
+ "pulldown-cmark",
+ "yoke-core",
+]
+
+[[package]]
+name = "yoke-tui"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "crossterm",
+ "ratatui",
+ "rustix",
+ "signal-hook 0.4.6",
+ "unicode-segmentation",
+ "unicode-width",
+ "yoke-core",
+ "yoke-syntax",
+]
 
 [[package]]
 name = "zeroize"

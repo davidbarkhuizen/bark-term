@@ -13,7 +13,7 @@ Most of it exists: the project pane has a right-click menu ([its specification](
 | ID | Requirement |
 |---|---|
 | EDIT-19 | A right-click in the text opens a menu of actions for the text |
-| EDIT-20 | Paste is in the menu if there is text to paste, from the desktop's clipboard or copied in brk-edit |
+| EDIT-20 | Paste is in the menu if there is text to paste, from the desktop's clipboard or copied in yoke |
 
 KEY-3 asks for a keyboard equivalent of every mouse action. Each item has one already: `Ctrl+X`, `Ctrl+C`, `Ctrl+V` and `Ctrl+A`.
 
@@ -46,8 +46,8 @@ KEY-3 asks for a keyboard equivalent of every mouse action. Each item has one al
 | Situation | Paste is offered |
 |---|---|
 | Local, text on the desktop's clipboard | Yes |
-| Local, the clipboard holds an image or files, or nothing | Only if something was copied in brk-edit |
-| Text was copied in brk-edit | Yes, also over SSH |
+| Local, the clipboard holds an image or files, or nothing | Only if something was copied in yoke |
+| Text was copied in yoke | Yes, also over SSH |
 | **Over SSH, text copied on the user's own computer** | **No.** A remote program cannot see that clipboard: terminals do not allow it, or do not answer. The terminal's own paste works, with `Shift` and a right-click or its shortcut |
 
 **It takes time to find out.** Another program holds the clipboard and must be asked, which is usually quick but can take seconds if that program is stuck. The menu must not change under the pointer once it is open, or the user could click the wrong item. The options:
@@ -78,7 +78,7 @@ The clipboard code does not change: it can be asked already, and the answer says
 
 - Each row of section 3, with and without a selection, in read-only text and in an empty file.
 - A right-click inside a selection keeps it; elsewhere it moves the cursor, and Paste goes there.
-- Paste is offered for text from the desktop and for text copied in brk-edit, and not otherwise.
+- Paste is offered for text from the desktop and for text copied in yoke, and not otherwise.
 - A clipboard that does not answer: the menu opens after 200 ms. Keys pressed meanwhile go to the menu, and a late answer is not taken for a later one.
 - The menu in the project pane works as before.
 

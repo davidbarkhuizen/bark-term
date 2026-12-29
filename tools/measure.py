@@ -22,7 +22,7 @@ import termios
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PROGRAM = os.path.join(ROOT, "target/release/brk-edit")
+PROGRAM = os.path.join(ROOT, "target/release/yoke")
 MB = 1_000_000
 
 
@@ -181,7 +181,7 @@ def repeat(text, size):
 
 
 def main():
-    folder = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="brk-edit-")
+    folder = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="yoke-")
     os.makedirs(folder, exist_ok=True)
     paths = files(folder)
     part = sys.argv[2] if len(sys.argv) > 2 else None

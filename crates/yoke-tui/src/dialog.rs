@@ -1,0 +1,238 @@
+//! Lays out the messages of a dialog, on a thread of its own.
+
+use std::sync::Arc;
+use std::sync::mpsc::{Sender, channel};
+use std::thread;
+
+use ratatui::style::{Modifier, Style};
+use yoke_syntax::markdown::{Span, parse_lines};
+
+use crate::preview::{Look, Row, Sheet, wrap};
+use crate::{Theme, printable};
+
+/// How a part of a dialog is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Show {
+    /// Who wrote what follows. Comes after an empty row.
+    Name,
+    /// Exactly as it is.
+    Plain,
+    /// The same, but less important.
+    Dim,
+    /// The same, as a link to the address that `fold` gives this number.
+    Fold(usize),
+    Markdown,
+}
+
+const FOLD: &str = "fold:";
+
+fn fold(number: usize) -> String {
+    format!("{FOLD}{number}")
+}
+
+/// The number of a `Show::Fold`, if the address is of one.
+pub fn folded(address: &str) -> Option<usize> {
+    address.strip_prefix(FOLD)?.parse().ok()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub show: Show,
+    pub text: Arc<str>,
+}
+
+pub struct DialogRequest {
+    pub version: u64,
+    pub width: u16,
+    /// How wide a tab looks.
+    pub tab: usize,
+    pub theme: Theme,
+    pub parts: Vec<Part>,
+}
+
+/// Starts a thread that lays out the latest request. It ends when the sender
+/// is dropped.
+pub fn start_dialog(respond: impl Fn(Sheet) + Send + 'static) -> Sender<DialogRequest> {
+    let (sender, requests) = channel::<DialogRequest>();
+    thread::spawn(move || {
+        let mut look = None;
+        // Each part by itself, so that only the last is laid out while it grows.
+        let mut done: Vec<(Part, Sheet)> = Vec::new();
+        while let Ok(first) = requests.recv() {
+            let request = requests.try_iter().last().unwrap_or(first);
+            let wanted = (request.width, request.tab, request.theme);
+            if look != Some(wanted) {
+                look = Some(wanted);
+                done.clear();
+            }
+            done.truncate(request.parts.len());
+            for (i, part) in request.parts.iter().enumerate() {
+                if done.get(i).is_none_or(|(before, _)| before != part) {
+                    done.truncate(i);
+                    done.push((part.clone(), lay_out(part, &request)));
+                }
+            }
+            respond(joined(&done, &request));
+        }
+    });
+    sender
+}
+
+fn lay_out(part: &Part, request: &DialogRequest) -> Sheet {
+    let theme = &request.theme;
+    match part.show {
+        Show::Markdown => {
+            let look = Look {
+                tab: request.tab,
+                theme,
+            };
+            Sheet::new(&parse_lines(&part.text), 0, request.width, look)
+        }
+        Show::Name => {
+            let mut sheet = plain(
+                &printable(&part.text),
+                theme.text.add_modifier(Modifier::BOLD),
+                request,
+            );
+            sheet.rows.insert(0, Row::default());
+            sheet
+        }
+        Show::Plain => plain(&part.text, theme.text, request),
+        Show::Dim => plain(&part.text, theme.dim, request),
+        Show::Fold(number) => {
+            let mut sheet = plain(&part.text, theme.dim, request);
+            let pieces = sheet.rows.iter_mut().flat_map(|row| &mut row.pieces);
+            pieces.for_each(|piece| piece.link = Some(0));
+            sheet.links.push(fold(number));
+            sheet
+        }
+    }
+}
+
+fn plain(text: &str, style: Style, request: &DialogRequest) -> Sheet {
+    let mut sheet = Sheet::default();
+    for line in text.lines() {
+        let span = Span {
+            text: line.replace('\t', &" ".repeat(request.tab)),
+            look: Default::default(),
+        };
+        let mut rows = wrap(&vec![span], request.width.into(), style, &request.theme);
+        if rows.is_empty() {
+            rows.push(Vec::new());
+        }
+        let rows = rows.into_iter().map(|pieces| Row { line: 0, pieces });
+        sheet.rows.extend(rows);
+    }
+    sheet
+}
+
+fn joined(parts: &[(Part, Sheet)], request: &DialogRequest) -> Sheet {
+    let mut all = Sheet {
+        version: request.version,
+        width: request.width,
+        ..Sheet::default()
+    };
+    for (_, sheet) in parts {
+        let links = all.links.len();
+        all.links.extend_from_slice(&sheet.links);
+        all.rows.extend(sheet.rows.iter().cloned().map(|mut row| {
+            for piece in &mut row.pieces {
+                piece.link = piece.link.map(|link| link + links);
+            }
+            row
+        }));
+    }
+    // The first name needs no empty row before it.
+    if !all.rows.is_empty() {
+        all.rows.remove(0);
+    }
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn parts_are_laid_out_by_themselves() {
+        let (send, sheets) = channel();
+        let worker = start_dialog(move |sheet| drop(send.send(sheet)));
+        let part = |show, text: &str| Part {
+            show,
+            text: text.into(),
+        };
+        let mut parts = vec![
+            part(Show::Name, "You"),
+            part(Show::Plain, "# not a heading\n\n  a\tb"),
+            part(Show::Name, "small"),
+            part(Show::Markdown, "[one](x)\n\n```\nnever closed"),
+            part(Show::Name, "You"),
+            part(Show::Markdown, "[two](y) and more"),
+        ];
+        let mut version = 0;
+        let mut lay_out = |parts: &[Part], width| {
+            version += 1;
+            let request = DialogRequest {
+                version,
+                width,
+                tab: 4,
+                theme: Theme::TERMINAL,
+                parts: parts.to_vec(),
+            };
+            worker.send(request).unwrap();
+            let sheet = sheets.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert_eq!((sheet.version, sheet.width), (version, width));
+            sheet
+        };
+        let text = |sheet: &Sheet| -> Vec<String> {
+            let row = |row: &Row| {
+                row.pieces
+                    .iter()
+                    .map(|p| p.text.as_str())
+                    .collect::<String>()
+            };
+            sheet
+                .rows
+                .iter()
+                .map(|r| row(r).trim_end().to_owned())
+                .collect()
+        };
+        let sheet = lay_out(&parts, 20);
+        assert_eq!(
+            text(&sheet),
+            [
+                "You",
+                "# not a heading",
+                "",
+                "  a    b",
+                "",
+                "small",
+                "one",
+                "",
+                "never closed",
+                "",
+                "You",
+                "two and more"
+            ]
+        );
+        assert_eq!(sheet.links, ["x", "y"]);
+        assert_eq!(sheet.link_at(11, 0), Some(1));
+        // The last part grows, and the others stay.
+        parts[5] = part(Show::Markdown, "[two](y) and more, and more");
+        let grown = lay_out(&parts, 20);
+        assert_eq!(text(&grown)[..11], text(&sheet)[..11]);
+        assert_eq!(text(&grown)[11..], ["two and more, and", "more"]);
+        assert_eq!(
+            text(&lay_out(&parts[..2], 10)),
+            ["You", "# not a", "heading", "", "  a    b"]
+        );
+        assert_eq!(lay_out(&[], 10).height(), 0);
+        // Models often write one item per line without making a list.
+        let reply = "one\n**two**\nthree\n\n- a\n  b";
+        let sheet = lay_out(&[part(Show::Name, "x"), part(Show::Markdown, reply)], 20);
+        let rows = text(&sheet);
+        assert_eq!(rows[1..5], ["one", "two", "three", ""], "{rows:?}");
+        assert!(rows[5].ends_with(" a") && rows[6] == "  b", "{rows:?}");
+    }
+}

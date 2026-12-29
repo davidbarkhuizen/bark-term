@@ -6,7 +6,7 @@ Agreed on 29 December 2026, for release 0.1, and built. "Today" means the code b
 
 A new kind of tab holds a dialog with a large language model. The model runs on a local [Ollama](https://ollama.com) server or on DeepSeek's paid service. Local models are the goal. DeepSeek is what gives usable speed until there is hardware for them, so the two are equal from the first pull request on, and both are tested at every step.
 
-The pattern comes from [yoke-python-poc](https://github.com/davidbarkhuizen/yoke-python-poc), a Python harness for Ollama. This is a rewrite in Rust, not a port line by line. Where Rust or brk-edit has a better way, that is used. yoke-python-poc itself does not change, and keeps its workflows based on specifications.
+The pattern comes from [yoke-python-poc](https://github.com/davidbarkhuizen/yoke-python-poc), a Python harness for Ollama. This is a rewrite in Rust, not a port line by line. Where Rust or yoke has a better way, that is used. yoke-python-poc itself does not change, and keeps its workflows based on specifications.
 
 | Wanted | What exists already |
 |---|---|
@@ -39,15 +39,15 @@ Four points shape the design:
 | LLM-8 | **Clear LLM Dialog Logs** deletes them, after asking |
 | LLM-9 | The selection, or the current file, can be attached to a message. Nothing from the project is ever sent otherwise |
 | LLM-10 | A reply can be copied, or opened in a tab of its own, where any part of it can be selected |
-| LLM-11 | The API key is never shown, logged, or written by brk-edit |
-| LLM-12 | brk-edit makes no network request until a dialog needs one |
+| LLM-11 | The API key is never shown, logged, or written by yoke |
+| LLM-12 | yoke makes no network request until a dialog needs one |
 
 KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse action has a key.
 
 ## 3. The tab
 
 ```
- brk-edit >  app.rs  dialog: Why does this lock?
+ yoke >  app.rs  dialog: Why does this lock?
  DeepSeek (remote)  12k of 1M  deepseek-flash  think: high              <- header
  You
    Why does this lock?
@@ -96,12 +96,12 @@ Terminals do not tell `Shift+Enter` from `Enter`, so it cannot be used. `F4` and
 
 | Where | What |
 |---|---|
-| `brk-edit-llm` (new crate) | Servers, what they say about their models, requests, streams, errors. Knows nothing about files or the interface |
-| `brk-edit/src/dialogs.rs` (new) | The files of dialogs, on a thread of their own |
-| `brk-edit/src/app/dialog.rs` (new) | The tab: state, commands, keys and mouse |
-| `brk-edit/src/document.rs` | `dialog: Option<Dialog>`, beside `preview`. The document's own buffer is the message box |
-| `brk-edit-tui/src/dialog.rs` (new) | Lays out the messages on a worker thread, each by itself, and joins them into one `Sheet`. The page around it, with its scrolling and links, is that of the preview |
-| `brk-edit/src/llm.rs` (new) | Reads `llm.toml` and the key |
+| `yoke-llm` (new crate) | Servers, what they say about their models, requests, streams, errors. Knows nothing about files or the interface |
+| `yoke/src/dialogs.rs` (new) | The files of dialogs, on a thread of their own |
+| `yoke/src/app/dialog.rs` (new) | The tab: state, commands, keys and mouse |
+| `yoke/src/document.rs` | `dialog: Option<Dialog>`, beside `preview`. The document's own buffer is the message box |
+| `yoke-tui/src/dialog.rs` (new) | Lays out the messages on a worker thread, each by itself, and joins them into one `Sheet`. The page around it, with its scrolling and links, is that of the preview |
+| `yoke/src/llm.rs` (new) | Reads `llm.toml` and the key |
 
 Keeping the dialog inside `Document` leaves alone the code that needs only a buffer and a view, and all that passes over tabs without a path: watching, project search, and renames in the tree. The alternative, an enumeration of kinds of tab, is cleaner but touches some 80 places. These need a case for dialogs:
 
@@ -181,7 +181,7 @@ Stopping closes the connection. DeepSeek's documentation does not say whether it
 **Noticing a dead server**
 
 - *DeepSeek* sends something at least now and then. If nothing at all arrives for 60 seconds, the connection is lost.
-- *Ollama* can be silent for a good reason. While it is, before the reply or in the middle of it, brk-edit asks it for its loaded models (`/api/ps`) every 2 seconds on a second connection. The answer says whether the model is still loading, for the header. If there is no answer for 60 seconds, the server is gone, and the request is stopped. yoke-python-poc used TCP keepalive for this. Asking needs no socket options.
+- *Ollama* can be silent for a good reason. While it is, before the reply or in the middle of it, yoke asks it for its loaded models (`/api/ps`) every 2 seconds on a second connection. The answer says whether the model is still loading, for the header. If there is no answer for 60 seconds, the server is gone, and the request is stopped. yoke-python-poc used TCP keepalive for this. Asking needs no socket options.
 - The answer to `/api/ps` shows that the server is alive, not that it is getting anywhere with this request. As a last resort, a request with an hour of silence is stopped, as in yoke-python-poc. The time in the header lets the user decide sooner.
 
 **Endings and errors**
@@ -211,11 +211,11 @@ Nothing is tried again by itself: with DeepSeek, that would cost money unseen.
 **When it says `remote`.** Always for DeepSeek. For Ollama, if either is so:
 
 - The address is not this machine or a private network: not `localhost`, a loopback or private IP address, a name that ends in `.local`, or a name without a dot.
-- The model is a cloud model: `/api/tags` gives a `remote_host` or `remote_model` for it. Ollama does not promise that all of them have one, so the list also shows each model's name as the server gives it, and brk-edit never chooses a model by itself.
+- The model is a cloud model: `/api/tags` gives a `remote_host` or `remote_model` for it. Ollama does not promise that all of them have one, so the list also shows each model's name as the server gives it, and yoke never chooses a model by itself.
 
 ## 6. Settings
 
-A new file, `~/.config/brk-edit/llm.toml`, which Open LLM Settings offers as a template until it is saved. `settings.toml` is not used, for two reasons: an older brk-edit refuses a file with a setting it does not know, and the code that changes one setting adds a new one after the last value, which would be inside a table.
+A new file, `~/.config/yoke/llm.toml`, which Open LLM Settings offers as a template until it is saved. `settings.toml` is not used, for two reasons: an older yoke refuses a file with a setting it does not know, and the code that changes one setting adds a new one after the last value, which would be inside a table.
 
 ```toml
 # Settings for dialogs with language models. New dialogs use them.
@@ -241,27 +241,27 @@ address = "http://localhost:11434"
 ```
 
 - A change made with the commands is for that dialog only. The file sets what new dialogs start with.
-- The file is read when a dialog is opened or started, and not watched. Saving it in brk-edit also applies it to dialogs that have not begun.
+- The file is read when a dialog is opened or started, and not watched. Saving it in yoke also applies it to dialogs that have not begun.
 - A new model that does not have the level of thinking in use gets its own default.
 - Without a model, sending shows the list of models that the server has.
 - An error in it is shown in the header, and stops new messages, not the editor. The next try to send reads the file again.
 
-**The key** is read from the environment variable `DEEPSEEK_API_KEY` or, failing that, from the file `~/.config/brk-edit/deepseek.key`. It is not a setting, as people publish their settings. If other users can read the key file, brk-edit refuses it and says how to fix it. If there is no key, the message says both ways to give one.
+**The key** is read from the environment variable `DEEPSEEK_API_KEY` or, failing that, from the file `~/.config/yoke/deepseek.key`. It is not a setting, as people publish their settings. If other users can read the key file, yoke refuses it and says how to fix it. If there is no key, the message says both ways to give one.
 
 ## 7. Dialogs on disk
 
-They go in `dialogs` in the state folder: `$XDG_STATE_HOME/brk-edit/dialogs/`, by default `~/.local/state/brk-edit/dialogs/`. Recovery copies are in the folder above. The code that lists those only looks at names with a dot, so it passes over `dialogs`.
+They go in `dialogs` in the state folder: `$XDG_STATE_HOME/yoke/dialogs/`, by default `~/.local/state/yoke/dialogs/`. Recovery copies are in the folder above. The code that lists those only looks at names with a dot, so it passes over `dialogs`.
 
 - **Names** are the time that the dialog began, in UTC: `20261229T140322Z.jsonl`. A second one in the same second gets `-2`. UTC needs no time zone data, and names stay in order when clocks change. The list shows ages, not names.
 - **Private.** The folder has mode 0700 and the files 0600.
 - **Format.** One JSON object per line. The first has the format's version and the project folder. Each later one is a message with its time: a question with its server, model and thinking setting, or a reply with its text, thinking, token counts, and how it ended. Attachments are kept as they were sent.
 - **Writing.** Lines are only ever added: the question when it is sent, the reply when it ends. After a crash, at most the reply that was arriving is lost. A last line that is incomplete is removed. When a dialog is opened again, a question without a whole reply is shown, marked, and not sent as part of the dialog, as for a stopped one. A file is created by the first message, so an empty dialog leaves nothing.
 - If writing fails, the dialog goes on, and the status bar says that it is not being kept.
-- **Two editors.** An open dialog's file is locked. Opening it in a second brk-edit says that it is open elsewhere; opening it again in the same one shows its tab. After locking, the editor checks that the file is still there, as it may just have been cleared.
+- **Two editors.** An open dialog's file is locked. Opening it in a second yoke says that it is open elsewhere; opening it again in the same one shows its tab. After locking, the editor checks that the file is still there, as it may just have been cleared.
 - **Going on.** A dialog that is opened again keeps its last server, model and thinking, whatever new dialogs start with. Otherwise one held on the user's own server could go to DeepSeek without a word. The address is always the one in `llm.toml`.
-- **Current project** means the folder in the project tree, or else the folder brk-edit was started in.
+- **Current project** means the folder in the project tree, or else the folder yoke was started in.
 
-**Clear LLM Dialog Logs** says how many there are and their size, and offers Delete or Cancel. It covers all projects. Dialogs that are open, here or in another brk-edit, are left alone, and the result says so: each file is locked before it is deleted. Files are deleted, not moved to the trash, as the reason to clear them may be what they contain. Recovery copies of unsent messages are not touched.
+**Clear LLM Dialog Logs** says how many there are and their size, and offers Delete or Cancel. It covers all projects. Dialogs that are open, here or in another yoke, are left alone, and the result says so: each file is locked before it is deleted. Files are deleted, not moved to the trash, as the reason to clear them may be what they contain. Recovery copies of unsent messages are not touched.
 
 Nothing is deleted by age. The files are small.
 
@@ -300,7 +300,7 @@ The v0.1 specification said that the editor "makes no network requests". It now 
 - files: written and read back, an incomplete last line, two in one second, modes, two editors, clearing with one open
 - the tab: sending, stopping, switching tabs during a reply, closing, quitting, resizing
 
-**Against the real servers.** `brk-edit --ask SERVER` reads questions from standard input, one per line, and prints each reply and its token counts. The questions form one dialog. `Ctrl+C` stops a reply as `Esc` does in the tab, and ends the program if none is arriving. A list in [checks.md](checks.md) is gone through for both servers in every pull request that touches the crate, and its results are recorded there:
+**Against the real servers.** `yoke --ask SERVER` reads questions from standard input, one per line, and prints each reply and its token counts. The questions form one dialog. `Ctrl+C` stops a reply as `Esc` does in the tab, and ends the program if none is arriving. A list in [checks.md](checks.md) is gone through for both servers in every pull request that touches the crate, and its results are recorded there:
 
 1. A short question. The reply streams.
 2. A second question that refers to the first.
@@ -329,7 +329,7 @@ PR 4 was built before PR 3. Later came showing past thinking (#42) and keeping s
 | 1 | Rust, or yoke-python-poc as it is? | Rust, with yoke-python-poc's pattern. One program to install, and yoke-python-poc prints as it goes, so it would need much change |
 | 2 | Tab or panel? | A tab. A panel beside the code can come later, and would hold the same dialog |
 | 3 | Which servers? | Ollama and DeepSeek |
-| 4 | Where are dialogs kept? | In brk-edit's state folder under the home folder, named by time, with a command to clear them |
+| 4 | Where are dialogs kept? | In yoke's state folder under the home folder, named by time, with a command to clear them |
 | 5 | Tools? | Not in this version |
 | 6 | What was left out after the review? | A header that can be clicked, copying single code blocks, and clearing one project's dialogs only |
 | 7 | What does `Enter` do in the box? | It sends. `Alt+Enter` adds a line without sending |

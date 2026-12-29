@@ -1,0 +1,724 @@
+use std::ops::Range;
+
+use unicode_width::UnicodeWidthStr;
+use yoke_tui::ratatui::Frame;
+use yoke_tui::ratatui::buffer::Buffer as Screen;
+use yoke_tui::ratatui::layout::Rect;
+use yoke_tui::ratatui::style::Style;
+use yoke_tui::ratatui::widgets::{Block, Clear, Widget};
+use yoke_tui::{Theme, folded, printable};
+
+use yoke_project::LineMatch;
+use yoke_project::tree::Kind;
+use yoke_tui::ratatui::style::Modifier;
+
+use crate::app::{Dialog, Focus, Page, Results, Row, Tree, split};
+use crate::document::Document;
+use crate::prompt::{FindBar, Menu, Prompt};
+
+/// Rows of a list above the bottom line.
+const LIST: u16 = 12;
+
+/// The widest that the tree gets.
+const TREE: u16 = 32;
+
+/// Everything the screen shows.
+pub struct Scene<'a> {
+    pub documents: &'a mut [Document],
+    pub current: usize,
+    pub prompt: Option<&'a mut Prompt>,
+    pub notice: &'a str,
+    /// Comes first in the status bar while there is no notice, or is empty.
+    pub request: &'a str,
+    pub theme: &'a Theme,
+    /// Matches to mark, by byte range.
+    pub found: &'a [Range<usize>],
+    pub summary: &'a str,
+    pub focus: Focus,
+    pub tree: Option<&'a mut Tree>,
+    pub results: Option<&'a mut Results>,
+}
+
+/// Where things are, for the mouse.
+#[derive(Default)]
+pub struct Places {
+    pub tab_row: u16,
+    pub tabs: Vec<(Range<u16>, usize)>,
+    pub tree: Rect,
+    /// The text and its preview together.
+    pub text: Rect,
+    pub preview: Option<Rect>,
+    /// The handle of the scroll bar.
+    pub handle: Option<Rect>,
+    pub results: Rect,
+    pub menu: Option<MenuPlace>,
+}
+
+pub struct MenuPlace {
+    /// All of it, with its border.
+    pub area: Rect,
+    pub items: Rect,
+}
+
+pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
+    let area = frame.area();
+    let theme = scene.theme;
+    let line = |y| Rect {
+        y,
+        height: 1.min(area.height),
+        ..area
+    };
+    let bottom = line(area.bottom().saturating_sub(1));
+    // A second line for the bar must not hide text.
+    let two_lines = matches!(
+        scene.prompt,
+        Some(Prompt::Find(FindBar {
+            replacement: Some(_),
+            ..
+        }))
+    );
+    let mut text = Rect {
+        y: area.y + 1.min(area.height),
+        height: area.height.saturating_sub(if two_lines { 3 } else { 2 }),
+        ..area
+    };
+    let screen = frame.buffer_mut();
+    let mut places = Places {
+        tab_row: area.y,
+        tabs: draw_tabs(screen, line(area.y), scene.documents, scene.current, theme),
+        ..Places::default()
+    };
+    if let Some(tree) = scene.tree {
+        let width = TREE.min(text.width / 3);
+        places.tree = Rect { width, ..text };
+        text.x += width;
+        text.width -= width;
+        draw_tree(screen, places.tree, tree, scene.focus == Focus::Tree, theme);
+    }
+    if let Some(results) = scene.results {
+        let height = text.height * 2 / 5;
+        text.height -= height;
+        let title = Rect {
+            y: text.bottom(),
+            height: height.min(1),
+            ..text
+        };
+        places.results = Rect {
+            y: title.bottom(),
+            height: height.saturating_sub(1),
+            ..text
+        };
+        let focused = scene.focus == Focus::Results;
+        if height > 0 {
+            fill(screen, title, &results.title(), theme.bar);
+            draw_results(screen, places.results, results, focused, theme);
+        }
+    }
+
+    let document = &mut scene.documents[scene.current];
+    places.text = text;
+    let focused = scene.focus == Focus::Preview;
+    let (source, beside) = if let Some(dialog) = &document.dialog {
+        let limit = Dialog::most_rows(text);
+        let rows = (document.view).rows_needed(&document.buffer, text.width, limit);
+        let [header, messages, line, message] = Dialog::places(text, rows);
+        if !header.is_empty() {
+            fill(screen, header, &dialog.header(), theme.bar);
+        }
+        let style = if focused { theme.text } else { theme.dim };
+        if !line.is_empty() {
+            screen.set_string(line.x, line.y, "─".repeat(line.width.into()), style);
+            let width = line.width.into();
+            screen.set_stringn(line.x, line.y, dialog.attached(), width, style);
+        }
+        (Some(message), Some(messages))
+    } else if document.preview.is_some() {
+        split(text, focused)
+    } else {
+        (Some(text), None)
+    };
+    let text = source.unwrap_or(text);
+    document
+        .view
+        .follow(&document.buffer, text, document.follow);
+    let mut cursor = document.view.draw(
+        screen,
+        &document.buffer,
+        &document.colours,
+        scene.found,
+        theme,
+    );
+    if source.is_some() {
+        places.handle = document.view.handle(&document.buffer);
+        screen.set_style(places.handle.unwrap_or_default(), theme.bar);
+    }
+    if scene.focus != Focus::Editor {
+        cursor = None;
+    }
+    let mut link = None;
+    if let Some(preview) = &mut document.preview {
+        if !focused {
+            preview.follow(document.view.top_line());
+        }
+        if let Some(mut area) = beside {
+            if source.is_some() {
+                let style = if focused { theme.text } else { theme.dim };
+                for y in area.top()..area.bottom() {
+                    screen.set_string(area.x, y, "│ ", style);
+                }
+                area.x += 2;
+                area.width -= 2;
+            }
+            places.preview = Some(area);
+            preview.page.area = area;
+            preview.page.keep_inside();
+            link = draw_page(screen, &preview.page, focused, theme);
+        }
+    }
+    if let (Some(dialog), Some(area)) = (&mut document.dialog, beside) {
+        places.preview = Some(area);
+        dialog.page.area = area;
+        dialog.follow();
+        link = draw_page(screen, &dialog.page, focused, theme);
+    }
+    let above = Rect {
+        y: area.y + 1.min(area.height),
+        height: area.height.saturating_sub(2),
+        ..area
+    };
+    match scene.prompt {
+        None | Some(Prompt::Menu(_)) => {
+            let text = match link {
+                Some(link) if scene.notice.is_empty() => match folded(&link) {
+                    Some(_) => " Enter shows or hides the thinking".into(),
+                    None => format!(" link: {link}"),
+                },
+                _ => status(document, scene.notice),
+            };
+            // In front, as a narrow window cuts off the end.
+            let text = if scene.notice.is_empty() {
+                scene.request.to_owned() + &text
+            } else {
+                text
+            };
+            fill(screen, bottom, &text, theme.bar);
+            if let Some(Prompt::Menu(menu)) = scene.prompt {
+                places.menu = Some(draw_menu(screen, above, menu, theme));
+                cursor = None;
+            }
+        }
+        Some(Prompt::Find(bar)) => {
+            cursor = draw_find(
+                screen,
+                above,
+                bottom,
+                bar,
+                scene.summary,
+                scene.notice,
+                theme,
+            );
+        }
+        Some(prompt) => cursor = draw_prompt(screen, above, bottom, prompt, scene.notice, theme),
+    }
+    if let Some(at) = cursor {
+        frame.set_cursor_position(at);
+    }
+    places
+}
+
+/// Returns the address of the chosen link.
+fn draw_page(screen: &mut Screen, page: &Page, focused: bool, theme: &Theme) -> Option<String> {
+    let chosen = page.link.filter(|_| focused);
+    page.sheet.draw(screen, page.area, page.top, chosen, theme);
+    page.address().filter(|_| focused).map(printable)
+}
+
+/// Draws a box with its corner just below the click, or as near as it fits.
+fn draw_menu(screen: &mut Screen, within: Rect, menu: &mut Menu, theme: &Theme) -> MenuPlace {
+    let names = menu.items.iter().map(|item| item.name.width());
+    let names = names.max().unwrap_or(0);
+    let keys = menu.items.iter().map(|item| item.keys.width());
+    // With a gap before them, if there are any.
+    let keys = keys.max().filter(|width| *width > 0).map_or(0, |w| w + 2);
+    // The mark, a space at the end, and the border.
+    let width = ((names + keys + 4) as u16).min(within.width);
+    let height = (menu.items.len() as u16 + 2).min(within.height);
+    let (x, y) = menu.at;
+    // The clicked row stays in sight.
+    let below = y.saturating_add(1 + height) <= within.bottom();
+    let y = if below {
+        y + 1
+    } else {
+        y.saturating_sub(height)
+    };
+    let area = Rect {
+        x: x.min(within.right() - width).max(within.x),
+        y: y.min(within.bottom() - height).max(within.y),
+        width,
+        height,
+    };
+    // Half of a wide character would push the border aside.
+    if area.x > within.x {
+        for y in area.top()..area.bottom() {
+            let cell = &mut screen[(area.x - 1, y)];
+            if cell.symbol().width() > 1 {
+                cell.set_symbol(" ");
+            }
+        }
+    }
+    Clear.render(area, screen);
+    let block = Block::bordered().style(theme.text);
+    let items = block.inner(area);
+    block.render(area, screen);
+    let rows = usize::from(items.height).max(1);
+    keep_visible(&mut menu.top, menu.chosen, rows);
+    let shown = menu.items.iter().enumerate().skip(menu.top);
+    for ((index, item), y) in shown.zip(items.top()..items.bottom()) {
+        let (style, mark) = row_style(index == menu.chosen, true, theme);
+        let row = Rect {
+            y,
+            height: 1,
+            ..items
+        };
+        let name = format!("{mark}{:names$}{:>keys$}", item.name, item.keys);
+        fill(screen, row, &name, style);
+    }
+    MenuPlace { area, items }
+}
+
+fn draw_find(
+    screen: &mut Screen,
+    above: Rect,
+    bottom: Rect,
+    bar: &mut FindBar,
+    summary: &str,
+    notice: &str,
+    theme: &Theme,
+) -> Option<(u16, u16)> {
+    let first = if bar.replacement.is_some() && above.height > 0 {
+        Rect {
+            y: above.bottom() - 1,
+            height: 1,
+            ..above
+        }
+    } else {
+        bottom
+    };
+    let mut message = printable(summary);
+    if !notice.is_empty() {
+        message += "  ";
+        message += notice;
+    }
+    let width = (message.width() as u16 + 2).min(first.width / 2);
+    let left = Rect {
+        width: first.width - width,
+        ..first
+    };
+    let right = Rect {
+        x: left.right(),
+        width,
+        ..first
+    };
+    let mut cursor = bar.pattern.draw(screen, left, theme);
+    fill(screen, right, &format!(" {message}"), theme.bar);
+    if let Some(field) = &mut bar.replacement {
+        let second = field.draw(screen, bottom, theme);
+        if bar.second {
+            cursor = second;
+        }
+    }
+    cursor
+}
+
+/// The style and mark of a row in a list.
+fn row_style(chosen: bool, focused: bool, theme: &Theme) -> (Style, char) {
+    match (chosen, focused) {
+        (true, true) => (theme.text.patch(theme.chosen), '>'),
+        (true, false) => (theme.text, '>'),
+        _ => (theme.text, ' '),
+    }
+}
+
+/// Scrolls so that the chosen row is visible.
+fn keep_visible(top: &mut usize, chosen: usize, height: usize) {
+    *top = (*top).clamp((chosen + 1).saturating_sub(height), chosen);
+}
+
+fn draw_tree(screen: &mut Screen, area: Rect, tree: &mut Tree, focused: bool, theme: &Theme) {
+    tree.height = usize::from(area.height).max(1);
+    let target = if let Some(drag) = &tree.drag {
+        // Dragging scrolls by itself.
+        tree.top = tree.top.min(tree.rows.len().saturating_sub(1));
+        drag.target.as_ref()
+    } else {
+        keep_visible(&mut tree.top, tree.chosen, tree.height);
+        None
+    };
+    let inside = Rect {
+        width: area.width.saturating_sub(1),
+        ..area
+    };
+    for y in area.top()..area.bottom() {
+        fill(
+            screen,
+            Rect {
+                y,
+                height: 1,
+                ..area
+            },
+            "",
+            theme.text,
+        );
+        if area.width > 0 {
+            screen.set_string(area.right() - 1, y, "│", theme.dim);
+        }
+    }
+    let rows = tree.rows.iter().enumerate().skip(tree.top);
+    for ((index, row), y) in rows.zip(area.top()..area.bottom()) {
+        let (style, mark) = if target == Some(&row.path) {
+            (theme.text.patch(theme.chosen), '+')
+        } else {
+            row_style(index == tree.chosen, focused, theme)
+        };
+        let sign = match row.kind {
+            Kind::Folder if row.expanded => "▾ ",
+            Kind::Folder => "▸ ",
+            _ => "  ",
+        };
+        let link = if row.link { " →" } else { "" };
+        let indent = "  ".repeat(row.depth);
+        let line = format!("{mark}{indent}{sign}{}{link}", row.name);
+        fill(
+            screen,
+            Rect {
+                y,
+                height: 1,
+                ..inside
+            },
+            &line,
+            style,
+        );
+    }
+}
+
+fn draw_results(
+    screen: &mut Screen,
+    area: Rect,
+    results: &mut Results,
+    focused: bool,
+    theme: &Theme,
+) {
+    results.height = usize::from(area.height).max(1);
+    keep_visible(&mut results.top, results.chosen, results.height);
+    for (row, y) in (results.top..).zip(area.top()..area.bottom()) {
+        let line = Rect {
+            y,
+            height: 1,
+            ..area
+        };
+        let (style, mark) = row_style(row == results.chosen, focused, theme);
+        if let Some(outcome) = &results.outcome {
+            let text = outcome
+                .get(row)
+                .map_or(String::new(), |o| format!("{mark}{o}"));
+            fill(
+                screen,
+                line,
+                &text,
+                if text.is_empty() { theme.text } else { style },
+            );
+            continue;
+        }
+        let replacing = results.template.is_some();
+        let tick = |on: bool| match (replacing, on) {
+            (false, _) => "",
+            (true, true) => "[x] ",
+            (true, false) => "[ ] ",
+        };
+        match results.row(row) {
+            Some(Row::File(index)) => {
+                let file = &results.files[index];
+                let path = &file.found.path;
+                let path = path.strip_prefix(&results.folder).unwrap_or(path);
+                let path = printable(&path.to_string_lossy());
+                let count = file.found.matches.len();
+                let tick = tick(file.excluded.len() < count);
+                let style = style.add_modifier(Modifier::BOLD);
+                fill(
+                    screen,
+                    line,
+                    &format!("{mark}{tick}{path} ({count})"),
+                    style,
+                );
+            }
+            Some(Row::Match(index, number)) => {
+                let file = &results.files[index];
+                let found = &file.found.matches[number];
+                fill(screen, line, "", style);
+                let tick = tick(!file.excluded.contains(&number));
+                let start = format!("{mark}  {tick}{}: ", found.line + 1);
+                draw_match(screen, line, &start, found, style, theme);
+            }
+            None => fill(screen, line, "", theme.text),
+        }
+    }
+}
+
+/// Shows a match in its line, with what would replace it.
+fn draw_match(
+    screen: &mut Screen,
+    area: Rect,
+    start: &str,
+    found: &LineMatch,
+    style: Style,
+    theme: &Theme,
+) {
+    let (before, rest) = found.excerpt.split_at(found.shown.start);
+    let (old, after) = rest.split_at(found.shown.len());
+    let (old, after) = (printable(old), printable(after));
+    // The change is marked with signs, not only by colour.
+    let old = match &found.replacement {
+        Some(new) => format!("{{{old} → {}}}", printable(new)),
+        None => old,
+    };
+    let mut x = area.x;
+    for (text, style) in [
+        (start, style),
+        (&printable(before), style),
+        (&old, style.patch(theme.found)),
+        (&after, style),
+    ] {
+        let left = usize::from(area.right() - x);
+        (x, _) = screen.set_stringn(x, area.y, text, left, style);
+    }
+}
+
+fn status(document: &Document, notice: &str) -> String {
+    let rope = document.buffer.rope();
+    let head = document.buffer.primary().head;
+    let line = rope.char_to_line(head);
+    let column = head - rope.line_to_char(line);
+    let mut status = format!(
+        " {}{}  {}:{}",
+        document.name(),
+        if document.modified() { " *" } else { "" },
+        line + 1,
+        column + 1
+    );
+    let cursors = document.buffer.selections().len();
+    if cursors > 1 {
+        status += &format!("  {cursors} cursors");
+    }
+    for (applies, text) in [
+        (document.lossy, "read-only: not valid UTF-8"),
+        (document.gone, "deleted on disk"),
+        (document.conflict, "changed on disk"),
+        (document.colours.long_line, "long line: no colours"),
+    ] {
+        if applies {
+            status += &format!("  [{text}]");
+        }
+    }
+    if !notice.is_empty() {
+        status += &format!("  {notice}");
+    }
+    status
+}
+
+fn fill(screen: &mut Screen, area: Rect, text: &str, style: Style) {
+    let width = usize::from(area.width);
+    screen.set_style(area, style);
+    let blank = " ".repeat(width);
+    screen.set_stringn(area.x, area.y, blank, width, style);
+    screen.set_stringn(area.x, area.y, text, width, style);
+}
+
+/// Comes before the tabs.
+const MARKER: &str = concat!(env!("CARGO_PKG_NAME"), " > ");
+
+fn draw_tabs(
+    screen: &mut Screen,
+    area: Rect,
+    documents: &[Document],
+    current: usize,
+    theme: &Theme,
+) -> Vec<(Range<u16>, usize)> {
+    fill(screen, area, "", theme.bar);
+    let names: Vec<String> = documents.iter().map(Document::name).collect();
+    let labels: Vec<String> = documents
+        .iter()
+        .zip(&names)
+        .map(|(document, name)| {
+            let mark = if document.modified() { "*" } else { "" };
+            let shared = names.iter().filter(|n| *n == name).count() > 1;
+            let folder = document.path.as_ref().and_then(|p| p.parent()?.file_name());
+            match folder {
+                Some(folder) if shared => {
+                    let folder = printable(&folder.to_string_lossy());
+                    format!(" {folder}/{name}{mark} ")
+                }
+                _ => format!(" {name}{mark} "),
+            }
+        })
+        .collect();
+    // The current tab matters more, if there is no room for both.
+    let marker = MARKER.width();
+    let area = if usize::from(area.width) >= marker + labels[current].width() {
+        fill(screen, area, MARKER, theme.bar);
+        Rect {
+            x: area.x + marker as u16,
+            width: area.width - marker as u16,
+            ..area
+        }
+    } else {
+        area
+    };
+    // Leave out tabs on the left until the current one fits.
+    let width = usize::from(area.width);
+    let mut first = 0;
+    while first < current
+        && labels[first..=current]
+            .iter()
+            .map(|l| l.width())
+            .sum::<usize>()
+            > width
+    {
+        first += 1;
+    }
+    let mut places = Vec::new();
+    let mut x = area.x;
+    for (index, label) in labels.iter().enumerate().skip(first) {
+        let left = usize::from(area.right() - x);
+        if left == 0 {
+            break;
+        }
+        let style = if index == current {
+            // Undo the bar's colours first.
+            Style::reset().patch(theme.current_tab)
+        } else {
+            theme.bar
+        };
+        let (end, _) = screen.set_stringn(x, area.y, label, left, style);
+        places.push((x..end, index));
+        x = end;
+    }
+    places
+}
+
+fn draw_prompt(
+    screen: &mut Screen,
+    text: Rect,
+    bottom: Rect,
+    prompt: &mut Prompt,
+    notice: &str,
+    theme: &Theme,
+) -> Option<(u16, u16)> {
+    let above = |rows: usize| {
+        let height = text.height.min(LIST).min(rows as u16);
+        Rect {
+            y: text.bottom() - height,
+            height,
+            ..text
+        }
+    };
+    let blank = |screen: &mut Screen, area: Rect| {
+        for y in area.top()..area.bottom() {
+            fill(
+                screen,
+                Rect {
+                    y,
+                    height: 1,
+                    ..area
+                },
+                "",
+                theme.bar,
+            );
+        }
+    };
+    let field = match prompt {
+        Prompt::Choice { question, options } => {
+            let options: Vec<_> = options
+                .iter()
+                .map(|(key, label, _)| format!("[{key}] {label}"))
+                .collect();
+            let options = format!("{}  [Esc] Cancel", options.join("  "));
+            // Use two rows if they do not fit in one.
+            let together = format!(" {question}  {options}");
+            if together.width() > usize::from(bottom.width) && text.height > 0 {
+                fill(screen, above(1), &format!(" {question}"), theme.bar);
+                fill(screen, bottom, &format!(" {options}"), theme.bar);
+            } else {
+                fill(screen, bottom, &together, theme.bar);
+            }
+            return None;
+        }
+        Prompt::Line(field) | Prompt::Name(_, field) => field,
+        Prompt::Menu(_) => return None,
+        Prompt::Find(bar) => &mut bar.pattern,
+        Prompt::Open(path) | Prompt::SaveAs(_, path) | Prompt::Move(_, path) => {
+            let area = above(path.names.len());
+            blank(screen, area);
+            let more = path.names.len().saturating_sub(area.height.into());
+            for (name, y) in path.names.iter().zip(area.top()..area.bottom()) {
+                let mut row = format!(" {}", printable(name));
+                if more > 0 && y + 1 == area.bottom() {
+                    row = format!(" and {} more", more + 1);
+                }
+                fill(
+                    screen,
+                    Rect {
+                        y,
+                        height: 1,
+                        ..area
+                    },
+                    &row,
+                    theme.bar,
+                );
+            }
+            &mut path.field
+        }
+        Prompt::List(list) => {
+            let items = list.matching();
+            let chosen = list.chosen();
+            let area = above(items.len().max(1));
+            blank(screen, area);
+            if items.is_empty() {
+                fill(screen, area, " nothing matches", theme.bar);
+            }
+            let skip = (chosen + 1).saturating_sub(area.height.into());
+            let rows = items.iter().enumerate().skip(skip);
+            for ((index, item), y) in rows.zip(area.top()..area.bottom()) {
+                let style = if index == chosen {
+                    Style::reset().patch(theme.chosen)
+                } else {
+                    theme.bar
+                };
+                // The mark shows the choice without colours.
+                let mark = if index == chosen { '>' } else { ' ' };
+                let row = Rect {
+                    y,
+                    height: 1,
+                    ..area
+                };
+                fill(screen, row, &format!("{mark}{}", item.title), style);
+                let width = item.note.width() as u16 + 1;
+                if width > 1 && width + item.title.width() as u16 + 3 < area.width {
+                    screen.set_string(area.right() - width, y, &item.note, style);
+                }
+            }
+            &mut list.field
+        }
+    };
+    let cursor = field.draw(screen, bottom, theme);
+    if !notice.is_empty() {
+        // Messages go at the end, where they cover the least.
+        let width = (notice.width() as u16 + 2).min(bottom.width / 2);
+        let area = Rect {
+            x: bottom.right() - width,
+            width,
+            ..bottom
+        };
+        fill(screen, area, &format!(" {notice}"), theme.bar);
+    }
+    cursor
+}
