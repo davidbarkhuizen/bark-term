@@ -8,7 +8,7 @@ Line numbers are those of `564b456`. Search for the function name if they have m
 
 | PR | Branch | Fixes | Requirement | Merged |
 |---|---|---|---|---|
-| 1 | `recover-open-file` | Recover Unsaved Text does nothing for an open file | FILE-9 | |
+| 1 | `recover-open-file` | Recover Unsaved Text does nothing for an open file | FILE-9 | #29 |
 | 2 | `copy-nothing` | Copying on the empty last line empties the clipboard | EDIT-3 | |
 | 3 | `join-pieces` | Text from several cursors is joined wrongly (two bugs) | EDIT-3 | |
 | 4 | `find-other-tab` | Find Next can jump in another tab | FIND-2 | |
