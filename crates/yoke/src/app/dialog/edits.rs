@@ -190,7 +190,7 @@ impl App {
         calls.filter(|(_, outcome)| outcome.change.is_some())
     }
 
-    fn refuse_changes(&mut self, id: Id, why: &str) {
+    pub(super) fn refuse_changes(&mut self, id: Id, why: &str) {
         for (call, outcome) in self.edits(id) {
             *outcome = Outcome::refused(call, why);
         }

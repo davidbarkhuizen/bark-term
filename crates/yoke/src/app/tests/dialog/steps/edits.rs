@@ -329,3 +329,20 @@ fn edits_are_allowed_for_a_dialog() {
     run.app.run_command(Command::ToggleEdits);
     assert_eq!(run.app.notice, "only in an LLM dialog");
 }
+
+#[test]
+fn stopping_edits_counts_before_the_question_about_them() {
+    let (mut run, asked) = project("tools = 'ask'\nedits = 'ask'");
+    run.send("fix");
+    run.next(&asked)
+        .call(&[READ, ("edit_file", &edit("a.txt", "text", "words"))]);
+    run.asks_to_send();
+    run.press("esc");
+    run.app.run_command(Command::ToggleEdits);
+    run.press("enter");
+    run.asks_to_send();
+    run.answer("s");
+    let second = run.next(&asked);
+    assert_eq!(second.results(), ["1: text\n", "error: the user refused"]);
+    assert_eq!(run.tabs(), 1);
+}

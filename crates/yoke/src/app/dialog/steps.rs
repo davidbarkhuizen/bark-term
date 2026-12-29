@@ -345,13 +345,18 @@ impl App {
     /// Changes come last, so that nothing can say afterwards that they were
     /// not made.
     fn ask_for_changes(&mut self, id: Id) {
-        let step = self
-            .dialog(id)
-            .and_then(|d| d.exchanges.last()?.steps.last());
-        if step.is_some_and(|step| step.calls.iter().any(|(_, o)| o.change.is_some())) {
+        let Some(dialog) = self.dialog(id) else {
+            return;
+        };
+        let allowed = dialog.running.as_ref().is_some_and(|r| r.start.edits);
+        let step = dialog.exchanges.last().and_then(|e| e.steps.last());
+        if !step.is_some_and(|step| step.calls.iter().any(|(_, o)| o.change.is_some())) {
+            self.send_step(id);
+        } else if allowed {
             self.wait_for_user(id, true);
         } else {
-            self.send_step(id);
+            // The user has stopped edits meanwhile.
+            self.refuse_changes(id, REFUSED);
         }
     }
 
