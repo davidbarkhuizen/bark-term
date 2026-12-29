@@ -67,6 +67,7 @@ struct Choice {
     /// Empty if the user has not chosen one.
     model: String,
     think: Option<String>,
+    tools: Tools,
 }
 
 impl Default for Settings {
@@ -76,6 +77,7 @@ impl Default for Settings {
             deepseek: Choice {
                 model: "deepseek-flash".into(),
                 think: Some("high".into()),
+                tools: Tools::Off,
             },
             ollama: Choice::default(),
             address: "http://localhost:11434".into(),
@@ -201,7 +203,7 @@ pub fn start(folder: &Path, want: Option<Want>) -> Result<Start, String> {
     let wanted = wanted.unwrap_or(Wanted {
         model: choice.model,
         think: choice.think,
-        tools: Tools::Off,
+        tools: choice.tools,
     });
     Ok(Start {
         server,
@@ -225,6 +227,9 @@ server = \"deepseek\"
 model = \"deepseek-flash\"
 # off, low, high or max
 think = \"high\"
+# Whether the model may list, read and search the files of the open project.
+# What it finds is sent to DeepSeek. off, ask (before each step) or on
+tools = \"off\"
 
 [ollama]
 address = \"http://localhost:11434\"
@@ -234,6 +239,8 @@ address = \"http://localhost:11434\"
 # think = \"on\"
 # The size of the context, in tokens. Leave out for the model's own.
 # num-ctx = 32768
+# The same as above, for what is sent to this server.
+tools = \"off\"
 ";
 
 pub fn check(text: &str) -> Result<(), String> {
@@ -266,6 +273,10 @@ impl Choice {
             match name.as_str() {
                 "model" => self.model = text().ok_or("model must be the name of a model")?,
                 "think" => self.think = Some(text().ok_or("think must be a level, as text")?),
+                "tools" => {
+                    let tools = value.as_str().and_then(Tools::parse);
+                    self.tools = tools.ok_or("tools must be off, ask or on, as text")?;
+                }
                 _ => other(&name, &value)?,
             }
         }
@@ -317,11 +328,11 @@ enum Doing {
 }
 
 /// yoke's own files, which no model may see.
-pub fn private(folder: &Path) -> Vec<PathBuf> {
+pub fn private(settings: Option<&Path>, state: Option<&Path>) -> Vec<PathBuf> {
     // The key may be a link to somewhere else.
-    let mut private = vec![folder.to_owned(), folder.join(KEY_FILE)];
-    private.extend(Store::place());
-    private
+    let key = settings.map(|folder| folder.join(KEY_FILE));
+    let folders = [settings, state].into_iter().flatten();
+    folders.map(Path::to_owned).chain(key).collect()
 }
 
 /// Asks each line of the input, as one dialog. This tries a server without the
@@ -331,9 +342,10 @@ pub fn ask_each_line(server: &str, project: Option<&Path>) -> io::Result<()> {
     let kind = kind.ok_or_else(|| io::Error::other("the server must be ollama or deepseek"))?;
     let folder = config::folder().ok_or_else(|| io::Error::other("HOME is not set"))?;
     let failed = |error: String| io::Error::other(printable(&error));
+    let own = private(Some(&folder), Store::place().as_deref());
     let project = match project {
         Some(path) if !path.is_dir() => return Err(failed("the project must be a folder".into())),
-        Some(path) => Some(Project::new(path, &private(&folder), HashMap::new())?),
+        Some(path) => Some(Project::new(path, &own, HashMap::new())?),
         None => None,
     };
     let project = project.map(Arc::new);
@@ -568,12 +580,19 @@ mod tests {
         let choice = |model: &str, think: &str| Choice {
             model: model.into(),
             think: Some(think.into()),
+            tools: Tools::Off,
         };
         assert_eq!(settings.deepseek, choice("x", "off"));
         assert_eq!(settings.ollama, choice("y", "on"));
         assert_eq!(settings.address, "http://jebel.local:11434");
         assert_eq!(settings.context, Some(8192));
         assert_eq!(settings.server, Kind::DeepSeek);
+        let text = "[deepseek]\ntools = 'ask'\n[ollama]\ntools = 'on'";
+        let both = Settings::parse(text).unwrap();
+        assert_eq!(
+            (both.deepseek.tools, both.ollama.tools),
+            (Tools::Ask, Tools::On)
+        );
         let settings = Settings::parse("server = 'ollama'").unwrap();
         assert_eq!(settings.server, Kind::Ollama);
         for (text, expected) in [
@@ -587,6 +606,7 @@ mod tests {
             ("[ollama]\nmodel = 1", "model must be"),
             ("[ollama]\naddress = 'jebel'", "not an address"),
             ("[ollama]\nnum-ctx = 0", "num-ctx must be"),
+            ("[ollama]\ntools = true", "tools must be"),
         ] {
             let error = Settings::parse(text).unwrap_err();
             assert!(error.contains(expected), "{error}");

@@ -1,5 +1,7 @@
 //! Dialogs with a server inside the test.
 
+mod steps;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
@@ -36,6 +38,11 @@ impl Asked {
 
 /// Starts an Ollama with the model `small`, and a project whose settings use it.
 fn dialog() -> (Run, Receiver<Asked>) {
+    dialog_with("")
+}
+
+/// The same with more settings for Ollama.
+fn dialog_with(more: &str) -> (Run, Receiver<Asked>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let (send, asked) = channel();
@@ -47,7 +54,7 @@ fn dialog() -> (Run, Receiver<Asked>) {
     let folder = tempfile::tempdir().unwrap();
     fs::create_dir(folder.path().join("config")).unwrap();
     let settings = format!(
-        "server = \"ollama\"\n[ollama]\naddress = \"http://{address}\"\nmodel = \"small\"\n"
+        "server = \"ollama\"\n[ollama]\naddress = \"http://{address}\"\nmodel = \"small\"\n{more}"
     );
     fs::write(folder.path().join("config/llm.toml"), settings).unwrap();
     fs::write(folder.path().join("a.txt"), "text\n").unwrap();
@@ -56,7 +63,7 @@ fn dialog() -> (Run, Receiver<Asked>) {
     run.header("think: default");
     run.until("details", |app| {
         let dialog = app.documents[0].dialog.as_ref().unwrap();
-        !dialog.header().contains("remote")
+        !dialog.header(app.tree.is_some()).contains("remote")
     });
     (run, asked)
 }
@@ -81,7 +88,7 @@ fn serve(mut stream: TcpStream, asked: &Sender<Asked>) {
     } else if first.starts_with("POST /api/show") {
         let big = String::from_utf8(body).unwrap().contains("big");
         let details = if big {
-            r#"{"thinking":{"values":["low","high"]},"serving_context_length":8}"#
+            r#"{"thinking":{"values":["low","high"]},"serving_context_length":8,"capabilities":[]}"#
         } else {
             r#"{"thinking":{"values":[false,true]}}"#
         };
@@ -100,7 +107,7 @@ impl Run {
     fn header(&mut self, text: &str) {
         self.until(text, |app| {
             let dialog = app.documents[app.current].dialog.as_ref();
-            dialog.is_some_and(|dialog| dialog.header().contains(text))
+            dialog.is_some_and(|dialog| dialog.header(app.tree.is_some()).contains(text))
         });
     }
 
@@ -693,6 +700,10 @@ fn past_thinking_can_be_shown() {
 #[test]
 fn steps_are_shown_folded_and_sent_again() {
     let (mut run, asked) = dialog();
+    run.app.open(run.place.clone(), false);
+    run.until("project", |app| app.tree.is_some());
+    run.app.toggle_tree();
+    run.app.focus = Focus::Editor;
     let question = |tools: &str| {
         format!(
             r#"{{"from":"user","server":"ollama","model":"small","text":"one","tools":"{tools}"}}"#

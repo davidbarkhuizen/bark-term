@@ -167,6 +167,8 @@ pub struct App {
     keeper: Option<Sender<Keep>>,
     /// Keeps dialogs. None if there is no folder for them.
     dialogs: Option<Sender<dialogs::Job>>,
+    /// yoke's own files, which no model may see.
+    private: Vec<PathBuf>,
     /// The last tabs of each sort that were in front.
     last_file: Option<Id>,
     last_dialog: Option<Id>,
@@ -248,6 +250,8 @@ impl App {
                 let _ = kept.send(Message::Dialogs(done));
             })
         });
+        let state = store.as_ref().map(|store| store.folder());
+        let private = llm::private(setup.files.folder.as_deref(), state);
         let keeper = store.map(|store| {
             disk::start_keeper(store, move |error| {
                 let _ = failed.send(Message::KeepFailed(error));
@@ -276,6 +280,7 @@ impl App {
             disk,
             keeper,
             dialogs,
+            private,
             last_file: None,
             last_dialog: None,
             to_open: setup.paths.into(),
@@ -359,6 +364,7 @@ impl App {
         let summary = self.find_summary();
         let drag = self.tree.as_ref().and_then(Tree::drag_status);
         let notice = drag.unwrap_or(&self.notice).to_owned();
+        let project = self.tree.is_some();
         self.places = draw(
             frame,
             Scene {
@@ -371,6 +377,7 @@ impl App {
                 current: self.current,
                 prompt: self.prompt.as_mut(),
                 notice: &notice,
+                project,
                 request: &request,
                 theme: &self.theme,
             },
@@ -660,6 +667,7 @@ impl App {
         }
         self.refresh_matches();
         self.open_next();
+        self.ask_about_tools(false);
         let document = &self.documents[self.current];
         if document.dialog.is_some() {
             self.last_dialog = Some(document.id);
@@ -1651,6 +1659,7 @@ impl App {
             Command::ChangeServer => self.change_server(),
             Command::ChangeModel => self.change_model(),
             Command::ChangeThinking => self.change_thinking(),
+            Command::ChangeTools => self.change_tools(),
             Command::DeleteLeft if self.detach() => {}
             Command::Attach => self.attach(),
             Command::CopyReply => {
@@ -1906,6 +1915,9 @@ impl App {
             return;
         };
         if code == KeyCode::Esc {
+            if prompt.is_about_tools() {
+                self.notice = "Enter in the message box asks again, and Esc stops".into();
+            }
             self.prompt = None;
             self.asked_at = None;
             self.flow = None;
@@ -1913,6 +1925,8 @@ impl App {
         }
         if let Prompt::Choice { options, .. } = prompt {
             if self.asked_at.is_some_and(|at| at.elapsed() < UNEXPECTED) {
+                // Whoever is typing goes on doing so for a while.
+                self.asked_at = Some(Instant::now());
                 return;
             }
             self.asked_at = None;
@@ -2150,6 +2164,9 @@ impl App {
             Action::LlmServer(kind) => self.use_server(kind),
             Action::LlmModel(model) => self.use_model(model),
             Action::LlmThinking(think) => self.use_thinking(think),
+            Action::LlmTools(tools) => self.use_tools(tools),
+            Action::Tools(id, answer) => self.answer_about_tools(id, answer),
+            Action::Browse(address) => self.browse(address),
             Action::ClearDialogs => {
                 self.keep_dialogs(dialogs::Job::Clear);
             }

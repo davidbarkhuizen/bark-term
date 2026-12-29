@@ -85,7 +85,8 @@ How each requirement in the [v0.1 specification](spec-v0.1.md) and in [that of L
 | LLM-12 | `nothing_uses_the_network_before_a_dialog` | |
 | Tools in dialogs: the wire | `calls_arrive_whole_or_in_pieces`, `tools_and_results_are_sent_as_each_server_wants_them` | |
 | Tools in dialogs: the tools and their reach | `files_are_listed_read_and_searched`, `a_call_that_makes_no_sense_is_explained`, `nothing_private_is_reached`, `long_results_are_cut_and_say_how_to_go_on`, `calls_have_short_labels` | |
-| Tools in dialogs: the loop, so far only in `--ask` | `a_model_can_read_a_project`, `results_must_leave_room_in_the_context` | |
+| Tools in dialogs: the loop | `a_model_can_read_a_project`, `results_must_leave_room_in_the_context`, `a_question_ends_after_a_number_of_steps`, `results_that_do_not_fit_are_not_sent`, `a_question_with_tools_can_be_stopped_anywhere` | |
+| Tools in dialogs: agreeing, and the setting | `nothing_that_a_tool_found_is_sent_before_the_user_agrees`, `the_user_can_refuse_or_always_agree`, `a_dialog_behind_another_tab_does_not_interrupt`, `tools_can_be_changed_for_a_dialog`, `another_server_has_a_setting_of_its_own`, `a_web_link_asks_if_tools_were_used` | |
 | Tools in dialogs: steps in the file and on screen | `steps_come_back_as_they_were_sent`, `steps_are_shown_folded_and_sent_again` | |
 | Endings, errors and settings of dialogs | `replies_that_are_not_whole_say_why`, `servers_that_cannot_be_reached_are_named`, `a_dead_server_is_noticed`, `mistakes_in_the_settings_can_be_corrected`, `the_settings_begin_as_a_template_and_apply_when_saved` | |
 

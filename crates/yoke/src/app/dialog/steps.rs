@@ -1,0 +1,469 @@
+//! What happens between a question and its reply. If the model may use tools,
+//! that can be several requests, and what the tools find goes with the next.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Instant;
+
+use yoke_llm::{Call, Stop, Usage, ask};
+
+use super::{App, AppMessage, Dialog, ONLY_IN_DIALOG, Update, size};
+use crate::app::project::count;
+use crate::dialogs::{End, Step};
+use crate::disk::Id;
+use crate::llm::{Start, Tools};
+use crate::prompt::{Action, Item, List, Prompt, ToolAnswer};
+use crate::tools::{self, Outcome, Project};
+
+const REFUSED: &str = "the user refused";
+
+/// An exchange that has not ended.
+pub(super) struct Running {
+    /// What it began with. A change to the dialog's own applies to the next
+    /// question, except that of tools.
+    start: Start,
+    /// The size of the context, if it is known.
+    context: Option<u64>,
+    /// Of the request or the tools. What comes with another one is late.
+    number: u64,
+    doing: Doing,
+    /// The same for the header.
+    pub what: &'static str,
+    pub since: Instant,
+    /// Of the last reply.
+    pub calls: Vec<Call>,
+    pub usage: Usage,
+    /// This request is the last one, and the model cannot use tools any more.
+    last: bool,
+    /// The user has stopped it, but the server has not confirmed that.
+    stopping: bool,
+}
+
+enum Doing {
+    /// Until the first request is on its way.
+    Nothing,
+    Asking(Stop),
+    Working {
+        _cancel: Cancel,
+    },
+    /// For the user to agree to what is sent.
+    Waiting {
+        /// The question was shown.
+        asked: bool,
+    },
+}
+
+/// Stops the tools when it is dropped.
+struct Cancel(Arc<AtomicBool>);
+
+impl Drop for Cancel {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Running {
+    pub fn new(start: Start, context: Option<u64>) -> Self {
+        Self {
+            start,
+            context,
+            number: 0,
+            doing: Doing::Nothing,
+            what: "waiting",
+            since: Instant::now(),
+            calls: Vec::new(),
+            usage: Usage::default(),
+            last: false,
+            stopping: false,
+        }
+    }
+
+    /// Changes what the header says.
+    pub fn is_now(&mut self, what: &'static str) {
+        if self.what != what {
+            self.what = what;
+            self.since = Instant::now();
+        }
+    }
+
+    fn does(&mut self, doing: Doing, what: &'static str) {
+        self.doing = doing;
+        self.what = what;
+        self.since = Instant::now();
+    }
+
+    pub fn may_go_on(&self) -> bool {
+        !self.last
+    }
+
+    fn is_waiting(&self) -> bool {
+        matches!(self.doing, Doing::Waiting { .. })
+    }
+}
+
+impl Dialog {
+    /// The user has to say whether what tools found is sent.
+    pub fn is_waiting(&self) -> bool {
+        self.running.as_ref().is_some_and(Running::is_waiting)
+    }
+
+    #[cfg(test)]
+    pub fn is_running(&self, what: &str) -> bool {
+        self.running.as_ref().is_some_and(|r| r.what == what)
+    }
+
+    #[cfg(test)]
+    pub fn is_replying(&self) -> bool {
+        self.running.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn number(&self) -> u64 {
+        self.runs
+    }
+
+    /// As if the server was changed, without asking the new one. Returns
+    /// whether that has tools.
+    #[cfg(test)]
+    pub fn replace_start(&mut self, start: Result<Start, String>) -> Tools {
+        let tools = start.as_ref().map_or(Tools::Off, |start| start.tools);
+        self.start = Some(start);
+        tools
+    }
+
+    pub(super) fn is_late(&self, number: u64) -> bool {
+        let running = self.running.as_ref();
+        running.is_none_or(|running| running.number != number)
+    }
+
+    /// Whether the model may use tools for the next question.
+    pub(super) fn tools(&self, project: bool) -> Tools {
+        let able = self.details.as_ref().and_then(|details| details.tools);
+        match &self.start {
+            Some(Ok(start)) if project && able != Some(false) => start.tools,
+            _ => Tools::Off,
+        }
+    }
+
+    /// What the header says about tools, or nothing if they are off.
+    pub(super) fn tools_shown(&self, project: bool) -> String {
+        let wanted = match &self.start {
+            Some(Ok(start)) => start.tools,
+            _ => Tools::Off,
+        };
+        if wanted == Tools::Off {
+            String::new()
+        } else if self.details.as_ref().and_then(|d| d.tools) == Some(false) {
+            "no tools".into()
+        } else if project {
+            format!("tools: {}", wanted.name())
+        } else {
+            format!("tools: {}, but no project", wanted.name())
+        }
+    }
+
+    /// Also for the exchange that is running, if it is with the same server.
+    fn set_tools(&mut self, tools: Tools) {
+        let Some(Ok(start)) = &mut self.start else {
+            return;
+        };
+        start.tools = tools;
+        if let Some(running) = &mut self.running
+            && running.start.server.kind() == start.server.kind()
+        {
+            running.start.tools = tools;
+        }
+    }
+}
+
+impl App {
+    fn dialog(&mut self, id: Id) -> Option<&mut Dialog> {
+        let index = self.index(id)?;
+        self.documents[index].dialog.as_deref_mut()
+    }
+
+    /// Asks the model, with all that has happened so far.
+    pub(super) fn ask_model(&mut self, id: Id) {
+        let sender = self.sender.clone();
+        let Some(dialog) = self.dialog(id) else {
+            return;
+        };
+        dialog.version += 1;
+        dialog.runs += 1;
+        let number = dialog.runs;
+        let messages = dialog.messages();
+        let offered = dialog.exchanges.last().map(|e| e.tools);
+        let Some(running) = &mut dialog.running else {
+            return;
+        };
+        let mut request = running.start.request(messages);
+        if offered.is_some_and(|tools| tools != Tools::Off) {
+            request.tools = tools::all();
+            request.last = running.last;
+        }
+        running.number = number;
+        let stop = ask(request, move |event| {
+            let update = Update::Reply(number, event);
+            sender.send(AppMessage::Dialog(id, update)).is_ok()
+        });
+        running.does(Doing::Asking(stop), "waiting");
+    }
+
+    /// The model wants tools to be run.
+    pub(super) fn run_tools(&mut self, id: Id) {
+        let root = self.tree.as_ref().map(|tree| tree.root.clone());
+        let (open, private) = (self.open_texts(), self.private.clone());
+        let sender = self.sender.clone();
+        let Some(dialog) = self.dialog(id) else {
+            return;
+        };
+        let steps = dialog.exchanges.last().map_or(0, |e| e.steps.len());
+        dialog.runs += 1;
+        let number = dialog.runs;
+        let Some(running) = &mut dialog.running else {
+            return;
+        };
+        if running.stopping {
+            self.stop_exchange(id);
+            return;
+        }
+        running.number = number;
+        let why = if steps >= tools::STEPS {
+            Some(tools::NO_MORE)
+        } else if running.start.tools == Tools::Off {
+            Some(REFUSED)
+        } else {
+            None
+        };
+        let calls = running.calls.clone();
+        let refused = move |calls: &[Call], why| -> Vec<_> {
+            calls.iter().map(|c| Outcome::refused(c, why)).collect()
+        };
+        if let Some(why) = why {
+            running.last = true;
+            self.tools_ran(id, refused(&calls, why));
+            return;
+        }
+        let searches = calls.iter().any(|call| call.name == "search_files");
+        let what = if searches {
+            "searching"
+        } else {
+            "reading files"
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let _cancel = Cancel(Arc::clone(&cancel));
+        running.does(Doing::Working { _cancel }, what);
+        thread::spawn(move || {
+            let project = root.and_then(|root| Project::new(&root, &private, open).ok());
+            let outcomes = match project {
+                Some(project) => calls.iter().map(|c| project.run(c, &cancel)).collect(),
+                None => refused(&calls, "there is no project open"),
+            };
+            let update = Update::Results(number, outcomes);
+            let _ = sender.send(AppMessage::Dialog(id, update));
+        });
+    }
+
+    pub(super) fn tools_ran(&mut self, id: Id, mut outcomes: Vec<Outcome>) {
+        let Some(dialog) = self.dialog(id) else {
+            return;
+        };
+        let (Some(running), Some(exchange)) = (&mut dialog.running, dialog.exchanges.last_mut())
+        else {
+            return;
+        };
+        let calls = std::mem::take(&mut running.calls);
+        if !running.last && !tools::fits(running.context, running.usage, &outcomes) {
+            running.last = true;
+            let all = calls.iter();
+            outcomes = all.map(|c| Outcome::refused(c, tools::FULL)).collect();
+        }
+        // Errors have nothing in them that the model did not say itself.
+        let empty = outcomes.iter().all(|outcome| outcome.failed);
+        exchange.steps.push(Step {
+            thinking: std::mem::take(&mut exchange.thinking),
+            text: std::mem::take(&mut exchange.reply),
+            calls: calls.into_iter().zip(outcomes).collect(),
+            usage: running.usage,
+        });
+        dialog.version += 1;
+        match running.start.tools {
+            _ if empty => self.send_step(id),
+            Tools::On => self.send_step(id),
+            Tools::Ask => running.does(Doing::Waiting { asked: false }, "waiting for you"),
+            Tools::Off => self.refuse(id),
+        }
+    }
+
+    /// Goes on with what the tools found. Only now is it in the file, which
+    /// says what was sent.
+    fn send_step(&mut self, id: Id) {
+        let Some(dialog) = self.dialog(id) else {
+            return;
+        };
+        let step = dialog.exchanges.last().and_then(|e| e.steps.last());
+        if let Some(line) = step.map(Step::line) {
+            self.add_to_file(id, line);
+        }
+        self.ask_model(id);
+    }
+
+    fn refuse(&mut self, id: Id) {
+        let Some(dialog) = self.dialog(id) else {
+            return;
+        };
+        if let Some(running) = &mut dialog.running {
+            running.last |= running.start.tools == Tools::Off;
+        }
+        let step = dialog.exchanges.last_mut().and_then(|e| e.steps.last_mut());
+        for (call, outcome) in step.into_iter().flat_map(|step| &mut step.calls) {
+            *outcome = Outcome::refused(call, REFUSED);
+        }
+        self.send_step(id);
+    }
+
+    /// The question about what the tools found, unless it was closed to look
+    /// at that first. `expected` if the user wants it now.
+    pub(in crate::app) fn ask_about_tools(&mut self, expected: bool) {
+        if self.prompt.is_some() || self.wait.is_some() || self.flow.is_some() {
+            return;
+        }
+        let document = self.document();
+        let id = document.id;
+        let Some(dialog) = &mut document.dialog else {
+            return;
+        };
+        let step = dialog.exchanges.last().and_then(|e| e.steps.last());
+        let (Some(step), Some(running)) = (step, &mut dialog.running) else {
+            return;
+        };
+        let Doing::Waiting { asked } = &mut running.doing else {
+            return;
+        };
+        if *asked && !expected {
+            return;
+        }
+        *asked = true;
+        let bytes: usize = step.calls.iter().map(|(_, o)| o.result.len()).sum();
+        let results = count(step.calls.len(), "result", "results");
+        let to = running.start.server.to_string().replace("http://", "");
+        let question = format!("Send {results} ({}) to {to}?", size(bytes as u64));
+        let action = |answer| Action::Tools(id, answer);
+        let options = vec![
+            ('s', "Send", action(ToolAnswer::Send)),
+            ('a', "Always in this dialog", action(ToolAnswer::Always)),
+            ('r', "Refuse", action(ToolAnswer::Refuse)),
+        ];
+        if expected {
+            self.prompt = Some(Prompt::Choice { question, options });
+        } else {
+            self.ask(question, options);
+        }
+    }
+
+    pub(in crate::app) fn answer_about_tools(&mut self, id: Id, answer: ToolAnswer) {
+        let Some(dialog) = self.dialog(id).filter(|dialog| dialog.is_waiting()) else {
+            return;
+        };
+        match answer {
+            ToolAnswer::Send => self.send_step(id),
+            ToolAnswer::Always => {
+                dialog.set_tools(Tools::On);
+                self.send_step(id);
+            }
+            ToolAnswer::Refuse => self.refuse(id),
+        }
+    }
+
+    // ---- stopping ----
+
+    pub(in crate::app) fn stop_reply(&mut self) {
+        let document = self.document();
+        let id = document.id;
+        let Some(dialog) = &mut document.dialog else {
+            self.notice = ONLY_IN_DIALOG.into();
+            return;
+        };
+        match &mut dialog.running {
+            None => self.notice = "no reply is arriving".into(),
+            Some(running) => {
+                running.stopping = true;
+                if let Doing::Asking(stop) = &running.doing {
+                    stop.stop();
+                } else {
+                    self.stop_exchange(id);
+                }
+            }
+        }
+    }
+
+    fn stop_exchange(&mut self, id: Id) {
+        if let Some(dialog) = self.dialog(id) {
+            dialog.version += 1;
+            dialog.end(End::Stopped);
+            self.exchange_ended(id);
+        }
+    }
+
+    // ---- the setting ----
+
+    pub(in crate::app) fn change_tools(&mut self) {
+        let Some(start) = self.llm_start() else {
+            return;
+        };
+        let details = self.document().dialog.as_ref();
+        let details = details.and_then(|dialog| dialog.details.as_ref());
+        if details.is_some_and(|details| details.tools == Some(false)) {
+            self.notice = "this model cannot use tools".into();
+            return;
+        }
+        let item = |tools: Tools| {
+            let about = match tools {
+                Tools::Off => "the model sees only what you send",
+                Tools::Ask => "it may read the project's files, and you agree to each step",
+                Tools::On => "it may read the project's files, and what it finds is sent",
+            };
+            let used = if tools == start.tools { "in use: " } else { "" };
+            Item {
+                title: tools.name().into(),
+                note: format!("{used}{about}"),
+                action: Action::LlmTools(tools),
+            }
+        };
+        let items = Tools::ALL.into_iter().map(item).collect();
+        self.prompt = Some(Prompt::List(List::new("Tools", items)));
+    }
+
+    pub(in crate::app) fn use_tools(&mut self, tools: Tools) {
+        if tools != Tools::Off && self.tree.is_none() {
+            self.notice = "open a project first".into();
+            return;
+        }
+        let id = self.document().id;
+        let Some(dialog) = self.dialog(id) else {
+            return;
+        };
+        dialog.set_tools(tools);
+        if tools != Tools::Off {
+            self.warn_without_git(id);
+        } else if dialog.is_waiting() {
+            self.refuse(id);
+        }
+    }
+
+    /// Without Git, nothing says which files are private.
+    pub(super) fn warn_without_git(&self, id: Id) {
+        let Some(root) = self.tree.as_ref().map(|tree| tree.root.clone()) else {
+            return;
+        };
+        self.ask_server(id, move |send| {
+            let root = root.canonicalize().unwrap_or(root);
+            if !root.ancestors().any(|folder| folder.join(".git").exists()) {
+                send(Update::Notice(NO_GIT));
+            }
+        });
+    }
+}
+
+const NO_GIT: &str = "tools on: this is not a Git repository, so every file in it can be read";

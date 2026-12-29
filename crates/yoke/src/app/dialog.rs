@@ -1,6 +1,8 @@
 //! A tab for a dialog with a language model. The document's own text is the
 //! message being written.
 
+mod steps;
+
 use std::collections::BTreeSet;
 use std::env;
 use std::path::PathBuf;
@@ -10,10 +12,11 @@ use std::time::{Duration, Instant};
 
 use yoke_core::{Buffer, Motion, Rope, Selection};
 use yoke_llm::{Details, Kind, Model, models};
-use yoke_llm::{Ending, Event, Message, Phase, Stop, Usage, ask};
+use yoke_llm::{Ending, Event, Message, Phase, Usage};
 use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, start_dialog};
 
+use self::steps::Running;
 use super::preview::Page;
 use super::{App, Focus, Message as AppMessage, Wait, age, shown};
 use crate::dialogs::{Attachment, Done, End, Entry, Exchange, Job, Step};
@@ -41,7 +44,10 @@ pub enum Update {
     Ready(u64, Result<Start, String>),
     Details(u64, Details),
     Models(u64, Result<Vec<Model>, String>),
-    Reply(Event),
+    /// These two are for the request or the tools with this number.
+    Reply(u64, Event),
+    Results(u64, Vec<Outcome>),
+    Notice(&'static str),
     Sheet(Sheet),
 }
 
@@ -63,6 +69,8 @@ pub struct Dialog {
     /// Its messages could not be written to a file.
     not_kept: bool,
     running: Option<Running>,
+    /// Counts the requests and the runs of tools, as their ends can be late.
+    runs: u64,
     /// Raised by every change to what is shown.
     version: u64,
     worker: Sender<DialogRequest>,
@@ -79,38 +87,41 @@ pub struct Dialog {
     folding: Option<u64>,
 }
 
-struct Running {
-    stop: Stop,
-    doing: &'static str,
-    since: Instant,
-}
-
 impl Dialog {
     /// The name of the tab, safe to show.
     pub fn title(&self) -> &str {
         &self.title
     }
 
-    /// One row above the messages, safe to show.
-    pub fn header(&self) -> String {
+    /// One row above the messages, safe to show. `project` if one is open.
+    pub fn header(&self, project: bool) -> String {
         let start = match &self.start {
             None => return " reading llm.toml".into(),
             Some(Err(error)) => return format!(" {}", printable(error)),
             Some(Ok(start)) => start,
         };
         let remote = match self.remote() {
-            Some(true) => " (remote)",
+            Some(true) => "remote",
             Some(false) => "",
-            None => " (remote?)",
+            None => "remote?",
+        };
+        // Together they say what may leave the machine.
+        let tools = self.tools_shown(project);
+        let marks = [remote, &tools].into_iter().filter(|mark| !mark.is_empty());
+        let marks = marks.collect::<Vec<_>>().join(", ");
+        let marks = if marks.is_empty() {
+            marks
+        } else {
+            format!(" ({marks})")
         };
         // What matters most comes first, as a narrow window cuts off the end.
         let kept = if self.not_kept { "  [not kept]" } else { "" };
         let server = start.server.to_string().replace("http://", "");
-        let mut header = format!(" {server}{remote}{kept}");
+        let mut header = format!(" {server}{marks}{kept}");
         if let Some(running) = &self.running {
             let seconds = running.since.elapsed().as_secs();
             let (minutes, seconds) = (seconds / 60, seconds % 60);
-            header += &format!("  {} {minutes}:{seconds:02}", running.doing);
+            header += &format!("  {} {minutes}:{seconds:02}", running.what);
         } else if let Some(usage) = self.usage() {
             header += &match self.context() {
                 Some(size) => format!("  {} of {}", tokens(used(usage)), tokens(size)),
@@ -200,10 +211,13 @@ impl Dialog {
 
     /// What is sent: only what has a reply, and then the new question. Earlier
     /// steps go with it if the model may use tools.
-    fn messages(&self, question: &Exchange) -> Vec<Message> {
+    fn messages(&self) -> Vec<Message> {
+        let Some((question, before)) = self.exchanges.split_last() else {
+            return Vec::new();
+        };
         let replied = |e: &&Exchange| matches!(e.end, Some(End::Whole | End::CutOff));
         let mut messages = Vec::new();
-        for exchange in self.exchanges.iter().filter(replied) {
+        for exchange in before.iter().filter(replied) {
             messages.push(Message::User(exchange.sent()));
             if question.tools != Tools::Off {
                 messages.extend(exchange.steps.iter().flat_map(step_messages));
@@ -269,6 +283,9 @@ impl Dialog {
                 Some(End::Whole) if steps > tools::STEPS => {
                     format!("[stopped after {} steps]", tools::STEPS)
                 }
+                Some(End::Whole) if steps > 0 && exchange.reply.is_empty() => {
+                    "[the model gave no answer]".into()
+                }
                 Some(End::Whole) => String::new(),
                 Some(End::CutOff) => "[cut off by a limit on its length]".into(),
                 Some(End::Stopped) => format!("[stopped: {not_sent}]"),
@@ -302,11 +319,11 @@ impl Dialog {
         format!("─ attached: {} ", labels.join("; "))
     }
 
-    /// Takes in an event.
-    fn reply(&mut self, event: Event) {
+    /// Takes in an event. Returns true if the model wants to use tools.
+    fn reply(&mut self, event: Event) -> bool {
         self.version += 1;
-        let Some(exchange) = self.exchanges.last_mut() else {
-            return;
+        let (Some(exchange), Some(running)) = (self.exchanges.last_mut(), &mut self.running) else {
+            return false;
         };
         let doing = match event {
             Event::Waiting(Phase::Sent) => "waiting",
@@ -320,25 +337,35 @@ impl Dialog {
                 exchange.reply += &text;
                 "replying"
             }
-            Event::Call(_) => return,
-            Event::Done(usage, ending) => {
-                exchange.usage = Some(usage);
-                return self.end(match ending {
-                    Ending::Whole => End::Whole,
-                    Ending::CutOff => End::CutOff,
-                    // It was not offered any.
-                    Ending::Calls => End::Failed("the model asked for a tool".into()),
-                });
+            Event::Call(call) => {
+                running.calls.push(call);
+                return false;
             }
-            Event::Stopped => return self.end(End::Stopped),
-            Event::Failed(why) => return self.end(End::Failed(why)),
+            Event::Done(usage, ending) => {
+                let offered = exchange.tools != Tools::Off;
+                if ending == Ending::Calls && offered && running.may_go_on() {
+                    running.usage = usage;
+                    return true;
+                }
+                exchange.usage = Some(usage);
+                self.end(match ending {
+                    Ending::Calls if !offered => End::Failed("the model asked for a tool".into()),
+                    Ending::Whole | Ending::Calls => End::Whole,
+                    Ending::CutOff => End::CutOff,
+                });
+                return false;
+            }
+            Event::Stopped => {
+                self.end(End::Stopped);
+                return false;
+            }
+            Event::Failed(why) => {
+                self.end(End::Failed(why));
+                return false;
+            }
         };
-        if let Some(running) = &mut self.running
-            && running.doing != doing
-        {
-            running.doing = doing;
-            running.since = Instant::now();
-        }
+        running.is_now(doing);
+        false
     }
 
     fn end(&mut self, end: End) {
@@ -474,6 +501,7 @@ impl App {
             attached: Vec::new(),
             not_kept: self.dialogs.is_none(),
             running: None,
+            runs: 0,
             version: 0,
             worker,
             asked: None,
@@ -702,41 +730,62 @@ impl App {
                 dialog.page.show(sheet);
                 dialog.follow();
             }
-            Update::Reply(event) => {
-                dialog.reply(event);
-                let full = dialog.is_nearly_full();
-                if dialog.running.is_some() {
-                    return;
-                }
-                let Some(last) = dialog.exchanges.last() else {
-                    return;
-                };
-                let line = last.reply_line();
-                let replied = matches!(last.end, Some(End::Whole | End::CutOff));
-                if !replied && document.buffer.rope().len_chars() == 0 {
-                    // To change it, or to try again.
-                    let question = last.question.clone();
-                    if dialog.attached.is_empty() {
-                        dialog.attached = last.attached.clone();
-                    }
-                    document.start_again(&question);
-                }
-                self.add_to_file(id, line);
-                if full && index == self.current {
-                    self.notice = "the context is nearly full: a new dialog may be needed".into();
+            Update::Notice(notice) => {
+                if index == self.current {
+                    self.notice = notice.into();
                 }
             }
+            Update::Reply(number, _) | Update::Results(number, _) if dialog.is_late(number) => {}
+            Update::Reply(_, event) => {
+                if dialog.reply(event) {
+                    self.run_tools(id);
+                } else if dialog.running.is_none() {
+                    self.exchange_ended(id);
+                }
+            }
+            Update::Results(_, outcomes) => self.tools_ran(id, outcomes),
+        }
+    }
+
+    fn exchange_ended(&mut self, id: Id) {
+        let Some(index) = self.index(id) else { return };
+        let document = &mut self.documents[index];
+        let Some(dialog) = &mut document.dialog else {
+            return;
+        };
+        let full = dialog.is_nearly_full();
+        let Some(last) = dialog.exchanges.last() else {
+            return;
+        };
+        let line = last.reply_line();
+        let replied = matches!(last.end, Some(End::Whole | End::CutOff));
+        if !replied && document.buffer.rope().len_chars() == 0 {
+            // To change it, or to try again.
+            let question = last.question.clone();
+            if dialog.attached.is_empty() {
+                dialog.attached = last.attached.clone();
+            }
+            document.start_again(&question);
+        }
+        self.add_to_file(id, line);
+        if full && index == self.current {
+            self.notice = "the context is nearly full: a new dialog may be needed".into();
         }
     }
 
     pub(super) fn send_message(&mut self) {
-        let sender = self.sender.clone();
+        let project = self.tree.is_some();
         let document = self.document();
         let id = document.id;
         let Some(dialog) = &mut document.dialog else {
             self.notice = ONLY_IN_DIALOG.into();
             return;
         };
+        if dialog.is_waiting() {
+            // The message stays until the reply is here.
+            self.ask_about_tools(true);
+            return;
+        }
         let question = document.buffer.rope().to_string();
         if question.trim().is_empty() {
             if !dialog.attached.is_empty() {
@@ -753,7 +802,7 @@ impl App {
                 self.change_model();
                 return;
             }
-            Some(Ok(start)) => start,
+            Some(Ok(start)) => start.clone(),
             None => {
                 self.notice = "not sent: still reading llm.toml".into();
                 return;
@@ -765,6 +814,8 @@ impl App {
                 return;
             }
         };
+        let tools = dialog.tools(project);
+        let begins = !dialog.exchanges.iter().any(|e| e.tools != Tools::Off);
         if dialog.exchanges.is_empty() {
             dialog.title = title(&question);
         }
@@ -774,26 +825,14 @@ impl App {
             kind: start.server.kind(),
             model: start.model.clone(),
             think: start.think.clone(),
-            tools: start.tools,
+            tools,
             steps: Vec::new(),
             thinking: String::new(),
             reply: String::new(),
             usage: None,
             end: None,
         };
-        let mut request = start.request(dialog.messages(&exchange));
-        if exchange.tools != Tools::Off {
-            request.tools = tools::all();
-        }
-        let stop = ask(request, move |event| {
-            let update = Update::Reply(event);
-            sender.send(AppMessage::Dialog(id, update)).is_ok()
-        });
-        dialog.running = Some(Running {
-            stop,
-            doing: "waiting",
-            since: Instant::now(),
-        });
+        dialog.running = Some(Running::new(start, dialog.context()));
         let line = exchange.question_line();
         dialog.exchanges.push(exchange);
         dialog.version += 1;
@@ -803,6 +842,10 @@ impl App {
         document.start_again("");
         self.focus = Focus::Editor;
         self.add_to_file(id, line);
+        if begins && tools != Tools::Off {
+            self.warn_without_git(id);
+        }
+        self.ask_model(id);
     }
 
     // ---- attachments and replies ----
@@ -1016,14 +1059,10 @@ impl App {
         self.prompt = Some(Prompt::List(List::new("Open dialog", items)));
     }
 
-    pub(super) fn stop_reply(&mut self) {
-        match &self.document().dialog {
-            Some(dialog) => match &dialog.running {
-                Some(running) => running.stop.stop(),
-                None => self.notice = "no reply is arriving".into(),
-            },
-            None => self.notice = ONLY_IN_DIALOG.into(),
-        }
+    /// Whether tools were used in the dialog in front.
+    pub(super) fn used_tools(&mut self) -> bool {
+        let dialog = self.document().dialog.as_ref();
+        dialog.is_some_and(|dialog| dialog.exchanges.iter().any(|e| !e.steps.is_empty()))
     }
 
     pub(super) fn is_replying(&mut self) -> bool {

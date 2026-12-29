@@ -116,7 +116,8 @@ impl Document {
     /// Safe to show. May be the same as another document's.
     pub fn name(&self) -> String {
         if let Some(dialog) = &self.dialog {
-            return dialog.title().to_owned();
+            let mark = if dialog.is_waiting() { "? " } else { "" };
+            return format!("{mark}{}", dialog.title());
         }
         match &self.path {
             Some(path) => {

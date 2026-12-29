@@ -1,6 +1,6 @@
 # Tools in LLM dialogs
 
-For release 0.1. Proposed on 29 December 2026, and partly agreed the same day: [section 13](#13-decisions) says what is still open. Built so far: the first two pull requests of [section 14](#14-order-of-work). "Today" means the code at `b992728`.
+For release 0.1. Proposed on 29 December 2026, and partly agreed the same day: [section 13](#13-decisions) says what is still open. Built so far: the first three pull requests of [section 14](#14-order-of-work). "Today" means the code at `b992728`.
 
 ## 1. Summary
 
@@ -124,13 +124,13 @@ The arguments come from a model, so yoke checks them itself. DeepSeek's `strict`
 
 ## 5. What tools can reach
 
-- **A project must be open** in the tree. Today the "current project" of a dialog can also be the folder yoke was started in, which is often the home folder. That is good enough for a name in a list, but not for sending files. Without a project, turning tools on says `open a project first`. The folder is fixed for each step when it begins, and closing the project or opening another applies from the next step.
+- **A project must be open** in the tree. Today the "current project" of a dialog can also be the folder yoke was started in, which is often the home folder. That is good enough for a name in a list, but not for sending files. Without a project, turning tools on says `open a project first`. If `llm.toml` turns them on, the header says `tools: ask, but no project`, and questions go out without tools. The folder is fixed for each step when it begins, and closing the project or opening another applies from the next step.
 - **Links are resolved first**, and the real path must be inside the real project folder. `../`, absolute paths and links that lead out therefore all fail. Links are not followed when listing or searching, as in project search.
 - **Files that Git ignores are left out**, with the rules of project search, and so is everything in `.git`. This matters most for `.env` and similar files with secrets. `read_file` must apply the same rules, or it would be the way around them: it walks from the project folder down to the file, entering only the folders on the way, with the same `WalkBuilder` settings.
 - **yoke's own folders** for settings and state are always refused, even if the project contains them, as when somebody keeps their whole configuration in Git. They hold the DeepSeek key and all other dialogs.
 - **A refused file does not exist**, as far as the model is told. Otherwise a model that is curious, or misled, would talk the user into opening it. The row on screen gives the user the real reason. The description of `list_files` says that ignored files are left out, without naming any. In the first test, DeepSeek had concluded from the list that a hidden `.env` did not exist, and told the user so. Ollama's model still did, with that sentence.
 
-There is no list of names that look secret. It would never be complete, and would seem to promise that it is. A secret in a file that Git does not ignore can be sent. When tools are turned on in a folder without Git, nothing is ignored, and yoke says so: `tools on: this is not a Git repository, so every file in it can be read`.
+There is no list of names that look secret. It would never be complete, and would seem to promise that it is. A secret in a file that Git does not ignore can be sent. When tools are turned on in a folder without Git, nothing is ignored, and yoke says so: `tools on: this is not a Git repository, so every file in it can be read`. It says so when tools are turned on, and at the first question that may use them.
 
 ### If a file misleads the model
 
@@ -217,7 +217,7 @@ The last row means that a server error in step 15 loses fourteen steps of work. 
 
 - One question covers all calls of a step. Asking for each would teach the user to press `s` without reading.
 - A step in which every call failed is sent without asking. The errors contain only what the model said itself.
-- The question appears only while the dialog's tab is in front and no other prompt is open. Otherwise the title of the tab gets a `?` in front, and the question appears when the user goes there. It follows the rule for questions that appear by themselves: keys in the first half second are ignored, as they may have been meant as text.
+- The question appears only while the dialog's tab is in front and no other prompt is open. Otherwise the title of the tab gets a `?` in front, and the question appears when the user goes there. It follows the rule for questions that appear by themselves: keys are ignored until none has come for half a second, as they may have been meant as text. That now holds for all such questions: otherwise, somebody typing on would answer with the first letter that fits.
 - For Ollama on the user's own network, it names the address: `to Ollama at jebel.local:11434?`
 
 **Commands**
@@ -226,7 +226,7 @@ The last row means that a server error in step 15 loses fourteen steps of work. 
 |---|---|---|
 | Change LLM Tools | | For this dialog: off, ask or on, as a list like that of Change LLM Thinking |
 
-A change during a reply applies from the next request. Turning tools off while yoke waits for an answer counts as Refuse.
+A change during a reply applies from the next request. Turning tools off while yoke waits for an answer counts as Refuse, and turning them off at any time makes the next request of that question the last. A question that has begun stays with its server, model and thinking, whatever is changed meanwhile.
 
 If the model cannot use tools, the command says so, and the header shows `no tools`. The setting stays, for when the model is changed again.
 
@@ -303,7 +303,7 @@ Leaving out the steps when tools are off avoids a case that DeepSeek's documenta
 | `yoke-llm/src/wire.rs` | Writes tools, calls and results for each server. Reads calls, and collects DeepSeek's pieces. `Details` says whether the model can use tools |
 | `yoke/src/tools.rs` (new) | The list of tools, checking arguments, running a call on a snapshot. Knows nothing about servers or the interface |
 | `yoke-project` | One function that says whether a path is one that project search would visit, beside the search so that both use the same rules; one that lists the files |
-| `yoke/src/app/dialog.rs` | The loop, the question, the rows, the command. It has over 1,000 lines already, so the loop goes into `app/dialog/steps.rs` |
+| `yoke/src/app/dialog.rs` | The rows. It has over 1,000 lines already, so the loop, the question and the command are in `app/dialog/steps.rs` |
 | `yoke/src/dialogs.rs` | Steps in the file |
 | `yoke/src/llm.rs` | The setting, and tools for `--ask` |
 | `yoke/src/app/preview.rs` | Asks before opening a web link in a dialog that used tools |
@@ -345,7 +345,7 @@ DeepSeek's pieces are put together in `Reply`, which already remembers what is k
 enum Doing {
     Asking(Stop),
     Running(Arc<AtomicBool>),    // cancels the tools
-    WaitingForUser(Vec<Outcome>),
+    Waiting { asked: bool },     // for the user; what was found is in the step
 }
 ```
 
