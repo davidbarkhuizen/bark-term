@@ -87,6 +87,15 @@ pub struct Look {
 }
 
 pub fn parse(source: &str) -> Page {
+    parse_as(source, false)
+}
+
+/// The same, but single line breaks are kept, where Markdown has a space.
+pub fn parse_lines(source: &str) -> Page {
+    parse_as(source, true)
+}
+
+fn parse_as(source: &str, keep_lines: bool) -> Page {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
@@ -102,6 +111,7 @@ pub fn parse(source: &str) -> Page {
             .chain(source.match_indices('\n').map(|(i, _)| i + 1))
             .collect(),
         links: Vec::new(),
+        keep_lines,
     };
     let blocks = builder.blocks(0);
     Page {
@@ -114,6 +124,7 @@ struct Builder<'a> {
     events: Peekable<OffsetIter<'a>>,
     line_starts: Vec<usize>,
     links: Vec<String>,
+    keep_lines: bool,
 }
 
 /// Text being collected, with the styles that are open.
@@ -353,8 +364,8 @@ impl<'a> Builder<'a> {
             Event::InlineHtml(_) | Event::Html(_) => {}
             Event::InlineMath(_) | Event::DisplayMath(_) => run.placeholder("[math]"),
             Event::FootnoteReference(_) => run.placeholder("[unsupported: footnote]"),
-            Event::SoftBreak => run.push(" ", look),
-            Event::HardBreak => run.push("\n", Look::default()),
+            Event::SoftBreak if !self.keep_lines => run.push(" ", look),
+            Event::SoftBreak | Event::HardBreak => run.push("\n", Look::default()),
             Event::TaskListMarker(done) => {
                 // Kept apart from the text, for `list` to find.
                 let look = Look {

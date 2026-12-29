@@ -160,4 +160,21 @@ By script. Ollama 0.40.25 ran on another machine in the local network, with `qwe
 
 **One failure without a known cause.** Of ten long replies from DeepSeek, one failed after 36 seconds. The script did not keep the message, and it did not happen again.
 
-**The tab.** By script, with real key presses in a Ptyxis on a virtual screen: 1, with DeepSeek; 5, from DeepSeek to Ollama; and 6 with both. By script in tmux: 1, 2 and 4 with both servers, and 3 and 8 with DeepSeek.
+**The tab.** By script, with the release build of `45d74fb`, and with real keys, clicks and wheel in a Ptyxis on a virtual X11 screen:
+
+| Check | Ollama | DeepSeek |
+|---|---|---|
+| 1 Two lines, streaming, seconds | Passed, also while the model had to be loaded | Passed |
+| 2 Stopping with `Esc` | Passed | Passed |
+| 3 Scrolling during a reply | Passed, with keys and wheel | Passed, with keys and wheel |
+| 4 `Ctrl+Q` with an unsent message | Passed | Passed |
+| 5 Changing server, model and thinking | Passed, to DeepSeek | Passed, to Ollama |
+| 6 A selection that is not saved | Passed: 191 s with thinking on, for one word | Passed |
+| 7 Past thinking | Passed | Passed |
+| 8 Killed during a reply | Passed | Passed |
+
+For 6 with Ollama, the script itself reported a failure twice: it first waited only 150 seconds, and then did not find the answer on screen as soon as the reply ended. The answer was right in the dialog's file and in the copied reply, so the script probably looked too early.
+
+Found on the way: single line breaks in replies were shown as spaces. They are now kept.
+
+Not done yet: any of it on a Wayland desktop.
