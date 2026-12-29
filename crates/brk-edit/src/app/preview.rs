@@ -118,7 +118,7 @@ impl App {
 
     /// Asks for the preview that belongs on screen, unless it is there.
     pub fn ask_for_preview(&mut self) {
-        let (tab, theme) = (self.settings.tab_width, self.settings.theme);
+        let (tab, theme) = (self.settings.tab_width, self.settings.colours());
         let document = self.document();
         let Some(preview) = &mut document.preview else {
             return;

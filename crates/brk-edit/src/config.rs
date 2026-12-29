@@ -1,33 +1,21 @@
 //! Settings and key bindings, kept in TOML files.
 
-use std::path::PathBuf;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
-use brk_edit_core::Indent;
-use brk_edit_project::absolute_var;
+use brk_edit_core::{Indent, Rope};
+use brk_edit_project::{Fingerprint, Loaded, NOT_UTF8, SaveError, Store, absolute_var};
 use brk_edit_tui::Theme;
+use toml::de::DeTable;
 use toml::{Table, Value};
 
 use crate::command::{COMMANDS, Keymap};
 
-pub const SETTINGS_TEMPLATE: &str = "\
-# Settings for brk-edit. Changes apply when this file is saved.
-
-# Colours: \"terminal\" uses your terminal's own. Or \"dark\", or \"light\".
-theme = \"terminal\"
-
-# Wrap long lines to fit the window.
-soft-wrap = false
-
-# How wide a tab looks.
-tab-width = 4
-
-# Indentation for files that do not show their own: \"tabs\", or a number of spaces.
-indent = 4
-";
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
-    pub theme: Theme,
+    /// The theme's name.
+    pub theme: String,
     pub soft_wrap: bool,
     pub tab_width: usize,
     pub indent: Indent,
@@ -36,10 +24,71 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: Theme::TERMINAL,
-            soft_wrap: false,
+            theme: "terminal".into(),
+            soft_wrap: true,
             tab_width: 4,
             indent: Indent::Spaces(4),
+        }
+    }
+}
+
+impl Settings {
+    pub fn colours(&self) -> Theme {
+        Theme::named(&self.theme).unwrap_or(Theme::TERMINAL)
+    }
+
+    /// A settings file that says all of this.
+    pub fn file(&self) -> String {
+        let Self {
+            theme,
+            soft_wrap,
+            tab_width,
+            indent,
+        } = self;
+        let theme = Value::from(theme.as_str());
+        let indent = match indent {
+            Indent::Tabs => "\"tabs\"".into(),
+            Indent::Spaces(width) => width.to_string(),
+        };
+        format!(
+            "\
+# Settings for brk-edit. Changes apply when this file is saved.
+
+# Colours: \"terminal\" uses your terminal's own. Or \"dark\", or \"light\".
+theme = {theme}
+
+# Wrap long lines to fit the window.
+soft-wrap = {soft_wrap}
+
+# How wide a tab looks.
+tab-width = {tab_width}
+
+# Indentation for files that do not show their own: \"tabs\", or a number of spaces.
+indent = {indent}
+"
+        )
+    }
+
+    /// Takes over what has changed in the file, and nothing else: a change
+    /// that could not be kept there stays in use.
+    pub fn follow(&mut self, before: &Self, now: Self) {
+        let Self {
+            theme,
+            soft_wrap,
+            tab_width,
+            indent,
+        } = now;
+        if theme != before.theme {
+            self.theme = theme;
+        }
+        if soft_wrap != before.soft_wrap {
+            self.soft_wrap = soft_wrap;
+        }
+        if tab_width != before.tab_width {
+            self.tab_width = tab_width;
+        }
+        if indent != before.indent {
+            self.indent = indent;
         }
     }
 }
@@ -63,17 +112,95 @@ impl Files {
     }
 }
 
-fn table(text: &str) -> Result<Table, String> {
-    text.parse::<Table>().map_err(|error| {
-        let line = error
-            .span()
-            .map(|span| text[..span.start.min(text.len())].matches('\n').count() + 1);
-        let message = error.message();
-        match line {
-            Some(line) => format!("line {line}: {message}"),
-            None => message.to_owned(),
+/// Creates the settings file, unless there is one.
+pub fn create_settings(path: &Path) {
+    // Not in place of a link whose target is missing, either.
+    if fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound) {
+        // If this fails, changing a setting will say why.
+        let _ = path.parent().map(fs::create_dir_all);
+        let text = Rope::from_str(&Settings::default().file());
+        let _ = brk_edit_project::save(path, &text, false, &Fingerprint::Absent, None);
+    }
+}
+
+fn load(path: &Path) -> Result<Loaded, String> {
+    match brk_edit_project::load(path) {
+        Ok(loaded) if loaded.lossy => Err(NOT_UTF8.into()),
+        other => other.map_err(|error| error.to_string()),
+    }
+}
+
+/// The text of a file, or none if it does not exist.
+pub fn read(path: &Path) -> Result<Option<String>, String> {
+    let loaded = load(path)?;
+    Ok((loaded.print != Fingerprint::Absent).then(|| loaded.text.to_string()))
+}
+
+/// Changes one setting in the settings file, and returns its new text. If there
+/// is no file, it gets all the settings in use.
+pub fn change_setting(
+    path: &Path,
+    name: &str,
+    value: &str,
+    in_use: &Settings,
+    store: Option<&Store>,
+) -> Result<String, String> {
+    let mut tries = 0..3;
+    loop {
+        let loaded = load(path)?;
+        let old = if loaded.print == Fingerprint::Absent {
+            // If this fails, saving says why.
+            let _ = path.parent().map(fs::create_dir_all);
+            in_use.file()
+        } else {
+            loaded.text.to_string()
+        };
+        let new = with_setting(&old, name, value)?;
+        let text = Rope::from_str(&new);
+        match brk_edit_project::save(path, &text, loaded.bom, &loaded.print, store) {
+            Ok(_) => return Ok(new),
+            Err(SaveError::Changed(_)) if tries.next().is_some() => {}
+            Err(error) => return Err(error.to_string()),
         }
-    })
+    }
+}
+
+/// The text with one setting changed or added, and all else as it was.
+fn with_setting(text: &str, name: &str, value: &str) -> Result<String, String> {
+    // It would be refused at the next start, whatever is written.
+    parse_settings(text)?;
+    let table = DeTable::parse(text).map_err(|error| explain(text, &error))?;
+    let table = table.get_ref();
+    let mut new = text.to_owned();
+    if let Some((_, old)) = table.iter().find(|(key, _)| key.get_ref() == name) {
+        new.replace_range(old.span(), value);
+        return Ok(new);
+    }
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let line = format!("{name} = {value}{end}");
+    match table.iter().map(|(_, value)| value.span().end).max() {
+        None => new.insert_str(0, &line),
+        Some(last) => match text[last..].find('\n') {
+            Some(rest) => new.insert_str(last + rest + 1, &line),
+            None => new += &format!("{end}{line}"),
+        },
+    }
+    Ok(new)
+}
+
+fn table(text: &str) -> Result<Table, String> {
+    text.parse::<Table>().map_err(|error| explain(text, &error))
+}
+
+fn explain(text: &str, error: &toml::de::Error) -> String {
+    let line = error
+        .span()
+        .map(|span| text[..span.start.min(text.len())].matches('\n').count() + 1);
+    let message = error.message();
+    match line {
+        Some(line) => format!("line {line}: {message}"),
+        None => message.to_owned(),
+    }
 }
 
 pub fn parse_settings(text: &str) -> Result<Settings, String> {
@@ -88,7 +215,8 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
             "theme" => {
                 settings.theme = value
                     .as_str()
-                    .and_then(Theme::named)
+                    .filter(|name| Theme::named(name).is_some())
+                    .map(str::to_owned)
                     .ok_or_else(|| bad("\"terminal\", \"dark\" or \"light\""))?;
             }
             "soft-wrap" => {
@@ -151,7 +279,17 @@ mod tests {
 
     #[test]
     fn templates_give_the_defaults() {
-        assert_eq!(parse_settings(SETTINGS_TEMPLATE), Ok(Settings::default()));
+        for settings in [
+            Settings::default(),
+            Settings {
+                theme: "dark".into(),
+                soft_wrap: false,
+                tab_width: 8,
+                indent: Indent::Tabs,
+            },
+        ] {
+            assert_eq!(parse_settings(&settings.file()), Ok(settings));
+        }
         assert_eq!(parse_settings(""), Ok(Settings::default()));
         parse_keys(&keys_template()).unwrap();
         // With the comment marks removed, every line is valid too.
@@ -162,6 +300,34 @@ mod tests {
         for entry in COMMANDS {
             let shown = |map: &Keymap| map.keys(entry.command);
             assert_eq!(shown(&keys), shown(&Keymap::default()));
+        }
+    }
+
+    #[test]
+    fn changing_a_setting_changes_nothing_else() {
+        for (old, new) in [
+            (
+                "# top\r\ntheme = 'dark' # mine\r\n\r\nsoft-wrap=false # why\r\n",
+                "# top\r\ntheme = 'dark' # mine\r\n\r\nsoft-wrap=true # why\r\n",
+            ),
+            ("\"soft-wrap\" = false", "\"soft-wrap\" = true"),
+            // It is added where it does not become part of a section.
+            ("", "soft-wrap = true\n"),
+            ("# none\n", "soft-wrap = true\n# none\n"),
+            ("indent = 2", "indent = 2\nsoft-wrap = true\n"),
+            (
+                "indent = 2 # two\r\ntheme = 'dark'\r\n\r\n# end\r\n",
+                "indent = 2 # two\r\ntheme = 'dark'\r\nsoft-wrap = true\r\n\r\n# end\r\n",
+            ),
+        ] {
+            let changed = with_setting(old, "soft-wrap", "true").unwrap();
+            assert_eq!(changed, new, "{old:?}");
+            assert!(parse_settings(&changed).unwrap().soft_wrap);
+        }
+        // One that is refused at the start stays as it is.
+        for (text, expected) in [("indent = 1\nx =", "line 2"), ("colour = 1", "colour")] {
+            let error = with_setting(text, "soft-wrap", "true").unwrap_err();
+            assert!(error.contains(expected), "{error}");
         }
     }
 

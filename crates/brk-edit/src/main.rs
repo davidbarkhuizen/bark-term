@@ -7,6 +7,7 @@ mod draw;
 mod prompt;
 
 use std::collections::HashMap;
+use std::env;
 use std::ffi::OsString;
 use std::io::{self, IsTerminal};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -15,7 +16,6 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::time::Instant;
-use std::{env, fs};
 
 use app::{App, Message, Setup};
 use brk_edit_core::{Query, find_all};
@@ -75,8 +75,15 @@ fn require_terminal() -> io::Result<()> {
 
 fn edit(paths: Vec<PathBuf>) -> io::Result<()> {
     require_terminal()?;
-    let files = Files::find();
-    let read = |file: &Option<PathBuf>| fs::read_to_string(file.as_ref()?).ok();
+    let mut files = Files::find();
+    if let Some(path) = &mut files.settings {
+        config::create_settings(path);
+        // It may be a link, and changes are reported for the file itself.
+        if let Ok(real) = brk_edit_project::resolve(path) {
+            *path = real;
+        }
+    }
+    let read = |file: &Option<PathBuf>| file.as_deref().map_or(Ok(None), config::read);
     let setup = Setup {
         paths,
         settings_text: read(&files.settings),
