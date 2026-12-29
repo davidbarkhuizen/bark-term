@@ -177,4 +177,4 @@ For 6 with Ollama, the script itself reported a failure twice: it first waited o
 
 Found on the way: single line breaks in replies were shown as spaces. They are now kept.
 
-Not done yet: any of it on a Wayland desktop.
+By hand, on a Wayland desktop, with the release build of `5025401` and DeepSeek: a message of several lines was written with `Alt+Enter` and sent with `Enter`. The reply kept its line breaks, and its thinking was folded. The other checks were not repeated there.
