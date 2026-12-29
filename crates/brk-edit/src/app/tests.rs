@@ -1,8 +1,10 @@
 use super::*;
 use crate::prompt::Naming;
 use brk_edit_project::Details;
+use brk_edit_syntax::Kind;
 use brk_edit_tui::ratatui::Terminal;
 use brk_edit_tui::ratatui::backend::TestBackend;
+use brk_edit_tui::ratatui::style::Color;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
@@ -38,6 +40,7 @@ fn start_at(folder: &Path, open: &[&str]) -> Run {
         files: Files {
             settings: Some(path("config/settings.toml")),
             keys: Some(path("config/keys.toml")),
+            themes: Some(path("config/themes")),
         },
         settings_text: config::read(&path("config/settings.toml")),
         keys_text: Ok(None),
@@ -1474,7 +1477,7 @@ fn each_theme_colours_the_screen() {
     let mut run = start(&[("a.rs", "fn x() {}\n")], &["a.rs"]);
     let mut seen = HashSet::new();
     for name in ["terminal", "light", "dark"] {
-        run.app.settings.theme = name.to_owned();
+        run.app.theme = Theme::named(name).unwrap();
         let mut terminal = Terminal::new(TestBackend::new(40, 5)).unwrap();
         terminal.draw(|frame| run.app.draw(frame)).unwrap();
         seen.insert(format!(
@@ -2169,11 +2172,116 @@ fn a_changed_settings_file_reaches_every_editor() {
         (two.app.settings.clone(), "NOT saved")
     );
 
-    fs::write(one.path(SETTINGS), "theme = 'pink'").unwrap();
+    fs::write(one.path(SETTINGS), "theme = 1").unwrap();
     two.until("error", |app| {
         app.notice.starts_with("settings file not applied: theme")
     });
     assert_eq!(two.app.settings.theme, "dark");
+}
+
+/// The colour of comments in the theme in use.
+fn comments(app: &App) -> Option<Color> {
+    app.theme.kind(Kind::Comment).fg
+}
+
+#[test]
+fn a_theme_of_ones_own_is_made_repaired_and_followed() {
+    let mut run = with_settings("theme = 'mine'\ntab-width = 2\n");
+    // It has no file yet, but the other settings apply.
+    assert!(run.app.notice.starts_with("theme \"mine\" not applied"));
+    assert_eq!(
+        (run.app.theme, run.app.settings.tab_width),
+        (Theme::TERMINAL, 2)
+    );
+    let file = "config/themes/mine.toml";
+    run.app.open(run.path(file), false);
+    run.until("open", |app| app.documents[0].path.is_some());
+    assert_eq!(run.text(), themes::template());
+    run.save();
+    assert_eq!(
+        (run.app.notice.as_str(), run.app.theme),
+        ("saved and applied", Theme::DARK)
+    );
+
+    run.press("ctrl+a");
+    run.event(Event::Paste("[code]\ncomment = 'red'\n".into()));
+    run.save();
+    assert_eq!(comments(&run.app), Some(Color::Red));
+    run.typed("x");
+    run.press("ctrl+s");
+    run.until("error", |app| {
+        app.notice.contains("saved, but not applied: line 3")
+    });
+    assert_eq!(comments(&run.app), Some(Color::Red));
+
+    // Another program repairs it.
+    run.app.notice.clear();
+    fs::write(run.path(file), "[code]\ncomment = 'blue'\n").unwrap();
+    run.until("repaired", |app| comments(app) == Some(Color::Blue));
+    fs::write(run.path(file), "nonsense").unwrap();
+    run.until("broken", |app| {
+        app.notice.starts_with("theme \"mine\" not applied")
+    });
+    assert_eq!(comments(&run.app), Some(Color::Blue));
+    // One that was missing is noticed too.
+    fs::write(run.path(SETTINGS), "theme = 'new'\n").unwrap();
+    run.until("missing", |app| {
+        app.notice.starts_with("theme \"new\" not applied")
+    });
+    fs::write(run.path("config/themes/new.toml"), "base = 'light'").unwrap();
+    run.until("new", |app| app.theme == Theme::LIGHT);
+}
+
+#[test]
+fn saving_settings_or_an_unused_theme_says_what_happened() {
+    let mut run = start(&[], &[]);
+    fs::create_dir_all(run.path("config/themes")).unwrap();
+    fs::write(run.path("config/themes/mine.toml"), "base = 'light'").unwrap();
+    run.app.run_command(Command::Settings);
+    run.until("open", |app| app.documents[0].path.is_some());
+    for (name, message) in [
+        ("mine", "saved and applied"),
+        ("none", "saved, but theme \"none\" not applied"),
+    ] {
+        run.press("ctrl+a");
+        run.event(Event::Paste(format!("theme = '{name}'\n")));
+        run.press("ctrl+s");
+        run.until(name, |app| app.notice.starts_with(message));
+        assert_eq!(run.app.theme, Theme::LIGHT);
+    }
+    for (name, message) in [
+        ("other", "saved, but this theme is not valid"),
+        ("dark", "saved, but not used"),
+    ] {
+        run.app
+            .open(run.path(&format!("config/themes/{name}.toml")), false);
+        run.until("open", |app| app.wait.is_none());
+        run.press("ctrl+a");
+        run.typed("x");
+        run.press("ctrl+s");
+        run.until(name, |app| app.notice.starts_with(message));
+    }
+}
+
+#[test]
+fn a_theme_that_is_found_late_is_dropped() {
+    let mut run = start(&[], &[]);
+    fs::create_dir_all(run.path("config/themes")).unwrap();
+    fs::write(run.path("config/themes/mine.toml"), "base = 'light'").unwrap();
+    run.app.settings.theme = "mine".into();
+    run.app.use_theme(settings::Why::Followed);
+    run.app.settings.theme = "dark".into();
+    run.app.use_theme(settings::Why::Followed);
+    let (done, finished) = channel();
+    run.app.send(Job::Finish(done));
+    finished.recv().unwrap();
+    while let Ok(message) = run.messages.try_recv() {
+        run.app.handle(message);
+    }
+    assert_eq!(
+        (run.app.theme, run.app.theme_file.clone()),
+        (Theme::DARK, None)
+    );
 }
 
 #[test]

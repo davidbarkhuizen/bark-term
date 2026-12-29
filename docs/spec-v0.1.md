@@ -229,13 +229,14 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 |---|---|
 | CONF-1 | Settings and key bindings are TOML files under `~/.config/brk-edit/`, edited in the editor itself and applied on save |
 | CONF-2 | An invalid file produces an error message, and the last valid settings stay in use |
-| CONF-3 | A setting chooses between a built-in light theme, a built-in dark theme and the terminal's own colours |
+| CONF-3 | The `theme` setting names a built-in theme (`terminal`, `dark`, `light`) or one of the user's own. Colours are set only in themes |
 | CONF-4 | If there is no settings file when the editor starts, it creates one that sets every setting to its default |
 | CONF-5 | A setting changed by a command in the app is also changed in the settings file. Nothing else in the file changes |
+| CONF-6 | A theme file overrides selected colours of a built-in theme |
 | CONF-8 | Soft wrap is on by default |
 | CONF-9 | When the settings file changes on disk, every running editor applies it at once |
 
-[The settings specification](spec-settings.md) has the details, and the requirements that are not built yet (CONF-6, CONF-7).
+[The settings specification](spec-settings.md) has the details, and the requirement that is not built yet (CONF-7).
 
 ### 4.8 Keyboard and mouse
 

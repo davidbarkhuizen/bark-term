@@ -5,6 +5,7 @@ mod disk;
 mod document;
 mod draw;
 mod prompt;
+mod themes;
 
 use std::collections::HashMap;
 use std::env;

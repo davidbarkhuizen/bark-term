@@ -1,11 +1,32 @@
-//! Keeps the settings and their file alike, whichever of them changes.
+//! Keeps the settings, the theme and their files alike, whichever changes.
 
-use std::path::Path;
+use std::path::{Path, absolute};
 use std::time::Instant;
+
+use brk_edit_tui::Theme;
 
 use super::{App, CHECK_AFTER, is_file};
 use crate::config::{self, Settings};
 use crate::disk::{Change, Job};
+use crate::themes::{self, Found};
+
+/// Why a theme was asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// The settings were saved in a tab.
+    Saved,
+    /// A file has changed.
+    Followed,
+}
+
+pub struct Asked {
+    request: u64,
+    why: Why,
+}
+
+pub fn theme_notice(name: &str, error: &str) -> String {
+    format!("theme \"{name}\" not applied: {error}")
+}
 
 impl App {
     pub(super) fn is_settings(&self, path: &Path) -> bool {
@@ -77,6 +98,9 @@ impl App {
         let before = self.settings.clone();
         self.settings.follow(&self.settings_in_file, now.clone());
         self.settings_in_file = now;
+        if self.settings.theme != before.theme {
+            self.use_theme(Why::Followed);
+        }
         self.settings != before
     }
 
@@ -115,5 +139,97 @@ impl App {
             }
             Err(error) => self.notice = format!("settings file not applied: {error}"),
         }
+    }
+
+    // ---- themes ----
+
+    /// The name of the theme that a file is for, if it is a theme's file.
+    pub(super) fn theme_at(&self, path: &Path) -> Option<String> {
+        if self.theme_file.as_deref() == Some(path) {
+            return Some(self.settings.theme.clone());
+        }
+        let path = absolute(path).ok()?;
+        let here = is_file(&self.files.themes, path.parent()?);
+        Some(themes::name_of(&path).filter(|_| here)?.to_owned())
+    }
+
+    /// Applies the theme that the settings name. Only a built-in one needs no
+    /// disk, and is in use when this returns true.
+    pub(super) fn use_theme(&mut self, why: Why) -> bool {
+        let name = self.settings.theme.clone();
+        if let Some(theme) = Theme::named(&name) {
+            self.theme = theme;
+            self.theme_file = None;
+            self.theme_error = None;
+            self.theme_asked = None;
+            self.watch();
+            return true;
+        }
+        self.last_id += 1;
+        let request = self.last_id;
+        self.theme_asked = Some(Asked { request, why });
+        self.send(Job::FindTheme {
+            request,
+            folder: self.files.themes.clone(),
+            name,
+        });
+        false
+    }
+
+    /// Reads the theme file again if it is time to.
+    pub(super) fn read_theme(&mut self, now: Instant) {
+        if self.theme_due.is_some_and(|due| due <= now) {
+            // One that was asked for earlier may be from before the change.
+            self.theme_due = self.theme_asked.as_ref().map(|_| now + CHECK_AFTER);
+            if self.theme_asked.is_none() {
+                self.use_theme(Why::Followed);
+            }
+        }
+    }
+
+    pub(super) fn theme_found(&mut self, request: u64, name: String, found: Found) {
+        let asked = self.theme_asked.take_if(|asked| asked.request == request);
+        // Another has been asked for since.
+        let Some(asked) = asked else { return };
+        if self.theme_file != found.file {
+            self.theme_file = found.file;
+            self.watch();
+        }
+        let before = (self.theme, self.theme_error.take());
+        self.theme_error = found.theme.as_ref().err().cloned();
+        if let Ok(theme) = found.theme {
+            self.theme = *theme;
+        }
+        match (&self.theme_error, asked.why) {
+            (None, Why::Saved) => self.notice = "saved and applied".into(),
+            (None, Why::Followed) => {
+                if self.theme != before.0 && self.notice.is_empty() {
+                    self.notice = "theme applied from its file".into();
+                }
+            }
+            (Some(error), Why::Saved) => {
+                self.notice = format!("saved, but {}", theme_notice(&name, error));
+            }
+            // It was said already.
+            (error, Why::Followed) if *error == before.1 => {}
+            (Some(error), Why::Followed) => self.notice = theme_notice(&name, error),
+        }
+    }
+
+    /// Applies a theme's file that was saved in a tab, if it is in use.
+    pub(super) fn theme_saved(&mut self, name: &str, text: &str) -> Option<Result<(), String>> {
+        if Theme::named(name).is_some() {
+            self.notice = format!("saved, but not used: \"{name}\" is a built-in theme");
+            return None;
+        }
+        let theme = themes::parse(text);
+        if name != self.settings.theme {
+            if let Err(error) = theme {
+                self.notice = format!("saved, but this theme is not valid: {error}");
+            }
+            return None;
+        }
+        self.theme_error = theme.as_ref().err().cloned();
+        Some(theme.map(|theme| self.theme = theme))
     }
 }
