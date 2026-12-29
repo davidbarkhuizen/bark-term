@@ -29,6 +29,10 @@ impl Place {
     }
 
     fn call(&self, name: &str, arguments: &str) -> Outcome {
+        self.step(&[(name, arguments)]).remove(0)
+    }
+
+    fn step(&self, calls: &[(&str, &str)]) -> Vec<Outcome> {
         let open = self.open.iter().map(|(name, text)| {
             let path = self.folder.path().canonicalize().unwrap();
             let text = OpenText {
@@ -41,12 +45,13 @@ impl Place {
         });
         let private = [self.path("private")];
         let project = Project::new(&self.path(""), &private, open.collect()).unwrap();
-        let call = Call {
+        let call = |(name, arguments): &(&str, &str)| Call {
             id: "x".into(),
-            name: name.into(),
-            arguments: arguments.into(),
+            name: (*name).into(),
+            arguments: (*arguments).into(),
         };
-        project.run(&call, &AtomicBool::new(false))
+        let calls: Vec<_> = calls.iter().map(call).collect();
+        project.with_edits().run(&calls, &AtomicBool::new(false))
     }
 
     #[track_caller]
@@ -128,7 +133,7 @@ fn a_call_that_makes_no_sense_is_explained() {
         (
             "grep",
             "{}",
-            "no tool named grep; available: list_files, read_file, search_files",
+            "no tool named grep; available: list_files, read_file, search_files, edit_file",
         ),
         ("read_file", "[1]", "the arguments must be a JSON object"),
         (
@@ -343,10 +348,241 @@ fn results_must_leave_room_in_the_context() {
         result: "é".repeat(3_000),
         failed: false,
         why: None,
+        change: None,
     };
     let used = |read| Usage { read, written: 100 };
     let outcomes = [outcome.clone(), outcome];
     assert!(fits(Some(10_000), used(5_900), &outcomes));
     assert!(!fits(Some(10_000), used(5_901), &outcomes));
     assert!(fits(None, used(1_000_000), &outcomes));
+}
+
+fn edit(path: &str, old: &str, new: &str) -> String {
+    json!({ "path": path, "old_text": old, "new_text": new }).to_string()
+}
+
+#[test]
+fn a_change_is_worked_out_but_not_made() {
+    let text = "one\ntwo\n\tthree \nfour\nfive\nsix\n";
+    // Old, new, the first line, what is shown, and all of it afterwards.
+    let cases = [
+        (
+            "two",
+            "2",
+            2,
+            "  one|- two|+ 2|  →three |  four",
+            "one\n2\n\tthree \nfour\nfive\nsix\n",
+        ),
+        (
+            "four\n",
+            "",
+            4,
+            "  two|  →three |- four|  five|  six",
+            "one\ntwo\n\tthree \nfive\nsix\n",
+        ),
+        (
+            "four\n",
+            "four\nnew\n",
+            5,
+            "  →three |  four|+ new|  five|  six",
+            "one\ntwo\n\tthree \nfour\nnew\nfive\nsix\n",
+        ),
+        (
+            "\tthree \n",
+            "\tthree\n",
+            3,
+            "  one|  two|- →three·|+ →three|  four|  five",
+            "one\ntwo\n\tthree\nfour\nfive\nsix\n",
+        ),
+        (
+            "one",
+            "0\none",
+            1,
+            "+ 0|  one|  two",
+            "0\none\ntwo\n\tthree \nfour\nfive\nsix\n",
+        ),
+        (
+            "six\n",
+            "six\nseven\n",
+            7,
+            "  five|  six|+ seven",
+            "one\ntwo\n\tthree \nfour\nfive\nsix\nseven\n",
+        ),
+        (
+            "five\nsix",
+            "5\nsix",
+            5,
+            "  →three |  four|- five|+ 5|  six",
+            "one\ntwo\n\tthree \nfour\n5\nsix\n",
+        ),
+        (
+            text,
+            "x",
+            1,
+            "- one|- two|- →three·|- four|- five|- six|- |+ x",
+            "x",
+        ),
+    ];
+    for crlf in [false, true] {
+        let ends = |text: &str| {
+            if crlf {
+                text.replace('\n', "\r\n")
+            } else {
+                text.to_owned()
+            }
+        };
+        let place = Place::new(&[("a.txt", ends(text).as_bytes())]);
+        for (old, new, line, shown, after) in &cases {
+            let outcome = place.call("edit_file", &edit("a.txt", old, new));
+            let change = outcome
+                .change
+                .as_ref()
+                .unwrap_or_else(|| panic!("{outcome:?}"));
+            assert_eq!(
+                (change.line, change.name.as_str()),
+                (*line, "a.txt"),
+                "{old:?}"
+            );
+            let lines = change.shown.join("|").replace('\t', "→");
+            assert_eq!(lines, *shown, "{old:?}");
+            assert_eq!(change.text.to_string(), ends(after), "{old:?}");
+            let place = format!("changed a.txt at line {line}, in the editor. It is not saved yet");
+            assert!(outcome.result.starts_with(&place), "{outcome:?}");
+            assert_eq!(outcome.label, format!("edit_file a.txt, line {line}"));
+        }
+        assert_eq!(fs::read_to_string(place.path("a.txt")).unwrap(), ends(text));
+    }
+    // Each line keeps its own end, and new ones get the usual one.
+    let place = Place::new(&[("mixed", b"a\r\nb\nc\r\nd\xe6\x97\xa5")]);
+    let after = |old, new| {
+        let outcome = place.call("edit_file", &edit("mixed", old, new));
+        outcome.change.unwrap().text.to_string()
+    };
+    assert_eq!(
+        after("a\nb\nc", "a\nb\nx\ny\nc"),
+        "a\r\nb\nx\r\ny\r\nc\r\nd日"
+    );
+    assert_eq!(after("b\r\nc", "b\nC"), "a\r\nb\nC\r\nd日");
+    assert_eq!(after("日", "日\n"), "a\r\nb\nc\r\nd日\r\n");
+}
+
+#[test]
+fn a_change_that_does_not_fit_is_explained() {
+    let many = "x\n".repeat(12);
+    let place = Place::new(&[("a.txt", b"aaa\nb\nb\n"), ("many", many.as_bytes())]);
+    for (path, old, new, wanted) in [
+        ("a.txt", "zz", "y", "old_text is not in a.txt. Read"),
+        ("a.txt", "1: aaa", "y", "without the line numbers"),
+        ("a.txt", "b ", "y", "old_text is not in a.txt"),
+        ("a.txt", "b", "y", "in a.txt 2 times, at line 2, 3. Add"),
+        ("a.txt", "aa", "y", "in a.txt 2 times, at line 1. Add"),
+        (
+            "many",
+            "x",
+            "y",
+            "12 times, at line 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, ...",
+        ),
+        ("a.txt", "aaa\n", "aaa\r\n", "are the same"),
+        ("a.txt", "", "y", "old_text is missing"),
+        ("b.txt", "a", "y", "there is no file b.txt"),
+        (".", "a", "y", ". is a folder"),
+    ] {
+        let error = place.bad("edit_file", &edit(path, old, new));
+        assert!(
+            error.starts_with("error: ") && error.contains(wanted),
+            "{error}"
+        );
+    }
+    let long = "x".repeat(16_001);
+    let error = place.bad("edit_file", &edit("a.txt", "aaa", &long));
+    assert!(error.contains("new_text is longer than 16000"), "{error}");
+    let error = place.bad("edit_file", r#"{"path":"a.txt","old_text":"aaa"}"#);
+    assert_eq!(error, "error: new_text is missing");
+}
+
+#[test]
+fn changes_of_a_step_belong_together() {
+    let mut place = Place::new(&[("a", b"one\n"), ("b", b"one\n")]);
+    place.open = vec![("b", "tab\n")];
+    let two = [
+        edit("a", "one", "two"),
+        edit("a", "two", "three"),
+        edit("b", "tab", "x"),
+    ];
+    let read = r#"{"path":"a"}"#;
+    let step = place.step(&[
+        ("edit_file", &two[0]),
+        ("read_file", read),
+        ("edit_file", &two[1]),
+        ("edit_file", &two[2]),
+    ]);
+    let text = |i: usize| step[i].change.as_ref().unwrap().text.to_string();
+    assert_eq!([text(0), text(2), text(3)], ["two\n", "three\n", "x\n"]);
+    // Reading is about what there is now.
+    assert_eq!(step[1].result, "1: one\n");
+    let wrong = edit("b", "one", "x");
+    let step = place.step(&[
+        ("edit_file", &two[0]),
+        ("read_file", read),
+        ("edit_file", &wrong),
+    ]);
+    assert!(
+        step[0]
+            .result
+            .contains("another change in this step failed")
+    );
+    assert!(step[0].change.is_none() && step[0].failed && !step[1].failed);
+    assert!(step[2].result.contains("not in b"));
+}
+
+#[test]
+fn what_is_private_or_read_only_is_not_changed() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new(&[
+        (".gitignore", b"secret\n"),
+        ("sub/.gitignore", b"secret\n"),
+        ("secret", b"secret\n"),
+        (".git/config", b"secret\n"),
+        ("private/key", b"secret\n"),
+        ("fixed", b"secret\n"),
+        ("bytes", b"secret\xff\n"),
+        ("binary", b"secret\0\n"),
+        ("../outside", b"secret\n"),
+    ]);
+    symlink(place.path(".gitignore"), place.path("rules")).unwrap();
+    symlink(place.path("../outside"), place.path("out")).unwrap();
+    fs::set_permissions(place.path("fixed"), fs::Permissions::from_mode(0o444)).unwrap();
+    let run = |path| place.call("edit_file", &edit(path, "secret", "x"));
+    for path in ["secret", ".git/config", "private/key", "../outside", "out"] {
+        let outcome = run(path);
+        assert_eq!(
+            outcome.result,
+            format!("error: there is no file {path} in the project")
+        );
+        assert!(outcome.why.is_some());
+    }
+    for path in [".gitignore", "sub/.gitignore", "rules", "bytes"] {
+        assert_eq!(run(path).result, format!("error: {path} cannot be changed"));
+    }
+    assert!(run("binary").result.contains("is a binary file"));
+    // Everything is writable for root.
+    if !rustix::process::geteuid().is_root() {
+        assert_eq!(run("fixed").why.unwrap(), "it is read-only");
+    }
+}
+
+#[test]
+fn edits_are_only_offered_if_they_are_allowed() {
+    let names = |edits| all(edits).iter().map(|tool| tool.name).collect::<Vec<_>>();
+    assert_eq!(names(false), ["list_files", "read_file", "search_files"]);
+    assert_eq!(names(true)[3..], ["edit_file"]);
+    let place = Place::new(&[("a", b"a")]);
+    let project = Project::new(&place.path(""), &[], HashMap::new()).unwrap();
+    let call = Call {
+        id: String::new(),
+        name: "edit_file".into(),
+        arguments: edit("a", "a", "b"),
+    };
+    let outcome = project.run(&[call], &AtomicBool::new(false)).remove(0);
+    assert!(outcome.result.contains("no tool named edit_file"));
 }

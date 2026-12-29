@@ -180,6 +180,20 @@ pub(crate) fn read(path: &Path) -> Result<(Metadata, Vec<u8>), LoadError> {
     Ok((meta, bytes))
 }
 
+fn may_write(path: &Path) -> io::Result<()> {
+    Ok(rustix::fs::accessat(
+        CWD,
+        path,
+        Access::WRITE_OK,
+        AtFlags::EACCESS,
+    )?)
+}
+
+/// Whether the user may change a file.
+pub fn is_writable(path: &Path) -> bool {
+    may_write(path).is_ok()
+}
+
 /// Loads a file. One that does not exist gives an empty text.
 pub fn load(path: &Path) -> Result<Loaded, LoadError> {
     let (meta, bytes) = match read(path) {
@@ -302,7 +316,7 @@ fn save_with(
     let old = match fs::metadata(path) {
         Ok(meta) => {
             // A rename needs no permission on the file itself, so ask.
-            rustix::fs::accessat(CWD, path, Access::WRITE_OK, AtFlags::EACCESS)?;
+            may_write(path)?;
             Some(meta)
         }
         Err(error) if error.kind() == ErrorKind::NotFound => None,

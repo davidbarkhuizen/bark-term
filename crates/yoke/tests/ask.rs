@@ -52,10 +52,16 @@ fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
         );
         return;
     }
-    let calls = body.contains("for ever") || body.contains("look") && !body.contains("tool_name");
+    let edits = body.contains("change it") && !body.contains("tool_name");
+    let calls =
+        edits || body.contains("for ever") || body.contains("look") && !body.contains("tool_name");
     asked(body);
     if calls {
-        let function = r#"{"name":"read_file","arguments":{"path":"a.txt"}}"#;
+        let function = if edits {
+            r#"{"name":"edit_file","arguments":{"path":"a.txt","old_text":"from","new_text":"by"}}"#
+        } else {
+            r#"{"name":"read_file","arguments":{"path":"a.txt"}}"#
+        };
         let _ = write!(
             stream,
             "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n\
@@ -77,10 +83,16 @@ fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
 }
 
 fn start(folder: &Path, address: &str, proxy: &str) -> Child {
-    start_in(folder, address, proxy, None)
+    start_in(folder, address, proxy, None, &[])
 }
 
-fn start_in(folder: &Path, address: &str, proxy: &str, project: Option<&Path>) -> Child {
+fn start_in(
+    folder: &Path,
+    address: &str,
+    proxy: &str,
+    project: Option<&Path>,
+    options: &[&str],
+) -> Child {
     let settings = folder.join("yoke");
     fs::create_dir_all(&settings).unwrap();
     let text = format!("[ollama]\naddress = \"{address}\"\nmodel = \"small\"\n");
@@ -88,6 +100,7 @@ fn start_in(folder: &Path, address: &str, proxy: &str, project: Option<&Path>) -
     Command::new(env!("CARGO_BIN_EXE_yoke"))
         .args(["--ask", "ollama"])
         .args(project)
+        .args(options)
         .env("XDG_CONFIG_HOME", folder)
         .env("ALL_PROXY", proxy)
         .env("HTTP_PROXY", proxy)
@@ -163,9 +176,9 @@ fn a_model_can_read_a_project() {
     let project = folder.path().join("project");
     fs::create_dir(&project).unwrap();
     fs::write(project.join("a.txt"), "from the file\n").unwrap();
-    let ask = |questions: &str| {
+    let ask_with = |questions: &str, options: &[&str]| {
         let (address, sent) = ollama();
-        let mut child = start_in(folder.path(), &address, "", Some(&project));
+        let mut child = start_in(folder.path(), &address, "", Some(&project), options);
         let mut input = child.stdin.take().unwrap();
         input.write_all(questions.as_bytes()).unwrap();
         drop(input);
@@ -175,6 +188,7 @@ fn a_model_can_read_a_project() {
         let sent: Vec<String> = sent.try_iter().collect();
         (String::from_utf8(output.stdout).unwrap(), errors, sent)
     };
+    let ask = |questions| ask_with(questions, &[]);
     let (reply, errors, sent) = ask("look\nagain\n");
     assert!(reply.contains("yes"), "{reply}");
     assert!(
@@ -202,4 +216,15 @@ fn a_model_can_read_a_project() {
         errors.contains("stopped as it still wanted tools"),
         "{errors}"
     );
+
+    // It can change files only if that is allowed, and then only here.
+    let (_, errors, sent) = ask("change it\n");
+    assert!(errors.contains("no tool named edit_file"), "{errors}");
+    assert!(!sent[0].contains("edit_file"));
+    let (_, errors, sent) = ask_with("change it\nlook\n", &["--edits"]);
+    let shown = "[change in a.txt:1]\n- from the file\n+ by the file\n";
+    assert!(errors.contains(shown), "{errors}");
+    assert!(sent[0].contains("edit_file") && sent[1].contains("changed a.txt at line 1"));
+    let kept = fs::read_to_string(project.join("a.txt")).unwrap();
+    assert_eq!(kept, "from the file\n");
 }

@@ -1,8 +1,10 @@
-//! What a language model can do in a project: list, read and search its files.
-//! Nothing here changes anything, or knows about servers and the interface.
+//! What a language model can do in a project: list, read and search its files,
+//! and propose changes. Nothing here changes anything, or knows about servers and the interface.
 //!
 //! A model is not trusted, and neither is a file that it has read. So nothing
 //! here reaches a file that project search would leave out.
+
+mod edit;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
@@ -13,7 +15,9 @@ use std::sync::atomic::AtomicBool;
 use serde_json::{Map, Value, json};
 use yoke_core::{Query, Rope};
 use yoke_llm::{Call, Tool, Usage};
-use yoke_project::{LoadError, OpenText, Search, SearchEvent, files, load};
+use yoke_project::{LoadError, OpenText, Search, SearchEvent, files, is_writable, load};
+
+pub use self::edit::Change;
 
 /// How often a model may use tools for one question.
 pub const STEPS: usize = 20;
@@ -28,10 +32,12 @@ const FILES: usize = 300;
 const LINES: usize = 100;
 
 pub const NO_MORE: &str = "no more tools for this question: answer with what you have";
+const NOT_MADE: &str = "not made, as another change in this step failed";
 pub const FULL: &str = "not sent: the context is nearly full. Answer with what you have";
 
-/// The tools as the model sees them. Always the same, for the server's cache.
-pub fn all() -> Vec<Tool> {
+/// The tools as the model sees them. Always the same, for the server's cache,
+/// unless the user allows edits or stops them.
+pub fn all(edits: bool) -> Vec<Tool> {
     let text = |what: &str| json!({ "type": "string", "description": what });
     let number = |what: &str| json!({ "type": "integer", "description": what });
     let flag = |what: &str| json!({ "type": "boolean", "description": what });
@@ -41,7 +47,7 @@ pub fn all() -> Vec<Tool> {
         description,
         parameters: json!({ "type": "object", "properties": properties, "required": required }),
     };
-    vec![
+    let mut tools = vec![
         tool(
             "list_files",
             "List the files in the user's project, or in one of its folders and all folders \
@@ -73,7 +79,26 @@ pub fn all() -> Vec<Tool> {
             }),
             &["pattern"],
         ),
-    ]
+    ];
+    if edits {
+        tools.push(tool(
+            "edit_file",
+            "Change a text file in the user's project, by replacing one piece of it. The user \
+             sees the change and may refuse it. Read the file first. For several changes, call \
+             this several times.",
+            json!({
+                "path": text("Relative to the project folder, such as src/main.rs"),
+                "old_text": text(
+                    "The text to replace, copied exactly from the file with its indentation, but \
+                     without the line numbers. It must be in the file exactly once: add lines \
+                     around it if it is not",
+                ),
+                "new_text": text("What to put in its place. Empty to delete old_text"),
+            }),
+            &["path", "old_text", "new_text"],
+        ));
+    }
+    tools
 }
 
 /// What came of a call.
@@ -87,6 +112,8 @@ pub struct Outcome {
     pub failed: bool,
     /// What the user should know, but the model should not.
     pub why: Option<String>,
+    /// What the model wants to change. The result says that it was done.
+    pub change: Option<Change>,
 }
 
 impl Outcome {
@@ -97,6 +124,7 @@ impl Outcome {
             result,
             failed,
             why,
+            change: None,
         }
     }
 
@@ -107,6 +135,7 @@ impl Outcome {
             result: format!("error: {why}"),
             failed: true,
             why: None,
+            change: None,
         }
     }
 }
@@ -126,6 +155,8 @@ pub struct Project {
     private: Vec<PathBuf>,
     /// By their real paths.
     open: HashMap<PathBuf, OpenText>,
+    /// The model may propose changes.
+    edits: bool,
 }
 
 struct Failure {
@@ -153,12 +184,45 @@ impl Project {
             root: root.canonicalize()?,
             private: private.collect(),
             open,
+            edits: false,
         })
     }
 
-    /// Runs a call. If it is cancelled, the outcome means nothing.
-    pub fn run(&self, call: &Call, cancel: &AtomicBool) -> Outcome {
-        let found = Arguments::of(call).and_then(|arguments| match call.name.as_str() {
+    pub fn with_edits(mut self) -> Self {
+        self.edits = true;
+        self
+    }
+
+    /// Runs the calls of a step. If it is cancelled, the outcomes mean nothing.
+    ///
+    /// Changes to one file build on each other. If one fails, none is made.
+    /// Everything else sees the texts as they are now.
+    pub fn run(&self, calls: &[Call], cancel: &AtomicBool) -> Vec<Outcome> {
+        let mut texts = HashMap::new();
+        let mut outcomes: Vec<_> = calls
+            .iter()
+            .map(|call| match Arguments::of(call, self.edits) {
+                Ok(arguments) if call.name == "edit_file" => {
+                    let change = self.edit(&arguments, &mut texts, cancel);
+                    changed(call, change)
+                }
+                _ => self.run_one(call, cancel),
+            })
+            .collect();
+        let edits = calls.iter().zip(&mut outcomes);
+        let edits = edits.filter(|(call, _)| call.name == "edit_file");
+        let edits: Vec<_> = edits.collect();
+        if edits.iter().any(|(_, outcome)| outcome.failed) {
+            for (call, outcome) in edits.into_iter().filter(|(_, o)| !o.failed) {
+                *outcome = Outcome::refused(call, NOT_MADE);
+            }
+        }
+        outcomes
+    }
+
+    fn run_one(&self, call: &Call, cancel: &AtomicBool) -> Outcome {
+        let arguments = Arguments::of(call, self.edits);
+        let found = arguments.and_then(|arguments| match call.name.as_str() {
             "list_files" => self.list(&arguments, cancel),
             "read_file" => self.read(&arguments, cancel),
             _ => self.search(&arguments, cancel),
@@ -173,6 +237,7 @@ impl Project {
             result,
             failed,
             why: why.map(str::to_owned),
+            change: None,
         }
     }
 
@@ -253,29 +318,75 @@ impl Project {
         Ok(list)
     }
 
-    fn read(&self, arguments: &Arguments, cancel: &AtomicBool) -> Found {
-        let path = arguments.needed("path")?;
-        let missing = |why| Failure {
-            error: format!("there is no file {path} in the project"),
-            why: Some(why),
-        };
-        let first = arguments.number("first_line")?.unwrap_or(1);
-        let count = arguments.number("line_count")?.unwrap_or(usize::MAX);
-        let (real, found) = self.reach(path, cancel).map_err(missing)?;
+    /// Where a file is that the model may see.
+    fn file(&self, path: &str, cancel: &AtomicBool) -> Result<PathBuf, Failure> {
+        let (real, found) = self.reach(path, cancel).map_err(|why| missing(path, why))?;
         if found != [real.clone()] {
             return Err(format!("{path} is a folder: use list_files").into());
         }
-        let (text, lossy) = match self.open.get(&real) {
-            Some(open) => (open.text.clone(), open.lossy),
-            None => match load(&real) {
-                Ok(loaded) if loaded.binary => {
-                    return Err(format!("{path} is a binary file").into());
-                }
-                Ok(loaded) => (loaded.text, loaded.lossy),
-                Err(error @ LoadError::TooLarge) => return Err(format!("{path} is {error}").into()),
-                Err(_) => return Err(missing("it cannot be read")),
+        Ok(real)
+    }
+
+    /// Also whether it is not valid UTF-8.
+    fn text(&self, real: &Path, path: &str) -> Result<(Rope, bool), Failure> {
+        if let Some(open) = self.open.get(real) {
+            return Ok((open.text.clone(), open.lossy));
+        }
+        match load(real) {
+            Ok(loaded) if loaded.binary => Err(format!("{path} is a binary file").into()),
+            Ok(loaded) => Ok((loaded.text, loaded.lossy)),
+            Err(error @ LoadError::TooLarge) => Err(format!("{path} is {error}").into()),
+            Err(_) => Err(missing(path, "it cannot be read")),
+        }
+    }
+
+    /// Works out a change. `texts` has what the earlier ones of a step made.
+    fn edit(
+        &self,
+        arguments: &Arguments,
+        texts: &mut HashMap<PathBuf, Rope>,
+        cancel: &AtomicBool,
+    ) -> Result<Change, Failure> {
+        let path = arguments.needed("path")?;
+        let old = arguments.needed("old_text")?;
+        let new = arguments.text("new_text")?;
+        let new = new.ok_or_else(|| "new_text is missing".to_owned())?;
+        for (name, text) in [("old_text", old), ("new_text", new)] {
+            if text.chars().count() > LONGEST {
+                return Err(format!("{name} is longer than {LONGEST} characters").into());
+            }
+        }
+        let real = self.file(path, cancel)?;
+        let never = |why| Failure {
+            error: format!("{path} cannot be changed"),
+            why: Some(why),
+        };
+        // It says what a model may see.
+        if real.file_name().is_some_and(|name| name == ".gitignore") {
+            return Err(never("it says which files are private"));
+        }
+        if !is_writable(&real) {
+            return Err(never("it is read-only"));
+        }
+        let text = match texts.get(&real) {
+            Some(text) => text.clone(),
+            None => match self.text(&real, path)? {
+                (_, true) => return Err(never("it is not valid UTF-8")),
+                (text, false) => text,
             },
         };
+        let name = self.name(&real);
+        let change = edit::replace(&text, (real.clone(), &name), old, new)?;
+        texts.insert(real, change.text.clone());
+        Ok(change)
+    }
+
+    fn read(&self, arguments: &Arguments, cancel: &AtomicBool) -> Found {
+        let path = arguments.needed("path")?;
+        let first = arguments.number("first_line")?.unwrap_or(1);
+        let count = arguments.number("line_count")?.unwrap_or(usize::MAX);
+        let real = self.file(path, cancel)?;
+        let (text, lossy) = self.text(&real, path)?;
         let mut result = numbered(&text, first, count)
             .ok_or_else(|| format!("{path} has only {} lines", line_count(&text)))?;
         if lossy {
@@ -369,6 +480,35 @@ impl Project {
     }
 }
 
+fn missing(path: &str, why: &'static str) -> Failure {
+    Failure {
+        error: format!("there is no file {path} in the project"),
+        why: Some(why),
+    }
+}
+
+/// What the model gets if the change is made.
+fn changed(call: &Call, change: Result<Change, Failure>) -> Outcome {
+    let mut outcome = Outcome::refused(call, "");
+    match change {
+        Ok(change) => {
+            outcome.failed = false;
+            outcome.label += &format!(", line {}", change.line);
+            outcome.result = format!(
+                "changed {} at line {}, in the editor. It is not saved yet, and the user may \
+                 still change it",
+                change.name, change.line
+            );
+            outcome.change = Some(change);
+        }
+        Err(Failure { error, why }) => {
+            outcome.result += &error;
+            outcome.why = why.map(str::to_owned);
+        }
+    }
+    outcome
+}
+
 /// As many lines as fit, and how many those are.
 fn lines(all: impl Iterator<Item = String>) -> (String, usize) {
     let (mut text, mut length, mut count) = (String::new(), 0, 0);
@@ -428,8 +568,8 @@ fn numbered(text: &Rope, first: usize, count: usize) -> Option<String> {
 struct Arguments(Map<String, Value>);
 
 impl Arguments {
-    fn of(call: &Call) -> Result<Self, Failure> {
-        let tools = all();
+    fn of(call: &Call, edits: bool) -> Result<Self, Failure> {
+        let tools = all(edits);
         let Some(tool) = tools.iter().find(|tool| tool.name == call.name) else {
             let names: Vec<_> = tools.iter().map(|tool| tool.name).collect();
             let names = names.join(", ");
@@ -497,7 +637,7 @@ fn label(call: &Call) -> String {
         None => text.to_owned(),
     };
     let mut label = short(&call.name);
-    let Ok(arguments) = Arguments::of(call) else {
+    let Ok(arguments) = Arguments::of(call, true) else {
         return label;
     };
     let text = |name| arguments.text(name).ok().flatten().map(short);
