@@ -169,7 +169,7 @@ The facts are from the documentation of [DeepSeek](https://api-docs.deepseek.com
 
 **Stopping.** `ureq` 3.6 can shut down a connection from another thread. A test program did this while the server was silent before the reply, silent in the middle of it, and silent over TLS. The blocked thread came back in under 1 ms each time, and in the two cases without TLS the server was seen to lose the connection. Looking up a name and connecting cannot be interrupted, so each has a limit of 10 seconds; the tab does not wait for them, and a late answer is dropped.
 
-Stopping closes the connection. DeepSeek's documentation does not say whether it then also stops writing, or charging. PR 1 compares the balance in the account before and after a stopped reply.
+Stopping closes the connection. DeepSeek's documentation does not say whether it then also stops charging. [It does](checks.md#checks-of-language-models), by the balance in the account.
 
 **Noticing a dead server**
 
