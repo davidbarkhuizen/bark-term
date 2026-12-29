@@ -82,7 +82,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md) and in [that of L
 | LLM-9 | `files_and_selections_are_attached`, `attachments_come_before_the_question` | Tab 6 |
 | LLM-10 | `a_reply_can_be_copied_or_opened` | |
 | LLM-11 | `errors_are_explained_and_never_show_the_key`, `the_key_must_be_private`, `nothing_goes_to_another_address` | |
-| LLM-12 | None. By reading the code: only dialogs and `--ask` use `brk-edit-llm` | |
+| LLM-12 | `nothing_uses_the_network_before_a_dialog` | |
 | Endings, errors and settings of dialogs | `replies_that_are_not_whole_say_why`, `servers_that_cannot_be_reached_are_named`, `a_dead_server_is_noticed`, `mistakes_in_the_settings_can_be_corrected`, `the_settings_begin_as_a_template_and_apply_when_saved` | |
 
 ## Quality targets
