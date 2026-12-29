@@ -168,6 +168,8 @@ pub struct App {
     pub tree: Option<Tree>,
     destination: Option<project::Destination>,
     dragging: bool,
+    /// Which row of the scroll bar's handle the mouse holds.
+    held_row: Option<u16>,
     redraw: bool,
     enlarge: Enlarge,
     last_id: u64,
@@ -263,6 +265,7 @@ impl App {
             tree: None,
             destination: None,
             dragging: false,
+            held_row: None,
             redraw: false,
             enlarge: Enlarge::No,
             last_id: 0,
@@ -1326,6 +1329,9 @@ impl App {
             self.open_menu(x, y);
             return;
         }
+        if self.mouse_on_scroll_bar(mouse) {
+            return;
+        }
         let tab = self.places.tabs.iter();
         let tab = tab.clone().find(|(place, _)| place.contains(&x));
         let tab = tab
@@ -1377,6 +1383,32 @@ impl App {
             _ => {}
         }
         self.dragging = drag;
+    }
+
+    fn mouse_on_scroll_bar(&mut self, mouse: MouseEvent) -> bool {
+        let (x, y) = (mouse.column, mouse.row);
+        let handle = self.places.handle.filter(|handle| handle.x == x);
+        let held = self.held_row.take();
+        let document = self.document();
+        let row = match (mouse.kind, handle, held) {
+            (MouseEventKind::Drag(MouseButton::Left), _, Some(row)) => row,
+            (MouseEventKind::Down(MouseButton::Left), Some(handle), _)
+                if document.view.contains(x, y) =>
+            {
+                if handle.contains((x, y).into()) {
+                    y - handle.y
+                } else {
+                    // Its middle comes to the mouse.
+                    handle.height / 2
+                }
+            }
+            _ => return false,
+        };
+        document.follow = false;
+        let start = y.saturating_sub(row);
+        document.view.move_handle(&document.buffer, start);
+        self.held_row = Some(row);
+        true
     }
 
     /// Uses a click or a scroll outside the text.

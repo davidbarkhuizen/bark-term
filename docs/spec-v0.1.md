@@ -128,6 +128,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 | EDIT-18 | In a window smaller than 80 by 24, the status bar asks the user to enlarge it, until the next key press; it asks again only after the window has been large enough |
 | EDIT-19 | A right-click in the text opens a menu of actions for the text: Cut, Copy, Paste and Select All, as far as they apply |
 | EDIT-20 | Paste is in that menu if there is text to paste, from the desktop's clipboard or copied in brk-edit |
+| EDIT-21 | A scroll bar on the right of the text shows which part is visible, unless all of it is; dragging its handle or clicking elsewhere on it scrolls, and leaves the cursor where it is. With soft wrap its size is approximate |
 
 [The editor menu specification](spec-editor-menu.md) has the details.
 
