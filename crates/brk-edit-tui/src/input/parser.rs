@@ -292,6 +292,10 @@ fn mouse_event(text: &str, pressed: bool) -> Option<Event> {
     let mut numbers = text.split(';').map(|n| n.parse::<u16>().ok());
     let mut next = || numbers.next().flatten();
     let (code, column, row) = (next()?, next()?, next()?);
+    if code & 128 != 0 {
+        // Back, Forward and other side buttons do nothing.
+        return None;
+    }
     let button = match code & 3 {
         0 => Some(MouseButton::Left),
         1 => Some(MouseButton::Middle),
@@ -468,7 +472,7 @@ mod tests {
         // Replies and unknown sequences are ignored.
         let (mut parser, mut events) = (Parser::default(), vec![]);
         parser.feed(
-            b"\x1b]11;rgb:00/00\x1b\\\x1b[?1;2c\x1b[I\x1b[99~\xffy",
+            b"\x1b]11;rgb:00/00\x1b\\\x1b[?1;2c\x1b[I\x1b[99~\x1b[<128;5;5M\x1b[<128;5;5m\xffy",
             &mut events,
         );
         assert_eq!(events, [key(KeyCode::Char('y'), NONE)]);
