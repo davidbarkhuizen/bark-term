@@ -106,7 +106,7 @@ Do these in Ptyxis, and again in tmux.
 
 ### Results on 29 December 2026
 
-Made at `b02d8ec` with Ptyxis (VTE 0.84). "Passed" was seen by a person; "by script" means that a program sent the keys and read the screen.
+Made at `b02d8ec` with Ptyxis (VTE 0.84). "Passed" was seen by a person; "by script" means that a program sent the keys and read the screen. The last column is check 8, over SSH to the same machine; the script ran in tmux there, and a person in Ptyxis without tmux.
 
 | Check | Ptyxis | tmux in Ptyxis | Over SSH |
 |---|---|---|---|
@@ -121,6 +121,7 @@ Made at `b02d8ec` with Ptyxis (VTE 0.84). "Passed" was seen by a person; "by scr
 | 9 Menu in the project pane | Passed | Not done | |
 | 10 Dragging a file | Passed | Passed | |
 | 11 A drag that ends in another pane | | Passed | |
-| 12 Menu in the text | Passed | Passed, with text only | By script, without `Shift` and a right-click |
+| 12 Menu in the text | Passed | Passed, with text only | By script; `Shift` with a right-click, and pasting with `Ctrl+Shift+V`: passed |
+| The connection is lost with unsaved text (SSH-3) | | | By script: the editor ends, the file is unchanged, and the text is offered and restored |
 
-Check 8 is the last column. The script set the variables of an SSH login in a private tmux and did not connect over SSH. The two widths that differ are those of joined emoji and ❤️, as in [the M0 results](m0-results.md).
+The two widths that differ are those of joined emoji and ❤️, as in [the M0 results](m0-results.md).
