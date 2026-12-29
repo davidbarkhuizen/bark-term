@@ -6,7 +6,7 @@ Agreed on 29 December 2026, for release 0.1, and built. "Today" means the code b
 
 A new kind of tab holds a dialog with a large language model. The model runs on a local [Ollama](https://ollama.com) server or on DeepSeek's paid service. Local models are the goal. DeepSeek is what gives usable speed until there is hardware for them, so the two are equal from the first pull request on, and both are tested at every step.
 
-The pattern comes from [yoke](https://github.com/davidbarkhuizen/yoke), a Python harness for Ollama. This is a rewrite in Rust, not a port line by line. Where Rust or brk-edit has a better way, that is used. Yoke itself does not change, and keeps its workflows based on specifications.
+The pattern comes from [yoke-python-poc](https://github.com/davidbarkhuizen/yoke-python-poc), a Python harness for Ollama. This is a rewrite in Rust, not a port line by line. Where Rust or brk-edit has a better way, that is used. yoke-python-poc itself does not change, and keeps its workflows based on specifications.
 
 | Wanted | What exists already |
 |---|---|
@@ -181,8 +181,8 @@ Stopping closes the connection. DeepSeek's documentation does not say whether it
 **Noticing a dead server**
 
 - *DeepSeek* sends something at least now and then. If nothing at all arrives for 60 seconds, the connection is lost.
-- *Ollama* can be silent for a good reason. While it is, before the reply or in the middle of it, brk-edit asks it for its loaded models (`/api/ps`) every 2 seconds on a second connection. The answer says whether the model is still loading, for the header. If there is no answer for 60 seconds, the server is gone, and the request is stopped. Yoke used TCP keepalive for this. Asking needs no socket options.
-- The answer to `/api/ps` shows that the server is alive, not that it is getting anywhere with this request. As a last resort, a request with an hour of silence is stopped, as in yoke. The time in the header lets the user decide sooner.
+- *Ollama* can be silent for a good reason. While it is, before the reply or in the middle of it, brk-edit asks it for its loaded models (`/api/ps`) every 2 seconds on a second connection. The answer says whether the model is still loading, for the header. If there is no answer for 60 seconds, the server is gone, and the request is stopped. yoke-python-poc used TCP keepalive for this. Asking needs no socket options.
+- The answer to `/api/ps` shows that the server is alive, not that it is getting anywhere with this request. As a last resort, a request with an hour of silence is stopped, as in yoke-python-poc. The time in the header lets the user decide sooner.
 
 **Endings and errors**
 
@@ -271,7 +271,7 @@ Nothing is deleted by age. The files are small.
 - The text is taken from the open tab, so unsaved changes are included. It is copied when it is attached, and later changes do not alter it.
 - It is sent before the question, as a code block with the file's name relative to the project. For a file outside the project, that is only its name.
 - If a question comes back to the box, so does what was attached to it.
-- More than 256 KB is refused. On a slow local server even 16 KB, some 4,000 tokens, takes about a minute to read at the 70 tokens a second measured for yoke.
+- More than 256 KB is refused. On a slow local server even 16 KB, some 4,000 tokens, takes about a minute to read at the 70 tokens a second measured for yoke-python-poc.
 
 The v0.1 specification said that the editor "makes no network requests". It now says that it makes none unless the user starts an LLM dialog, and points here.
 
@@ -326,14 +326,14 @@ PR 4 was built before PR 3. Later came showing past thinking (#42) and keeping s
 
 | | Question | Decision |
 |---|---|---|
-| 1 | Rust, or yoke as it is? | Rust, with yoke's pattern. One program to install, and yoke prints as it goes, so it would need much change |
+| 1 | Rust, or yoke-python-poc as it is? | Rust, with yoke-python-poc's pattern. One program to install, and yoke-python-poc prints as it goes, so it would need much change |
 | 2 | Tab or panel? | A tab. A panel beside the code can come later, and would hold the same dialog |
 | 3 | Which servers? | Ollama and DeepSeek |
 | 4 | Where are dialogs kept? | In brk-edit's state folder under the home folder, named by time, with a command to clear them |
 | 5 | Tools? | Not in this version |
 | 6 | What was left out after the review? | A header that can be clicked, copying single code blocks, and clearing one project's dialogs only |
 | 7 | What does `Enter` do in the box? | It sends. `Alt+Enter` adds a line without sending |
-| 8 | Is an exchange that was stopped or failed sent again as part of the dialog? | No, as in yoke. It stays on screen, marked |
+| 8 | Is an exchange that was stopped or failed sent again as part of the dialog? | No, as in yoke-python-poc. It stays on screen, marked |
 | 9 | Which cryptography for TLS? | `ring`, for its size (section 9) |
 
 There are no open questions.
