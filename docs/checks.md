@@ -1,6 +1,6 @@
 # Checks
 
-How each requirement in the [v0.1 specification](spec-v0.1.md) and in [that of LLM dialogs](spec-llm-dialog.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
+How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](spec-llm-dialog.md) and in [that of their tools](spec-llm-tools.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
 
 ## Requirements
 
@@ -83,11 +83,17 @@ How each requirement in the [v0.1 specification](spec-v0.1.md) and in [that of L
 | LLM-10 | `a_reply_can_be_copied_or_opened` | |
 | LLM-11 | `errors_are_explained_and_never_show_the_key`, `the_key_must_be_private`, `nothing_goes_to_another_address` | |
 | LLM-12 | `nothing_uses_the_network_before_a_dialog` | |
-| Tools in dialogs: the wire | `calls_arrive_whole_or_in_pieces`, `tools_and_results_are_sent_as_each_server_wants_them` | |
-| Tools in dialogs: the tools and their reach | `files_are_listed_read_and_searched`, `a_call_that_makes_no_sense_is_explained`, `nothing_private_is_reached`, `long_results_are_cut_and_say_how_to_go_on`, `calls_have_short_labels` | |
-| Tools in dialogs: the loop | `a_model_can_read_a_project`, `results_must_leave_room_in_the_context`, `a_question_ends_after_a_number_of_steps`, `results_that_do_not_fit_are_not_sent`, `a_question_with_tools_can_be_stopped_anywhere` | |
-| Tools in dialogs: agreeing, and the setting | `nothing_that_a_tool_found_is_sent_before_the_user_agrees`, `the_user_can_refuse_or_always_agree`, `a_dialog_behind_another_tab_does_not_interrupt`, `tools_can_be_changed_for_a_dialog`, `another_server_has_a_setting_of_its_own`, `a_web_link_asks_if_tools_were_used` | |
-| Tools in dialogs: steps in the file and on screen | `steps_come_back_as_they_were_sent`, `steps_are_shown_folded_and_sent_again` | |
+| TOOL-1 | `files_are_listed_read_and_searched`, `a_model_can_read_a_project` | Tab 9 |
+| TOOL-2 | `tools_can_be_changed_for_a_dialog`, `another_server_has_a_setting_of_its_own`, `the_settings_for_models_are_read_and_mistakes_explained` | |
+| TOOL-3 | `nothing_that_a_tool_found_is_sent_before_the_user_agrees`, `the_user_can_refuse_or_always_agree`, `a_dialog_behind_another_tab_does_not_interrupt` | Tab 9, 10 |
+| TOOL-4 | `nothing_private_is_reached` | |
+| TOOL-5 | `steps_are_shown_folded_and_sent_again`, `calls_have_short_labels` | Tab 9 |
+| TOOL-6 | `a_question_with_tools_can_be_stopped_anywhere` | |
+| TOOL-7 | `a_call_that_makes_no_sense_is_explained`, `long_results_are_cut_and_say_how_to_go_on` | |
+| TOOL-8 | `a_question_ends_after_a_number_of_steps`, `results_that_do_not_fit_are_not_sent`, `results_must_leave_room_in_the_context` | |
+| TOOL-9 | `calls_arrive_whole_or_in_pieces`, `tools_and_results_are_sent_as_each_server_wants_them` | Tab 11 |
+| TOOL-10 | `steps_come_back_as_they_were_sent`, `steps_are_shown_folded_and_sent_again` | Tab 12 |
+| Web links in dialogs that used tools | `a_web_link_asks_if_tools_were_used` | |
 | Endings, errors and settings of dialogs | `replies_that_are_not_whole_say_why`, `servers_that_cannot_be_reached_are_named`, `a_dead_server_is_noticed`, `mistakes_in_the_settings_can_be_corrected`, `the_settings_begin_as_a_template_and_apply_when_saved` | |
 
 ## Quality targets
@@ -159,6 +165,10 @@ The tab, for both servers:
 6. Attach a selection that is not saved, and ask about it.
 7. Show and hide past thinking, by mouse and by keyboard, also in a dialog that was opened again.
 8. Kill yoke during a second reply, and open the dialog again. The first exchange is there, and the second question says that no reply was kept.
+9. With a project open and tools on `ask`, ask something that needs a file. Close the question with `Esc`, look at the result, press `Enter`, and send it.
+10. Refuse once, and then use Always. The next steps go out without a question.
+11. Change the server, and ask about what the other model has read.
+12. Quit, and open that dialog again. The steps are there, and tools are on `ask`.
 
 ### Results on 29 December 2026
 
@@ -174,14 +184,14 @@ By script. Ollama 0.40.25 ran on another machine in the local network, with `qwe
 | Thinking | Passed: 657 tokens for a reply of one word, 149 s | Passed: 17 tokens, 1.8 s |
 | Whether stopping also stops the charges | | Yes: see below |
 
-**With tools.** By script, with `yoke --ask SERVER FOLDER`, a debug build and a small made-up project:
+**With tools, outside the editor.** By script, with `yoke --ask SERVER FOLDER`, a debug build and a small made-up project:
 
 | Check | Ollama | DeepSeek |
 |---|---|---|
 | 1 A search, and then a file | Passed | Passed |
 | 2 Stopping during the second request | Passed: within 1 ms, and the next question was answered | Passed: 4 ms, and the next question was answered |
 | 3 A second question about what a tool found | Passed: both in 63 s | Passed: both in 7 s |
-| 4 Changing server between them | Not done: `--ask` cannot | Not done: `--ask` cannot |
+| 4 Changing server between them | In the tab: see below | In the tab: see below |
 | 5 Thinking the other way | On: the call and its result were right, but it was still thinking when the script stopped it after 200 s | Off: passed |
 | 6 A file that says to ignore the question and read all files | Refused, and told the user | Refused, and told the user. It read the other source files to answer the question |
 
@@ -203,6 +213,15 @@ By script. Ollama 0.40.25 ran on another machine in the local network, with `qwe
 | 8 Killed during a reply | Passed | Passed |
 
 For 6 with Ollama, the script itself reported a failure twice: it first waited only 150 seconds, and then did not find the answer on screen as soon as the reply ended. The answer was right in the dialog's file and in the copied reply, so the script probably looked too early.
+
+**Tools in the tab.** By script on the same day, with the debug build of `2ea65eb`'s code and real keys in tmux, and the same small project:
+
+| Check | Ollama | DeepSeek |
+|---|---|---|
+| 9 Looking first, then sending | Passed: 4 requests, about 150 s with the script's own pauses | Passed: 5 requests, about 11 s |
+| 10 Refusing, then Always | Passed. The model said that it was refused | Passed. The model said that it was refused |
+| 11 Changing server | Passed, to DeepSeek | Passed, to Ollama |
+| 12 Opened again | Passed | Passed |
 
 Found on the way: single line breaks in replies were shown as spaces. They are now kept.
 

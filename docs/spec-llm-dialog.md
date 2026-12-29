@@ -23,7 +23,9 @@ Four points shape the design:
 3. **A dialog is not a file.** Save, close, quit and "modified" need rules of their own.
 4. **Replies are not trusted.** They are shown, and nothing in them is ever run or written to a file by itself.
 
-**Not included:** tools, letting the model change files, workflows based on specifications, images, other services, a panel beside the code, and searching old dialogs. Tools and changing files are the likely next steps, so section 4 says where they would fit.
+Tools came later, and have [a specification of their own](spec-llm-tools.md).
+
+**Not included:** letting the model change files, workflows based on specifications, images, other services, a panel beside the code, and searching old dialogs. Changing files is a likely next step.
 
 ## 2. Requirements
 
@@ -37,7 +39,7 @@ Four points shape the design:
 | LLM-6 | The header shows the server, the model, thinking, how much of the context is used, and what is happening. It says `remote` if messages may leave the user's network |
 | LLM-7 | Dialogs are kept in the user's state folder, one file each, named by the time they began. They can be opened again and continued |
 | LLM-8 | **Clear LLM Dialog Logs** deletes them, after asking |
-| LLM-9 | The selection, or the current file, can be attached to a message. Nothing from the project is ever sent otherwise |
+| LLM-9 | The selection, or the current file, can be attached to a message. Nothing from the project is ever sent otherwise, unless the user has turned on [tools](spec-llm-tools.md) in that dialog |
 | LLM-10 | A reply can be copied, or opened in a tab of its own, where any part of it can be selected |
 | LLM-11 | The API key is never shown, logged, or written by yoke |
 | LLM-12 | yoke makes no network request until a dialog needs one |
@@ -78,7 +80,7 @@ KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse a
 | Send Message | `Enter` in the box | No key of its own |
 | Add Line to Message | `Alt+Enter` | Only in the box |
 | Stop Reply | `Esc` | No key of its own: Return to One Cursor does this first |
-| Change LLM Server, Change LLM Model, Change LLM Thinking | | For this dialog |
+| Change LLM Server, Change LLM Model, Change LLM Thinking, Change LLM Tools | | For this dialog |
 | Attach Selection or File to LLM Dialog | | In a file: to the dialog that was in front last, or a new one. In a dialog: from the file that was in front last |
 | Copy Reply, Open Reply in a Tab | | The last one |
 | Open LLM Settings | | |
@@ -229,6 +231,9 @@ server = "deepseek"
 model = "deepseek-flash"
 # off, low, high or max
 think = "high"
+# Whether the model may list, read and search the files of the open project.
+# What it finds is sent to DeepSeek. off, ask (before each step) or on
+tools = "off"
 
 [ollama]
 address = "http://localhost:11434"
@@ -238,6 +243,8 @@ address = "http://localhost:11434"
 # think = "on"
 # The size of the context, in tokens. Leave out for the model's own.
 # num-ctx = 32768
+# The same as above, for what is sent to this server.
+tools = "off"
 ```
 
 - A change made with the commands is for that dialog only. The file sets what new dialogs start with.
@@ -339,7 +346,7 @@ By KEY-2 and KEY-3, both also need a command in the palette and a way to select 
 | 2 | Tab or panel? | A tab. A panel beside the code can come later, and would hold the same dialog |
 | 3 | Which servers? | Ollama and DeepSeek |
 | 4 | Where are dialogs kept? | In yoke's state folder under the home folder, named by time, with a command to clear them |
-| 5 | Tools? | Not in this version |
+| 5 | Tools? | Not at first. They came before the release, with [a specification of their own](spec-llm-tools.md) |
 | 6 | What was left out after the review? | A header that can be clicked, copying single code blocks, and clearing one project's dialogs only |
 | 7 | What does `Enter` do in the box? | It sends. `Alt+Enter` adds a line without sending |
 | 8 | Is an exchange that was stopped or failed sent again as part of the dialog? | No, as in yoke-python-poc. It stays on screen, marked |
