@@ -27,7 +27,7 @@ ssh HOST mkdir -p .local/bin
 scp ~/.cargo/bin/yoke HOST:.local/bin/
 ```
 
-To pass it on with its licences, `python3 tools/package.py` in a checkout makes an archive in `target/package`.
+To pass it on with its licences, `python3 tools/package.py` in a checkout makes an archive in `target/package`, for x86-64 only.
 
 Then run `yoke --version`. If the command is not found, add `~/.cargo/bin` (or `~/.local/bin` if you copied it) to your `PATH`. To remove it, run `cargo uninstall yoke`, or delete the copied file.
 
@@ -36,9 +36,14 @@ Then run `yoke --version`. If the command is not found, add `~/.cargo/bin` (or `
 Status: every feature in the [specification](docs/spec-v0.1.md) works, and so do [dialogs with language models](docs/spec-llm-dialog.md). Version 0.1 is not released yet: we are still [checking it](docs/checks.md) in daily use.
 
 ```
-yoke FILE      # edit a file
-yoke FOLDER    # open a project
+yoke                # start with an empty file
+yoke FILE...        # edit one or more files
+yoke FOLDER         # open a project
 ```
+
+A file that does not exist is created when you save. Put `--` before a name that starts with a dash. `yoke --help` lists the other options.
+
+yoke colours Rust, Python, JavaScript, TypeScript, JSON, TOML, YAML, HTML, CSS, shell and Markdown, going by the file's extension. It reads and writes UTF-8. Text in another encoding opens read-only, unless you run **Edit Read-Only File Anyway** from the palette, which loses the bytes that are not valid. A file that looks binary opens only after asking.
 
 It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux, locally and over SSH. To check another terminal, run `yoke --check`.
 
@@ -52,6 +57,7 @@ It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux,
 | `Ctrl+W`, `Ctrl+Q` | Close tab, quit |
 | `Ctrl+Z`, `Ctrl+Y` | Undo, redo |
 | `Ctrl+X`, `Ctrl+C`, `Ctrl+V` | Cut, copy, paste |
+| `Ctrl+A` | Select all |
 | `Ctrl+D` | Select the word, then add the next match |
 | `Alt+Up`, `Alt+Down` | Add a cursor above or below |
 | `Esc` | Close a prompt, stop a reply in a dialog, return to the text, or return to one cursor |
@@ -66,6 +72,8 @@ It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux,
 
 Holding `Shift` while using the mouse gives you the terminal's own selection.
 
+Right-click in the text for a menu with Cut, Copy, Paste and Select All, as far as they apply. Over SSH, yoke cannot see the clipboard of your own computer: use `Shift` and a right-click for the terminal's menu.
+
 ## Projects
 
 In the tree, `Enter` opens a file or folder and `Delete` moves it to the trash. Drag a file or folder to another folder to move it; yoke asks first, as a move cannot be undone. Right-click for a menu to create, rename, move or delete, or to copy the path, either in full or from the project folder on. The same actions are in the palette, under **Project Tree**.
@@ -77,8 +85,6 @@ Project search covers the files that Git would track, and uses the unsaved text 
 `F8` shows the preview beside the text, or in place of it if the window is narrow. It follows the text as you type and scroll. Press `F9` to move to it, then `Tab` to choose a link and `Enter` to open it. Web links open in the browser; over SSH, their address is shown instead.
 
 Images, diagrams, mathematics and HTML blocks appear as labels such as `[image: A cat (cat.png)]`.
-
-Right-click in the text for a menu with Cut, Copy, Paste and Select All, as far as they apply. Over SSH, yoke cannot see the clipboard of your own computer: use `Shift` and a right-click for the terminal's menu.
 
 ## Dialogs with a language model
 
@@ -118,9 +124,19 @@ The key for DeepSeek comes from the variable `DEEPSEEK_API_KEY`, or from the fil
 
 ## Settings
 
-Run **Open Settings** or **Open Key Bindings** from the palette. Changes apply when you save the file. Both are kept in `~/.config/yoke/`.
+Run **Open Settings** or **Open Key Bindings** from the palette. Changes apply when you save the file. They are `settings.toml` and `keys.toml`, in `~/.config/yoke/`.
 
 `settings.toml` is created at the first start and lists every setting: the theme, soft wrap, the width of a tab and the indentation. **Turn Soft Wrap On or Off** and **Change Theme** change the file too, and nothing else in it. A change to the file, by you or by another program, reaches every running yoke at once.
+
+### Key bindings
+
+`keys.toml` begins as a template that lists every command with its default keys. Name a command to change its keys; the others keep theirs:
+
+```toml
+save = ["ctrl+s", "f5"]
+toggle-wrap = "alt+z"
+redo = []              # no shortcut
+```
 
 ### Themes
 
@@ -162,4 +178,23 @@ To paste from your desktop, use the terminal's own paste command.
 
 ## Development
 
-`cargo test --workspace` runs the tests, `tools/measure.py` measures speed and memory, and `tools/package.py` builds a release archive. A program built on Ubuntu 24.04 needs glibc 2.39 or newer.
+The code is a Cargo workspace:
+
+| Crate | Holds |
+|---|---|
+| `yoke` | The program: tabs, commands, prompts, settings and dialogs |
+| `yoke-core` | The text buffer, with cursors, undo and searching |
+| `yoke-project` | Loading and saving files, recovery copies, the project tree and project search |
+| `yoke-syntax` | Syntax highlighting and reading Markdown |
+| `yoke-tui` | The terminal: input, drawing, themes and the clipboard |
+| `yoke-llm` | Talking to Ollama and DeepSeek |
+
+These are the checks that CI runs, besides building with the oldest supported Rust and checking the dependencies with `cargo deny`:
+
+```
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+After `cargo build --release`, `python3 tools/measure.py` measures speed and memory. `yoke --search PATTERN PATH` times a search of a file or folder. `python3 tools/package.py` builds a release archive. A program built on Ubuntu 24.04 needs glibc 2.39 or newer.
