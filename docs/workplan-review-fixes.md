@@ -13,7 +13,7 @@ Line numbers are those of `564b456`. Search for the function name if they have m
 | 3 | `join-pieces` | Text from several cursors is joined wrongly (two bugs) | EDIT-3 | #31 |
 | 4 | `find-other-tab` | Find Next can jump in another tab | FIND-2 | #32 |
 | 5 | `mouse-side-buttons` | The Back and Forward buttons act as clicks | KEY-3 | #33 |
-| 6 | `watch-new-folder` | A folder that is deleted and created again is not watched | FILE-7 | |
+| 6 | `watch-new-folder` | A folder that is deleted and created again is not watched | FILE-7 | #34 |
 
 Lost text comes first, then wrong text, then the rest. Only PR 3 depends on another: it changes the same function as PR 2.
 
