@@ -72,67 +72,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
-name = "bark-term"
-version = "0.1.0"
-dependencies = [
- "bark-term-core",
- "bark-term-project",
- "bark-term-syntax",
- "bark-term-tui",
- "notify",
- "rustix",
- "tempfile",
- "toml",
- "unicode-width",
- "vt100",
-]
-
-[[package]]
-name = "bark-term-core"
-version = "0.1.0"
-dependencies = [
- "grep-matcher",
- "grep-regex",
- "memchr",
- "ropey",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "bark-term-project"
-version = "0.1.0"
-dependencies = [
- "bark-term-core",
- "ignore",
- "rustix",
- "tempfile",
- "trash",
-]
-
-[[package]]
-name = "bark-term-syntax"
-version = "0.1.0"
-dependencies = [
- "bark-term-core",
- "pulldown-cmark",
-]
-
-[[package]]
-name = "bark-term-tui"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "bark-term-core",
- "bark-term-syntax",
- "crossterm",
- "ratatui",
- "rustix",
- "signal-hook 0.4.6",
- "unicode-segmentation",
- "unicode-width",
-]
-
-[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -172,6 +111,67 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71"
 dependencies = [
  "generic-array",
+]
+
+[[package]]
+name = "brk-edit"
+version = "0.1.0"
+dependencies = [
+ "brk-edit-core",
+ "brk-edit-project",
+ "brk-edit-syntax",
+ "brk-edit-tui",
+ "notify",
+ "rustix",
+ "tempfile",
+ "toml",
+ "unicode-width",
+ "vt100",
+]
+
+[[package]]
+name = "brk-edit-core"
+version = "0.1.0"
+dependencies = [
+ "grep-matcher",
+ "grep-regex",
+ "memchr",
+ "ropey",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "brk-edit-project"
+version = "0.1.0"
+dependencies = [
+ "brk-edit-core",
+ "ignore",
+ "rustix",
+ "tempfile",
+ "trash",
+]
+
+[[package]]
+name = "brk-edit-syntax"
+version = "0.1.0"
+dependencies = [
+ "brk-edit-core",
+ "pulldown-cmark",
+]
+
+[[package]]
+name = "brk-edit-tui"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "brk-edit-core",
+ "brk-edit-syntax",
+ "crossterm",
+ "ratatui",
+ "rustix",
+ "signal-hook 0.4.6",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]

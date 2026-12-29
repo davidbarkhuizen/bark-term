@@ -1,46 +1,46 @@
-# bark-term
+# brk-edit
 
 A lightweight, fast text editor for the Linux terminal, written in Rust. It works like a desktop editor: type to insert, `Shift` and the arrows to select, `Ctrl+S` to save.
 
 ## Quick install
 
-bark-term runs on Linux only. There is no release to download yet, so build it, or copy it from a machine that has it.
+brk-edit runs on Linux only. There is no release to download yet, so build it, or copy it from a machine that has it.
 
 **From GitHub.** This needs [Rust](https://rustup.rs) 1.96 or newer, git and a C compiler (`build-essential` on Debian and Ubuntu). Run it again to update.
 
 ```
-cargo install --locked --git https://github.com/davidbarkhuizen/bark-term bark-term
+cargo install --locked --git https://github.com/davidbarkhuizen/brk-edit brk-edit
 ```
 
 **From a checkout**, to change the code as well:
 
 ```
-git clone https://github.com/davidbarkhuizen/bark-term
-cd bark-term
-cargo install --locked --path crates/bark-term
+git clone https://github.com/davidbarkhuizen/brk-edit
+cd brk-edit
+cargo install --locked --path crates/brk-edit
 ```
 
 **By copying the program**, for a machine without Rust, such as a server. It is a single file. The other machine needs the same processor type and a glibc at least as new as the build needs: 2.39 (as in Ubuntu 24.04) if built on a current system. `ldd --version` shows what it has.
 
 ```
 ssh HOST mkdir -p .local/bin
-scp ~/.cargo/bin/bark-term HOST:.local/bin/
+scp ~/.cargo/bin/brk-edit HOST:.local/bin/
 ```
 
 To pass it on with its licences, `python3 tools/package.py` in a checkout makes an archive in `target/package`.
 
-Then run `bark-term --version`. If the command is not found, add `~/.cargo/bin` (or `~/.local/bin` if you copied it) to your `PATH`. To remove it, run `cargo uninstall bark-term`, or delete the copied file.
+Then run `brk-edit --version`. If the command is not found, add `~/.cargo/bin` (or `~/.local/bin` if you copied it) to your `PATH`. To remove it, run `cargo uninstall brk-edit`, or delete the copied file.
 
 ## Use
 
 Status: every feature in the [specification](docs/spec-v0.1.md) works. Version 0.1 is not released yet: we are still [checking it](docs/checks.md) in daily use.
 
 ```
-bark-term FILE      # edit a file
-bark-term FOLDER    # open a project
+brk-edit FILE      # edit a file
+brk-edit FOLDER    # open a project
 ```
 
-It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux, locally and over SSH. To check another terminal, run `bark-term --check`.
+It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux, locally and over SSH. To check another terminal, run `brk-edit --check`.
 
 ## Main shortcuts
 
@@ -67,7 +67,7 @@ Holding `Shift` while using the mouse gives you the terminal's own selection.
 
 ## Projects
 
-In the tree, `Enter` opens a file or folder and `Delete` moves it to the trash. Drag a file or folder to another folder to move it; bark-term asks first, as a move cannot be undone. Right-click for a menu to create, rename, move or delete. The same actions are in the palette, under **Project Tree**.
+In the tree, `Enter` opens a file or folder and `Delete` moves it to the trash. Drag a file or folder to another folder to move it; brk-edit asks first, as a move cannot be undone. Right-click for a menu to create, rename, move or delete. The same actions are in the palette, under **Project Tree**.
 
 Project search covers the files that Git would track, and uses the unsaved text of open files. When replacing, every change is shown first; `Space` leaves out a match or a file. Files that are open are changed but not saved, so you can undo. Other files are saved at once and cannot be undone.
 
@@ -79,15 +79,15 @@ Images, diagrams, mathematics and HTML blocks appear as labels such as `[image: 
 
 ## Settings
 
-Run **Open Settings** or **Open Key Bindings** from the palette. Each file lists its defaults, and changes apply when you save it. They are kept in `~/.config/bark-term/`.
+Run **Open Settings** or **Open Key Bindings** from the palette. Each file lists its defaults, and changes apply when you save it. They are kept in `~/.config/brk-edit/`.
 
 ## Unsaved text
 
-Unsaved text is copied to `~/.local/state/bark-term/` within about a second of the last edit, readable only by you. If the editor is killed or a connection drops, bark-term offers the copy when you open the file again. Text that never had a file is under **Recover Unsaved Text** in the palette.
+Unsaved text is copied to `~/.local/state/brk-edit/` within about a second of the last edit, readable only by you. If the editor is killed or a connection drops, brk-edit offers the copy when you open the file again. Text that never had a file is under **Recover Unsaved Text** in the palette.
 
 ## Copying over SSH
 
-bark-term sends copied text to your terminal with the OSC 52 sequence. Ptyxis ignores it, so there use `Shift` and the mouse to select, then the terminal's own copy command. If your terminal does accept it and you use tmux, add this to `~/.tmux.conf`:
+brk-edit sends copied text to your terminal with the OSC 52 sequence. Ptyxis ignores it, so there use `Shift` and the mouse to select, then the terminal's own copy command. If your terminal does accept it and you use tmux, add this to `~/.tmux.conf`:
 
 ```
 set -g set-clipboard on

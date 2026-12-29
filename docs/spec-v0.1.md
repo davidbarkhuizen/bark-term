@@ -1,4 +1,4 @@
-# bark-term: v0.1 specification
+# brk-edit: v0.1 specification
 
 | | |
 |---|---|
@@ -9,7 +9,7 @@
 
 ## 1. Summary
 
-bark-term is a small, fast text editor for the Linux terminal, written in Rust. It brings the feel of Sublime Text to the console: modeless editing, tabs, a project tree, strong search, multiple cursors, and settings kept in plain text files. It also previews Markdown, using placeholders for anything a terminal cannot show.
+brk-edit is a small, fast text editor for the Linux terminal, written in Rust. It brings the feel of Sublime Text to the console: modeless editing, tabs, a project tree, strong search, multiple cursors, and settings kept in plain text files. It also previews Markdown, using placeholders for anything a terminal cannot show.
 
 v0.1 delivers file handling, editing, find and replace (in a file and across a project), the project tree, syntax highlighting, and Markdown preview.
 
@@ -91,7 +91,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 **Recovery copies.** These rules define FILE-9:
 
 - Unsaved text is copied within 2 seconds of the last edit, at least every 10 seconds during continuous typing, before an in-place write, and on `SIGHUP`, `SIGTERM` and `SIGINT`. After a panic, a copy is attempted.
-- Copies are stored under `$XDG_STATE_HOME/bark-term` (by default `~/.local/state/bark-term`), readable only by the user.
+- Copies are stored under `$XDG_STATE_HOME/brk-edit` (by default `~/.local/state/brk-edit`), readable only by the user.
 - Each copy records the file's fingerprint and the process that owns it: process ID, start time and boot ID. A copy is offered only when that process is no longer running.
 - A copy is offered when its file is opened. Other copies are announced in the status bar at start-up and opened from the command palette, so they never delay `$EDITOR` use.
 - The previous contents kept by an interrupted in-place write are offered in the same way.
@@ -227,7 +227,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 
 | ID | Requirement |
 |---|---|
-| CONF-1 | Settings and key bindings are TOML files under `~/.config/bark-term/`, edited in the editor itself and applied on save |
+| CONF-1 | Settings and key bindings are TOML files under `~/.config/brk-edit/`, edited in the editor itself and applied on save |
 | CONF-2 | An invalid file produces an error message, and the last valid settings stay in use |
 | CONF-3 | A setting chooses between a built-in light theme, a built-in dark theme and the terminal's own colours |
 
@@ -245,7 +245,7 @@ Holding `Shift` usually bypasses the editor's mouse handling and uses the termin
 
 ### 4.9 Working over SSH
 
-bark-term can run on a remote machine, inside an SSH session, with or without tmux.
+brk-edit can run on a remote machine, inside an SSH session, with or without tmux.
 
 | ID | Requirement |
 |---|---|
@@ -287,11 +287,11 @@ A Cargo workspace separates editing logic from the interface:
 
 | Crate | Responsibility |
 |---|---|
-| `bark-term-core` | Buffers, selections, edits, undo, in-file search. No interface or file access |
-| `bark-term-project` | File loading and saving, file tree, watching, project search |
-| `bark-term-syntax` | Highlighting and the parsed Markdown model |
-| `bark-term-tui` | Terminal input, drawing, panels, preview |
-| `bark-term` | The program: configuration, commands and wiring |
+| `brk-edit-core` | Buffers, selections, edits, undo, in-file search. No interface or file access |
+| `brk-edit-project` | File loading and saving, file tree, watching, project search |
+| `brk-edit-syntax` | Highlighting and the parsed Markdown model |
+| `brk-edit-tui` | Terminal input, drawing, panels, preview |
+| `brk-edit` | The program: configuration, commands and wiring |
 
 Four rules hold the design together:
 
@@ -314,15 +314,15 @@ We write the editing area, tree, input fields and Markdown preview ourselves. Ex
 
 **Known problem: `Alt` shortcuts over slow connections.** Terminals send `Alt+S` as `Esc` followed by `s`. If the two arrive separately, `crossterm` 0.29 reports an `Esc` key press and then a typed "s", which breaks SSH-2. M0 reproduced this.
 
-**Decision:** bark-term parses terminal input itself, which solves both problems. `crossterm` is still used for output and for switching terminal modes.
+**Decision:** brk-edit parses terminal input itself, which solves both problems. `crossterm` is still used for output and for switching terminal modes.
 
 ### 6.3 Highlighting
 
-bark-term highlights with its own scanner, which reads one line at a time. All it carries from one line to the next is a small state, such as "inside a block comment", and it saves that state every 64 lines. To colour the screen it starts from the nearest saved state. After an edit it rescans only until the state matches what was saved before. Scintilla, Lite XL and micro work in a similar way.
+brk-edit highlights with its own scanner, which reads one line at a time. All it carries from one line to the next is a small state, such as "inside a block comment", and it saves that state every 64 lines. To colour the screen it starts from the nearest saved state. After an edit it rescans only until the state matches what was saved before. Scintilla, Lite XL and micro work in a similar way.
 
 M0 first tried `tree-sitter`, which builds a syntax tree of the whole file. That took about 40 times the file's size in memory, for detail that v0.1 does not use. `syntect` needs little memory but was too slow ([measurements](m0-results.md)).
 
-The cost is that bark-term maintains its own language rules, and colours do not depend on the deeper structure of the code.
+The cost is that brk-edit maintains its own language rules, and colours do not depend on the deeper structure of the code.
 
 ### 6.4 Candidate dependencies
 
@@ -405,7 +405,7 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 
 | Decision | Choice |
 |---|---|
-| Name | bark-term |
+| Name | brk-edit |
 | Interface | Terminal application, not graphical |
 | Unsupported Markdown | Shown as placeholders |
 | Multiple cursors | Included in v0.1 |
