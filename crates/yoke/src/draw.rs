@@ -534,7 +534,7 @@ fn fill(screen: &mut Screen, area: Rect, text: &str, style: Style) {
 }
 
 /// Comes before the tabs.
-const MARKER: &str = concat!(env!("CARGO_PKG_NAME"), " > ");
+const MARKER: &str = "yoke > ";
 
 fn draw_tabs(
     screen: &mut Screen,
