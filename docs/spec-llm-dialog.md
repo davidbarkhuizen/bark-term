@@ -169,7 +169,7 @@ The facts are from the documentation of [DeepSeek](https://api-docs.deepseek.com
 
 **Stopping.** `ureq` 3.6 can shut down a connection from another thread. A test program did this while the server was silent before the reply, silent in the middle of it, and silent over TLS. The blocked thread came back in under 1 ms each time, and in the two cases without TLS the server was seen to lose the connection. Looking up a name and connecting cannot be interrupted, so each has a limit of 10 seconds; the tab does not wait for them, and a late answer is dropped.
 
-Stopping closes the connection. DeepSeek's documentation does not say whether it then also stops writing, or charging. PR 1 compares the balance in the account before and after a stopped reply.
+Stopping closes the connection. DeepSeek's documentation does not say whether it then also stops charging. [It does](checks.md#checks-of-language-models), by the balance in the account.
 
 **Noticing a dead server**
 
@@ -264,10 +264,13 @@ The v0.1 specification says that the editor "makes no network requests". From PR
 
 | Crate | For | Notes |
 |---|---|---|
-| `ureq` 3.6, without default features, with `rustls` | HTTP and TLS | Blocking, so no async runtime. Brings some 20 crates, among them `aws-lc-sys`, which compiles C |
+| `ureq` 3.6, without default features | HTTP and TLS | Blocking, so no async runtime |
+| `rustls` with `ring` | The cryptography for TLS | Compiles some C |
 | `serde_json` | Requests, streams, files | Used through `Value`, without derive macros |
 
-`deny.toml` must allow two more licences: `BSD-3-Clause` (in `aws-lc-sys`) and `CDLA-Permissive-2.0` (the list of certificate authorities in `webpki-roots`). PR 1 measures what this adds to the size of the program (6.2 MB today) and to the time CI takes. If it is more than 3 MB, stop and ask.
+`deny.toml` must allow two more licences: `BSD-3-Clause` (`subtle`) and `CDLA-Permissive-2.0` (the list of certificate authorities in `webpki-roots`). Together they bring 29 packages into `Cargo.lock`.
+
+**Size.** The limit for what this adds was 3 MB, and 10 MB for the whole program. With `aws-lc-rs`, the default of `rustls`, the program grew from 6.2 to 10.5 MB; with `ring`, to 8.4 MB. So it is `ring`, although `rustls` marks it as deprecated: it has no post-quantum key exchange. Someone who records what is sent to DeepSeek today, and has a large quantum computer one day, could then read it. Changing back takes a few lines.
 
 ## 10. Tests
 
@@ -316,5 +319,6 @@ Until PR 4, dialogs are lost on exit, and the header says `not kept`. PR 1 is th
 | 6 | What was left out after the review? | Folding thinking, a header that can be clicked, copying single code blocks, and clearing one project's dialogs only |
 | 7 | What does `Enter` do in the box? | It sends. `Alt+Enter` adds a line without sending |
 | 8 | Is an exchange that was stopped or failed sent again as part of the dialog? | No, as in yoke. It stays on screen, marked |
+| 9 | Which cryptography for TLS? | `ring`, for its size (section 9) |
 
 There are no open questions.

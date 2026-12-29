@@ -86,7 +86,7 @@ Measured with `tools/measure.py`, the search on 27 December 2026 and the rest on
 | Typing in a 10 MB line | exempt | 4.3 ms, 95th percentile |
 | Search a project of 10,000 files, 95 MB | 500 ms | about 30 ms |
 | Processor use when idle | about 0% | 0.0% |
-| Program size | 10 MB | 6.1 MB |
+| Program size | 10 MB | 6.1 MB; 8.4 MB with `brk-edit-llm` |
 
 ## Checks by hand
 
@@ -126,3 +126,25 @@ Made at `b02d8ec` with Ptyxis (VTE 0.84). "Passed" was seen by a person; "by scr
 | The connection is lost with unsaved text (SSH-3) | | | By script: the editor ends, the file is unchanged, and the text is offered and restored |
 
 The scripts for tmux ran in a private tmux that was not shown in Ptyxis. The two widths that differ in Ptyxis are those of joined emoji and ❤️, as in [the M0 results](m0-results.md).
+
+## Checks of language models
+
+Do these with `brk-edit --ask ollama` and `brk-edit --ask deepseek` in every pull request that touches `brk-edit-llm`. The list is in [the specification](spec-llm-dialog.md#10-tests).
+
+### Results on 29 December 2026
+
+By script. Ollama 0.40.25 ran on another machine in the local network, with `qwen3.6:35b-a3b`. The model on DeepSeek was `deepseek-flash`.
+
+| Check | Ollama | DeepSeek |
+|---|---|---|
+| 1 A short question | Passed, also while the model had to be loaded | Passed |
+| 2 A second question that refers to the first | Passed | Passed: both in 1.8 s |
+| 3 Stopping | Passed: 2 to 5 ms while waiting, reading, thinking and replying | Passed: 1 ms while waiting, thinking and replying |
+| 4 A wrong key, or no server | Passed: "cannot reach Ollama" | Passed: "the API key is wrong" |
+| 5 A long question | Passed: 2,032 tokens read, 32 s in all | Passed: 5,977 tokens read, 0.8 s in all |
+| Thinking | Passed: 657 tokens for a reply of one word, 149 s | Passed: 17 tokens, 1.8 s |
+| Whether stopping also stops the charges | | Yes: see below |
+
+**Charges.** About 79,000 tokens were received, which should cost 4.9 cents, and the balance fell by 5. Twelve of the replies were stopped after about a second. Written to the end, they would have cost some 5 cents more. The balance follows a minute or two late, and only in whole cents.
+
+**One failure without a known cause.** Of ten long replies from DeepSeek, one failed after 36 seconds. The script did not keep the message, and it did not happen again.
