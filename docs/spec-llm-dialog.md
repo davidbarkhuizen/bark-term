@@ -1,6 +1,6 @@
 # LLM dialog
 
-Agreed on 29 December 2026, for release 0.2, and built. "Today" means the code before that, at `e85268d`. Revised the same day after an independent review.
+Agreed on 29 December 2026, for release 0.1, and built. "Today" means the code before that, at `e85268d`. Revised the same day after an independent review.
 
 ## 1. Summary
 

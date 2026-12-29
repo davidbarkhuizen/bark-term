@@ -1,7 +1,8 @@
 //! Runs the real program in a pseudo-terminal.
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
+use std::net::TcpListener;
 use std::num::NonZero;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -43,7 +44,7 @@ impl Editor {
         Self::start_with(folder, files, None)
     }
 
-    fn start_with(folder: &Path, files: &[&str], variable: Option<&str>) -> Self {
+    fn start_with(folder: &Path, files: &[&str], variable: Option<(&str, &str)>) -> Self {
         let master =
             openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC).unwrap();
         grantpt(&master).unwrap();
@@ -75,7 +76,7 @@ impl Editor {
             .stdin(Stdio::from(open()))
             .stdout(Stdio::from(open()))
             .stderr(Stdio::from(open()));
-        if variable == Some("DISPLAY") {
+        if variable.is_some_and(|(name, _)| name == "DISPLAY") {
             // As on a desktop, but with nothing real in reach.
             let path = std::env::var("PATH").unwrap();
             command
@@ -84,8 +85,8 @@ impl Editor {
                 .env_remove("SSH_CONNECTION")
                 .env_remove("SSH_TTY");
         }
-        if let Some(variable) = variable {
-            command.env(variable, "1");
+        if let Some((name, value)) = variable {
+            command.env(name, value);
         }
         let size = Winsize {
             ws_row: ROWS,
@@ -189,7 +190,9 @@ impl Drop for Editor {
 fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
     let folder = tempfile::tempdir().unwrap();
     for (name, text) in files {
-        fs::write(folder.path().join(name), text).unwrap();
+        let path = folder.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
     }
     folder
 }
@@ -339,7 +342,7 @@ fn text_survives_being_killed_and_is_offered_again() {
 #[test]
 fn a_crash_restores_the_terminal_and_keeps_the_text() {
     let folder = folder(&[("a.txt", "one\n")]);
-    let variable = Some("BRK_EDIT_TEST_PANIC");
+    let variable = Some(("BRK_EDIT_TEST_PANIC", "1"));
     let mut editor = Editor::start_with(folder.path(), &["a.txt"], variable);
     editor.shows("1 one");
     editor.send(b"unsaved \x10");
@@ -493,7 +496,7 @@ fn web_links_open_in_the_browser_or_show_their_address() {
         editor.shows("│ link");
         editor
     };
-    let mut editor = follow(Some("DISPLAY"));
+    let mut editor = follow(Some(("DISPLAY", "1")));
     editor.send(b"\x1b[20~\t\r");
     let end = Instant::now() + Duration::from_secs(5);
     while fs::read_to_string(&opened).unwrap_or_default().is_empty() {
@@ -509,4 +512,43 @@ fn web_links_open_in_the_browser_or_show_their_address() {
     editor.send(b"\x1b[20~\t\r");
     editor.shows("no browser here for https://example.org/x?a=b");
     assert!(!opened.exists());
+}
+
+#[test]
+fn nothing_uses_the_network_before_a_dialog() {
+    // Stands for both servers, and for any other that a proxy leads to.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let settings = format!("server = \"deepseek\"\n[ollama]\naddress = \"{address}\"\n");
+    let folder = folder(&[
+        ("a.md", "[link](b.txt)\n"),
+        ("config/brk-edit/llm.toml", &settings),
+        ("config/brk-edit/deepseek.key", "key"),
+    ]);
+    let key = folder.path().join("config/brk-edit/deepseek.key");
+    fs::set_permissions(key, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let proxy = Some(("ALL_PROXY", address.as_str()));
+    let mut editor = Editor::start_with(folder.path(), &["a.md"], proxy);
+    // Working on files, and what comes closest to a dialog without being one.
+    editor.send(b"new \x13");
+    editor.shows("saved");
+    editor.send(b"\x10Open LLM Dialog\r");
+    editor.shows("there are no dialogs yet");
+    editor.send(b"\x10Open LLM Settings\r");
+    editor.shows("[ollama]");
+    editor.send(b"# \x13");
+    editor.shows("saved and applied");
+    // A connection would come from a thread, a little later.
+    thread::sleep(Duration::from_millis(500));
+    let error = listener.accept().expect_err("the network was used");
+    assert_eq!(error.kind(), ErrorKind::WouldBlock);
+
+    // A dialog does use it, and is noticed here.
+    editor.send(b"\x1bOS");
+    let end = Instant::now() + Duration::from_secs(10);
+    while listener.accept().is_err() {
+        assert!(Instant::now() < end, "no connection:\n{}", editor.text());
+        thread::sleep(Duration::from_millis(5));
+    }
 }
