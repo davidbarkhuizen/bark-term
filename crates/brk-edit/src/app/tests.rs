@@ -135,7 +135,10 @@ fn opens_edits_and_saves() {
     assert_eq!(run.text(), "two\n");
     run.typed("x");
     let screen = run.screen();
-    assert!(screen[0].starts_with(" a.txt  b.txt*"), "{screen:?}");
+    assert!(
+        screen[0].starts_with("brk-edit >  a.txt  b.txt*"),
+        "{screen:?}"
+    );
     assert_eq!(screen[1], " 1 xtwo");
     assert!(screen[11].starts_with(" b.txt *  1:2"), "{screen:?}");
     run.save();
@@ -545,7 +548,10 @@ fn the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs() {
         })
     };
     let left = MouseButton::Left;
+    // The marker before the tabs is not one of them.
     run.event(mouse(MouseEventKind::Down(left), 1, 0));
+    assert_eq!(run.app.current, 1);
+    run.event(mouse(MouseEventKind::Down(left), 12, 0));
     assert_eq!(run.app.document().name(), "a");
     run.screen();
     run.event(mouse(MouseEventKind::ScrollDown, 5, 5));
@@ -560,7 +566,7 @@ fn the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs() {
 fn hostile_names_are_shown_safely() {
     let mut run = start(&[], &["a\x1b]0;x\x07"]);
     assert!(
-        run.screen()[0].starts_with(" a␛]0;x␇"),
+        run.screen()[0].starts_with("brk-edit >  a␛]0;x␇"),
         "{:?}",
         run.screen()[0]
     );
@@ -1586,7 +1592,7 @@ fn a_right_click_opens_a_menu_for_what_was_clicked() {
 #[test]
 fn a_click_outside_the_menu_only_closes_it() {
     let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
-    for (kind, column, row) in [(LEFT, 3, 1), (LEFT, 50, 5), (LEFT, 1, 0), (RIGHT, 50, 1)] {
+    for (kind, column, row) in [(LEFT, 3, 1), (LEFT, 50, 5), (LEFT, 12, 0), (RIGHT, 50, 1)] {
         run.mouse(RIGHT, 5, 2);
         run.mouse(kind, column, row);
         assert!(run.app.prompt.is_none());
@@ -1994,6 +2000,21 @@ fn moving_works_through_links() {
 }
 
 // ---- small windows ----
+
+#[test]
+fn the_marker_makes_way_for_the_current_tab() {
+    let mut run = start(&[("a.txt", "")], &["a.txt"]);
+    let mut tabs = |width| {
+        let mut terminal = Terminal::new(TestBackend::new(width, 5)).unwrap();
+        terminal.draw(|frame| run.app.draw(frame)).unwrap();
+        let screen = terminal.backend().buffer();
+        (0..width)
+            .map(|x| screen[(x, 0)].symbol())
+            .collect::<String>()
+    };
+    assert_eq!(tabs(18), "brk-edit >  a.txt ");
+    assert_eq!(tabs(17), " a.txt           ");
+}
 
 #[test]
 fn a_window_that_is_too_small_is_mentioned_once() {
