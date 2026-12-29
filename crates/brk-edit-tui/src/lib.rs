@@ -2,6 +2,7 @@
 
 mod check;
 mod clipboard;
+mod dialog;
 mod field;
 mod input;
 mod preview;
@@ -11,6 +12,7 @@ mod view;
 
 pub use check::check;
 pub use clipboard::{Clipboard, ClipboardReply, is_remote, send_to_terminal};
+pub use dialog::{DialogRequest, Part, Show, start_dialog};
 pub use field::Field;
 pub use input::{Event, Input, start as start_input};
 pub use preview::{Look, PageRequest, Sheet, start_preview};

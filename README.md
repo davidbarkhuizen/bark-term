@@ -61,7 +61,8 @@ It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux,
 | `Alt+F`, `Alt+R` | Find, replace in the whole project |
 | `F6` | Show or hide the project tree |
 | `F8` | Show or hide the Markdown preview |
-| `F9` | Move between the text, the tree, the preview and the search results |
+| `F9` | Move between the text, the tree, the preview or the messages of a dialog, and the search results |
+| `F4` | New dialog with a language model |
 
 Holding `Shift` while using the mouse gives you the terminal's own selection.
 
@@ -78,6 +79,32 @@ Project search covers the files that Git would track, and uses the unsaved text 
 Images, diagrams, mathematics and HTML blocks appear as labels such as `[image: A cat (cat.png)]`.
 
 Right-click in the text for a menu with Cut, Copy, Paste and Select All, as far as they apply. Over SSH, brk-edit cannot see the clipboard of your own computer: use `Shift` and a right-click for the terminal's menu.
+
+## Dialogs with a language model
+
+`F4` opens a tab for a dialog with a model on DeepSeek or on your own [Ollama](https://ollama.com) server. Write in the box at the bottom. `Enter` sends, `Alt+Enter` adds a line, and `Esc` stops a reply. A question that was stopped or failed comes back to the box, and is not part of what is sent next.
+
+The row at the top names the server and the model. It says `remote` if messages leave your network, and `remote?` if that is not known. Only what you write in dialogs is sent. Dialogs are not kept yet: they are gone when you close the tab.
+
+Settings are in `~/.config/brk-edit/llm.toml`. Without that file, new dialogs use DeepSeek.
+
+```toml
+server = "ollama"      # or "deepseek"
+
+[ollama]
+address = "http://localhost:11434"
+model = "qwen3.6:35b-a3b"
+think = "off"          # or "on", or a level that the model has
+# num-ctx = 32768      # the size of the context, in tokens
+
+[deepseek]
+model = "deepseek-flash"
+think = "high"         # or "off", "low", "max"
+```
+
+The key for DeepSeek comes from the variable `DEEPSEEK_API_KEY`, or from the file `~/.config/brk-edit/deepseek.key`, which only you may be able to read (`chmod 600`).
+
+`brk-edit --ask ollama` or `--ask deepseek` asks each line that you type, without the editor.
 
 ## Settings
 

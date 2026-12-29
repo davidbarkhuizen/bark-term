@@ -47,6 +47,10 @@ pub enum Command {
     Reload,
     EditAnyway,
     Recover,
+    NewDialog,
+    SendMessage,
+    AddLine,
+    StopReply,
     CloseTab,
     Quit,
     Undo,
@@ -108,6 +112,7 @@ impl Command {
                 | Self::Cut
                 | Self::Paste
                 | Self::Newline
+                | Self::AddLine
                 | Self::Indent
                 | Self::Outdent
                 | Self::DeleteLeft
@@ -139,6 +144,23 @@ impl Command {
 }
 
 impl Command {
+    /// Means nothing for the message in a dialog.
+    pub fn needs_file(self) -> bool {
+        matches!(
+            self,
+            Self::Save
+                | Self::SaveAs
+                | Self::Reload
+                | Self::EditAnyway
+                | Self::Find
+                | Self::Replace
+                | Self::FindNext
+                | Self::FindPrevious
+                | Self::ReplaceAll
+                | Self::TogglePreview
+        )
+    }
+
     /// Shows or uses the text of the document.
     pub fn needs_text(self) -> bool {
         self.is_for_text()
@@ -276,6 +298,15 @@ pub const COMMANDS: &[Entry] = &[
         &["f8"],
     ),
     entry(C::NextPanel, "next-panel", "Move to Next Panel", &["f9"]),
+    entry(C::NewDialog, "new-llm-dialog", "New LLM Dialog", &["f4"]),
+    entry(C::SendMessage, "send-message", "Send Message", &[]),
+    entry(
+        C::AddLine,
+        "add-line",
+        "Add Line to Message",
+        &["alt+enter"],
+    ),
+    entry(C::StopReply, "stop-reply", "Stop Reply", &[]),
     entry(
         C::ToggleTree,
         "toggle-tree",

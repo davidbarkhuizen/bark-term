@@ -34,23 +34,23 @@ pub struct Sheet {
     /// The version of the text that it shows.
     pub version: u64,
     pub width: u16,
-    rows: Vec<Row>,
+    pub(crate) rows: Vec<Row>,
     /// The addresses that links go to.
     pub links: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default)]
-struct Row {
+pub(crate) struct Row {
     /// The line of the source that it comes from.
-    line: usize,
-    pieces: Vec<Piece>,
+    pub line: usize,
+    pub pieces: Vec<Piece>,
 }
 
 #[derive(Clone, Debug)]
-struct Piece {
-    text: String,
+pub(crate) struct Piece {
+    pub text: String,
     style: Style,
-    link: Option<usize>,
+    pub link: Option<usize>,
 }
 
 /// Starts a thread that lays out the latest request. It ends when the sender
@@ -382,7 +382,7 @@ struct Cell {
 }
 
 /// Breaks text into rows, between words where possible.
-fn wrap(text: &Text, width: usize, base: Style, theme: &Theme) -> Vec<Vec<Piece>> {
+pub(crate) fn wrap(text: &Text, width: usize, base: Style, theme: &Theme) -> Vec<Vec<Piece>> {
     let width = width.max(1);
     let mut rows = Vec::new();
     let mut row: Vec<Cell> = Vec::new();

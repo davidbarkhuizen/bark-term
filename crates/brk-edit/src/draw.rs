@@ -12,7 +12,7 @@ use brk_edit_project::LineMatch;
 use brk_edit_project::tree::Kind;
 use brk_edit_tui::ratatui::style::Modifier;
 
-use crate::app::{Focus, Results, Row, Tree, split};
+use crate::app::{Dialog, Focus, Page, Results, Row, Tree, split};
 use crate::document::Document;
 use crate::prompt::{FindBar, Menu, Prompt};
 
@@ -118,9 +118,22 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
     let document = &mut scene.documents[scene.current];
     places.text = text;
     let focused = scene.focus == Focus::Preview;
-    let (source, beside) = match document.preview {
-        Some(_) => split(text, focused),
-        None => (Some(text), None),
+    let (source, beside) = if let Some(dialog) = &document.dialog {
+        let limit = Dialog::most_rows(text);
+        let rows = (document.view).rows_needed(&document.buffer, text.width, limit);
+        let [header, messages, line, message] = Dialog::places(text, rows);
+        if !header.is_empty() {
+            fill(screen, header, &dialog.header(), theme.bar);
+        }
+        let style = if focused { theme.text } else { theme.dim };
+        if !line.is_empty() {
+            screen.set_string(line.x, line.y, "─".repeat(line.width.into()), style);
+        }
+        (Some(message), Some(messages))
+    } else if document.preview.is_some() {
+        split(text, focused)
+    } else {
+        (Some(text), None)
     };
     let text = source.unwrap_or(text);
     document
@@ -154,13 +167,17 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
                 area.x += 2;
                 area.width -= 2;
             }
-            preview.area = area;
-            preview.keep_inside();
-            let chosen = preview.link.filter(|_| focused);
-            preview.sheet.draw(screen, area, preview.top, chosen, theme);
             places.preview = Some(area);
-            link = preview.address().filter(|_| focused).map(printable);
+            preview.page.area = area;
+            preview.page.keep_inside();
+            link = draw_page(screen, &preview.page, focused, theme);
         }
+    }
+    if let (Some(dialog), Some(area)) = (&mut document.dialog, beside) {
+        places.preview = Some(area);
+        dialog.page.area = area;
+        dialog.follow();
+        link = draw_page(screen, &dialog.page, focused, theme);
     }
     let above = Rect {
         y: area.y + 1.min(area.height),
@@ -202,6 +219,13 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         frame.set_cursor_position(at);
     }
     places
+}
+
+/// Returns the address of the chosen link.
+fn draw_page(screen: &mut Screen, page: &Page, focused: bool, theme: &Theme) -> Option<String> {
+    let chosen = page.link.filter(|_| focused);
+    page.sheet.draw(screen, page.area, page.top, chosen, theme);
+    page.address().filter(|_| focused).map(printable)
 }
 
 /// Draws a box with its corner just below the click, or as near as it fits.

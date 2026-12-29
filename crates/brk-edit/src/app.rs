@@ -1,5 +1,6 @@
 //! The running editor: turns input and finished background work into changes.
 
+mod dialog;
 mod find;
 mod menu;
 mod preview;
@@ -36,8 +37,9 @@ use crate::document::Document;
 use crate::draw::{Places, Scene, draw};
 use crate::prompt::{Action, FindBar, Item, List, PathField, Prompt, parse_line};
 use crate::themes;
+pub use dialog::Dialog;
 use find::{Edits, Find, Key as FindKey};
-pub use preview::{Preview, split};
+pub use preview::{Page, Preview, split};
 pub use project::{Results, Row};
 pub use tree::Tree;
 
@@ -67,6 +69,7 @@ pub enum Message {
     Edits(Edits),
     Search(u64, SearchEvent),
     Preview(Id, Sheet),
+    Dialog(Id, dialog::Update),
     /// An address that could not be opened.
     NoBrowser(String),
 }
@@ -288,6 +291,7 @@ impl App {
             session.0.draw(|frame| self.draw(frame))?;
             self.ask_for_colours();
             self.ask_for_preview();
+            self.ask_for_dialog();
             // Waits without using the processor, then handles all that is ready.
             if let Some(first) = self.next(messages)? {
                 self.handle(first);
@@ -315,7 +319,7 @@ impl App {
 
     pub fn draw(&mut self, frame: &mut Frame) {
         for document in &mut self.documents {
-            document.view.wrap = self.settings.soft_wrap;
+            document.view.wrap = self.settings.soft_wrap || document.dialog.is_some();
             document.view.tab = self.settings.tab_width;
         }
         let (width, height) = SMALLEST;
@@ -370,7 +374,16 @@ impl App {
             .flatten();
         let tree = self.tree.as_ref().and_then(Tree::due);
         let scroll = self.tree.as_ref().and_then(Tree::scroll_due);
-        let others = [paste, tree, scroll, self.settings_due, self.theme_due];
+        let dialog = self.documents[self.current].dialog.as_ref();
+        let dialog = dialog.and_then(|dialog| dialog.due());
+        let others = [
+            paste,
+            tree,
+            scroll,
+            self.settings_due,
+            self.theme_due,
+            dialog,
+        ];
         documents.chain(others.into_iter().flatten()).min()
     }
 
@@ -596,6 +609,7 @@ impl App {
             Message::Done(done) => self.done(done),
             Message::Found(key, ranges) => self.found(key, ranges),
             Message::Preview(id, sheet) => self.previewed(id, sheet),
+            Message::Dialog(id, update) => self.dialog_update(id, update),
             Message::NoBrowser(address) => {
                 self.notice = format!("no browser here for {}", printable(&address));
             }
@@ -614,7 +628,7 @@ impl App {
         }
         self.refresh_matches();
         self.open_next();
-        if self.focus == Focus::Preview && self.document().preview.is_none() {
+        if self.focus == Focus::Preview && self.document().page().is_none() {
             self.focus = Focus::Editor;
         }
         if self.prompt.is_some() {
@@ -1206,11 +1220,18 @@ impl App {
                 return;
             }
             self.current = index;
+            let id = self.documents[index].id;
+            if self.documents[index].dialog.is_some() {
+                self.prompt = Some(Prompt::Choice {
+                    question: "The message was not sent.".into(),
+                    options: vec![('d', "Discard it", Action::Discard(id))],
+                });
+                return;
+            }
             if save_all {
                 self.save(index);
                 return;
             }
-            let id = self.documents[index].id;
             let mut options = vec![
                 ('s', "Save", Action::Save(id)),
                 ('d', "Discard changes", Action::Discard(id)),
@@ -1304,6 +1325,9 @@ impl App {
         }
         let document = self.document();
         document.notice_edits(Instant::now());
+        if let Some(dialog) = &mut document.dialog {
+            dialog.scrolled();
+        }
     }
 
     fn mouse(&mut self, mouse: MouseEvent) {
@@ -1418,12 +1442,12 @@ impl App {
             && area.contains(at)
             && !self.dragging
         {
-            match (mouse.kind, &mut self.document().preview) {
+            match (mouse.kind, self.document().page()) {
                 (MouseEventKind::Down(MouseButton::Left), _) => {
                     self.click_in_preview(mouse.column, mouse.row);
                 }
-                (MouseEventKind::ScrollUp, Some(preview)) => preview.scroll(-WHEEL),
-                (MouseEventKind::ScrollDown, Some(preview)) => preview.scroll(WHEEL),
+                (MouseEventKind::ScrollUp, Some(page)) => page.scroll(-WHEEL),
+                (MouseEventKind::ScrollDown, Some(page)) => page.scroll(WHEEL),
                 _ => {}
             }
             return true;
@@ -1472,7 +1496,7 @@ impl App {
     fn next_panel(&mut self) {
         let tree = self.tree.as_ref().is_some_and(|tree| tree.visible);
         let results = self.results.is_some();
-        let preview = self.document().preview.is_some();
+        let preview = self.document().page().is_some();
         self.focus = match self.focus {
             Focus::Editor if tree => Focus::Tree,
             Focus::Editor | Focus::Tree if preview => Focus::Preview,
@@ -1484,6 +1508,10 @@ impl App {
     /// A key was pressed outside the text.
     fn panel_key(&mut self, command: Option<Command>, typed: Option<char>) {
         let used = match (self.focus, command) {
+            (Focus::Preview, Some(Command::Cancel)) if self.is_replying() => {
+                self.stop_reply();
+                true
+            }
             (_, Some(Command::Cancel)) => {
                 self.focus = Focus::Editor;
                 true
@@ -1551,8 +1579,19 @@ impl App {
         if self.focus == Focus::Preview && command.needs_text() {
             self.focus = Focus::Editor;
         }
+        let in_dialog = self.document().dialog.is_some();
+        if in_dialog && command.needs_file() {
+            self.notice = format!("{} does nothing in an LLM dialog", command.title());
+            return;
+        }
         let current = self.current;
         match command {
+            Command::NewDialog => self.new_dialog(),
+            Command::SendMessage => self.send_message(),
+            Command::Newline if in_dialog => self.send_message(),
+            Command::AddLine => self.add_line(),
+            Command::StopReply => self.stop_reply(),
+            Command::Cancel if self.is_replying() => self.stop_reply(),
             Command::New => {
                 self.add_untitled(Rope::new());
                 self.focus = Focus::Editor;
@@ -1575,7 +1614,8 @@ impl App {
                 }
             }
             Command::SaveAll => {
-                let modified = self.documents.iter().filter(|d| d.modified());
+                let files = self.documents.iter().filter(|d| d.dialog.is_none());
+                let modified = files.filter(|d| d.modified());
                 let modified = modified.map(|d| d.id).collect();
                 self.start_flow(modified, true, Then::Nothing);
             }

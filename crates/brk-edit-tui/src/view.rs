@@ -30,6 +30,8 @@ pub struct View {
     pub wrap: bool,
     pub tab: usize,
     numbers: bool,
+    /// Whether the last column is for the scroll bar.
+    bar: bool,
 }
 
 /// One row of text on screen, in characters.
@@ -51,6 +53,7 @@ impl Default for View {
             wrap: false,
             tab: 4,
             numbers: true,
+            bar: true,
         }
     }
 }
@@ -60,8 +63,25 @@ impl View {
     pub fn single_line() -> Self {
         Self {
             numbers: false,
+            bar: false,
             ..Self::default()
         }
+    }
+
+    /// A view without line numbers.
+    pub fn message() -> Self {
+        Self {
+            numbers: false,
+            ..Self::default()
+        }
+    }
+
+    /// How many rows all the text needs, counted up to a limit.
+    pub fn rows_needed(&mut self, buffer: &Buffer, width: u16, limit: usize) -> usize {
+        self.text.width = width.saturating_sub(self.bar.into());
+        let first = Some(self.row_at(buffer, 0));
+        let rows = std::iter::successors(first, |&row| self.next(buffer, row));
+        rows.take(limit).count()
     }
 
     pub fn height(&self) -> usize {
@@ -84,8 +104,7 @@ impl View {
         self.area = area;
         self.text = Rect {
             x: area.x + gutter,
-            // The last column of a document is for the scroll bar.
-            width: (area.width - gutter).saturating_sub(self.numbers.into()),
+            width: (area.width - gutter).saturating_sub(self.bar.into()),
             ..area
         };
         let rope = buffer.rope();

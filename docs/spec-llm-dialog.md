@@ -48,7 +48,7 @@ KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse a
 
 ```
  brk-edit >  app.rs  dialog: Why does this lock?
- deepseek (remote)  deepseek-flash  think: high   context 12k of 1M     <- header
+ DeepSeek (remote)  12k of 1M  deepseek-flash  think: high              <- header
  You
    Why does this lock?
    [attached: src/app.rs, lines 10-42]
@@ -60,10 +60,10 @@ KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse a
  dialog  1:24
 ```
 
-- **Header.** One row. While waiting it shows what is happening and for how long: `loading the model 0:42`, `reading the messages 0:12`, `thinking 0:08`, `replying`.
+- **Header.** One row, with what matters most first, as a narrow window cuts off the end. While waiting it shows what is happening and for how long: `loading the model 0:42`, `reading the messages 0:12`, `thinking 0:08`, `replying`.
 - **Messages.** The user's own are shown exactly as written, not as Markdown, so that pasted code stays as it is. Replies are shown as Markdown. Each message is laid out by itself: a code block that is never closed then cannot swallow the messages after it, and new text means laying out one message, not the whole dialog.
 - **Thinking** is shown while it arrives. Once the answer begins, one row gives its length. The text stays in the dialog's file.
-- **Scrolling.** The messages stay at the end while a reply arrives, unless the user has scrolled up.
+- **Scrolling.** The messages stay at the end while a reply arrives, unless the user has scrolled up. Scrolling to the end takes them along again.
 - **Message box.** At least 3 rows, and as many as the text needs up to a third of the tab.
 - **Keys.** `F9` takes the messages as one more stop after the box, where the preview is in other tabs. There, the movement keys scroll, and `Tab` and `Enter` choose and open links, as in the preview. `Esc` in a dialog does the first that applies: close a prompt, stop the reply, return to the box, return to one cursor. Today `Esc` in a panel returns to the editor before anything else, so stopping must be tried first.
 - **Title.** The first words of the first message.
@@ -75,9 +75,9 @@ KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse a
 |---|---|---|
 | New LLM Dialog | `F4` | |
 | Open LLM Dialog | | Lists the dialogs of the current project first, newest first, with their age |
-| Send Message | `Enter` in the box | |
+| Send Message | `Enter` in the box | No key of its own |
 | Add Line to Message | `Alt+Enter` | Only in the box |
-| Stop Reply | `Esc` | |
+| Stop Reply | `Esc` | No key of its own: Return to One Cursor does this first |
 | Change LLM Server, Change LLM Model, Change LLM Thinking | | For this dialog |
 | Attach Selection or File | | From the tab that was in front before the dialog |
 | Copy Reply, Open Reply in a Tab | | The last one |
@@ -99,8 +99,8 @@ Terminals do not tell `Shift+Enter` from `Enter`, so it cannot be used. PR 2 che
 | `brk-edit-llm` (new crate) | Servers, requests, streams, errors, and the file format of a dialog. Knows nothing about the interface |
 | `brk-edit/src/app/dialog.rs` (new) | The tab: state, commands, keys and mouse |
 | `brk-edit/src/document.rs` | `dialog: Option<Dialog>`, beside `preview`. The document's own buffer is the message box |
-| `brk-edit-tui/src/dialog.rs` (new) | Draws the messages, one `Sheet` each |
-| `config.rs` | Reads `llm.toml` |
+| `brk-edit-tui/src/dialog.rs` (new) | Lays out the messages on a worker thread, each by itself, and joins them into one `Sheet`. The page around it, with its scrolling and links, is that of the preview |
+| `brk-edit/src/llm.rs` (new) | Reads `llm.toml` and the key |
 
 Keeping the dialog inside `Document` leaves alone the code that needs only a buffer and a view, and all that passes over tabs without a path: watching, project search, and renames in the tree. The alternative, an enumeration of kinds of tab, is cleaner but touches some 80 places. These need a case for dialogs:
 
@@ -141,7 +141,7 @@ impl Stop { pub fn stop(&self); }
 
 `Server` is an enumeration with two kinds, not a trait: there are two, and both are ours. The kinds differ in how a request is written, how a line of the stream is read, and what happens in the silence. All else is shared.
 
-Events carry the dialog's id and the number of the request, so that late ones are dropped (architecture rule 4). Text that arrives faster than the screen is drawn is joined up by the loop, which already handles all waiting messages before drawing. The message that is arriving is laid out on a worker thread, as the preview is, and only the latest state counts. The time in the header needs a deadline each second in `App::deadline`, or the loop would sleep until the next message.
+Events carry the dialog's id, so that those for a closed one are dropped (architecture rule 4). A dialog has one request at a time, and each ends with one last event, so requests need no number. Text that arrives faster than the screen is drawn is joined up by the loop, which already handles all waiting messages before drawing. The message that is arriving is laid out on a worker thread, as the preview is, and only the latest state counts. The time in the header needs a deadline each second in `App::deadline`, or the loop would sleep until the next message.
 
 Each request has an `Agent` of its own, as shutting one down is final.
 
@@ -231,7 +231,7 @@ model = ""
 
 - A change made in the header is for that dialog only. The file sets what new dialogs start with.
 - The file is read again when a dialog is opened or started, not watched.
-- An error in it is reported as for `settings.toml`, and stops new messages, not the editor.
+- An error in it is shown in the header, and stops new messages, not the editor. The next try to send reads the file again.
 
 **The key** is read from the environment variable `DEEPSEEK_API_KEY` or, failing that, from the file `~/.config/brk-edit/deepseek.key`. It is not a setting, as people publish their settings. If other users can read the key file, brk-edit refuses it and says how to fix it. If there is no key, the message says both ways to give one.
 
@@ -301,7 +301,7 @@ One pull request at a time, each merged before the next begins, as in [the last 
 |---|---|---|
 | 1 | The crate: both servers, streams, stopping, errors, with the fake server; `llm.toml`, the key, and `--ask` | The tests of section 10 for the crate pass; both real servers answer and stop; the size is measured |
 | 2 | The tab: box, messages, sending, stopping, closing and quitting, and a header with the server, the model and `remote` | A dialog of several messages works with both |
-| 3 | The rest of the header, and changing server, model and thinking | LLM-5 and LLM-6 |
+| 3 | The rest of the header, changing server, model and thinking, and Open LLM Settings, which makes `llm.toml` | LLM-5 and LLM-6 |
 | 4 | Keeping, opening and clearing dialogs | LLM-7 and LLM-8 |
 | 5 | Attaching, copying, opening a reply in a tab | LLM-9 and LLM-10 |
 
