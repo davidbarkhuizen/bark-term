@@ -14,7 +14,7 @@ use brk_edit_tui::ratatui::layout::Rect;
 use brk_edit_tui::{PageRequest, Sheet, Theme, is_remote, printable, start_preview};
 
 use super::{App, Focus, Message};
-use crate::command::{Command, Movement, page};
+use crate::command::{self, Command, Movement};
 use crate::disk::Id;
 
 /// Larger texts have no preview.
@@ -27,22 +27,35 @@ pub struct Preview {
     worker: Sender<PageRequest>,
     /// The version, width, tab width and colours last asked for.
     asked: Option<(u64, u16, usize, Theme)>,
+    pub page: Page,
+    /// The line of the source that it last scrolled to.
+    at: Option<usize>,
+}
+
+/// Rows of text with links, of which some are on screen.
+#[derive(Default)]
+pub struct Page {
     pub sheet: Sheet,
     pub top: usize,
     pub area: Rect,
     /// The link that `Enter` follows.
     pub link: Option<usize>,
-    /// The line of the source that it last scrolled to.
-    at: Option<usize>,
 }
 
 impl Preview {
     /// Scrolls along with the source.
     pub fn follow(&mut self, line: usize) {
-        if self.at != Some(line) && self.sheet.width > 0 {
+        if self.at != Some(line) && self.page.sheet.width > 0 {
             self.at = Some(line);
-            self.top = self.sheet.row_of(line);
+            self.page.top = self.page.sheet.row_of(line);
         }
+    }
+}
+
+impl Page {
+    pub fn show(&mut self, sheet: Sheet) {
+        self.sheet = sheet;
+        self.link = self.link.filter(|l| *l < self.sheet.links.len());
     }
 
     pub fn scroll(&mut self, rows: isize) {
@@ -50,11 +63,18 @@ impl Preview {
         self.keep_inside();
     }
 
+    fn last_top(&self) -> usize {
+        let height = usize::from(self.area.height);
+        self.sheet.height().saturating_sub(height)
+    }
+
     /// The last rows stay at the bottom.
     pub fn keep_inside(&mut self) {
-        let height = usize::from(self.area.height);
-        let last = self.sheet.height().saturating_sub(height);
-        self.top = self.top.min(last);
+        self.top = self.top.min(self.last_top());
+    }
+
+    pub fn is_at_end(&self) -> bool {
+        self.top >= self.last_top()
     }
 
     pub fn address(&self) -> Option<&str> {
@@ -104,10 +124,7 @@ impl App {
             self.document().preview = Some(Preview {
                 worker,
                 asked: None,
-                sheet: Sheet::default(),
-                top: 0,
-                area: Rect::ZERO,
-                link: None,
+                page: Page::default(),
                 at: None,
             });
         }
@@ -123,8 +140,9 @@ impl App {
         let Some(preview) = &mut document.preview else {
             return;
         };
-        let wanted = (document.buffer.version(), preview.area.width, tab, theme);
-        if preview.area.width == 0 || preview.asked == Some(wanted) {
+        let width = preview.page.area.width;
+        let wanted = (document.buffer.version(), width, tab, theme);
+        if width == 0 || preview.asked == Some(wanted) {
             return;
         }
         let rope = document.buffer.rope().clone();
@@ -152,41 +170,40 @@ impl App {
     pub(super) fn previewed(&mut self, id: Id, sheet: Sheet) {
         let Some(index) = self.index(id) else { return };
         if let Some(preview) = &mut self.documents[index].preview
-            && sheet.version >= preview.sheet.version
+            && sheet.version >= preview.page.sheet.version
         {
-            if sheet.width != preview.sheet.width {
+            if sheet.width != preview.page.sheet.width {
                 preview.at = None;
             }
-            preview.sheet = sheet;
-            preview.link = preview.link.filter(|l| *l < preview.sheet.links.len());
+            preview.page.show(sheet);
         }
     }
 
     pub(super) fn preview_key(&mut self, command: Command) -> bool {
-        let Some(preview) = &mut self.document().preview else {
+        let Some(page) = self.document().page() else {
             return false;
         };
-        let height = usize::from(preview.area.height);
-        let page = page(height) as isize;
+        let height = usize::from(page.area.height);
+        let far = command::page(height) as isize;
         match command {
             Command::Move(movement) => match movement {
-                Movement::Up => preview.scroll(-1),
-                Movement::Down => preview.scroll(1),
-                Movement::PageUp => preview.scroll(-page),
-                Movement::PageDown => preview.scroll(page),
-                Movement::Step(Motion::LineStart | Motion::FileStart) => preview.top = 0,
-                Movement::Step(Motion::LineEnd | Motion::FileEnd) => preview.scroll(isize::MAX),
+                Movement::Up => page.scroll(-1),
+                Movement::Down => page.scroll(1),
+                Movement::PageUp => page.scroll(-far),
+                Movement::PageDown => page.scroll(far),
+                Movement::Step(Motion::LineStart | Motion::FileStart) => page.top = 0,
+                Movement::Step(Motion::LineEnd | Motion::FileEnd) => page.scroll(isize::MAX),
                 Movement::Step(_) => {}
             },
             Command::Indent | Command::Outdent => {
                 let back = command == Command::Outdent;
-                let (sheet, top) = (&preview.sheet, preview.top);
-                if let Some(link) = sheet.next_link(preview.link, back, top, height) {
-                    preview.link = Some(link);
+                let (sheet, top) = (&page.sheet, page.top);
+                if let Some(link) = sheet.next_link(page.link, back, top, height) {
+                    page.link = Some(link);
                     let row = sheet.row_of_link(link).unwrap_or(top);
                     if !(top..top + height).contains(&row) {
-                        preview.top = row.saturating_sub(height / 2);
-                        preview.keep_inside();
+                        page.top = row.saturating_sub(height / 2);
+                        page.keep_inside();
                     }
                 }
             }
@@ -198,28 +215,34 @@ impl App {
 
     pub(super) fn click_in_preview(&mut self, x: u16, y: u16) {
         self.focus = Focus::Preview;
-        if let Some(preview) = &mut self.document().preview {
-            let row = preview.top + usize::from(y - preview.area.y);
-            let column = usize::from(x - preview.area.x);
-            if let Some(link) = preview.sheet.link_at(row, column) {
-                preview.link = Some(link);
+        if let Some(page) = self.document().page() {
+            let row = page.top + usize::from(y - page.area.y);
+            let column = usize::from(x - page.area.x);
+            if let Some(link) = page.sheet.link_at(row, column) {
+                page.link = Some(link);
                 self.follow_link();
             }
         }
     }
 
     fn follow_link(&mut self) {
-        let preview = self.document().preview.as_ref();
-        let Some(address) = preview.and_then(Preview::address).map(str::to_owned) else {
+        let page = self.document().page();
+        let Some(address) = page.and_then(|page| page.address().map(str::to_owned)) else {
             return;
         };
-        let folder = self.document().path.as_ref();
-        let folder = folder.and_then(|path| Some(path.parent()?.to_owned()));
+        let (folder, why) = if self.document().dialog.is_some() {
+            let root = self.tree.as_ref().map(|tree| tree.root.clone());
+            (root, "open a project to follow links to its files")
+        } else {
+            let path = self.document().path.as_ref();
+            let folder = path.and_then(|path| Some(path.parent()?.to_owned()));
+            (folder, "save this text to a file to follow its links")
+        };
         match target(&address) {
             Target::Web => self.browse(address),
             Target::File(path) => match folder {
                 Some(folder) => self.to_open.push_back(folder.join(path)),
-                None => self.notice = "save this text to a file to follow its links".into(),
+                None => self.notice = why.into(),
             },
             Target::Other => self.notice = format!("cannot open {}", printable(&address)),
         }

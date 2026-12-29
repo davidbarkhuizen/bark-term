@@ -1,3 +1,5 @@
+mod dialog;
+
 use super::*;
 use crate::prompt::Naming;
 use brk_edit_project::Details;
@@ -38,6 +40,7 @@ fn start_at(folder: &Path, open: &[&str]) -> Run {
     let setup = Setup {
         paths: open.iter().map(|name| path(name)).collect(),
         files: Files {
+            folder: Some(path("config")),
             settings: Some(path("config/settings.toml")),
             keys: Some(path("config/keys.toml")),
             themes: Some(path("config/themes")),
@@ -1283,7 +1286,9 @@ impl Run {
             let document = &self.app.documents[self.app.current];
             let version = document.buffer.version();
             let current = document.preview.as_ref().is_none_or(|p| {
-                p.area.width == 0 || (p.sheet.version, p.sheet.width) == (version, p.area.width)
+                let page = &p.page;
+                let shown = (page.sheet.version, page.sheet.width);
+                page.area.width == 0 || shown == (version, page.area.width)
             });
             if current {
                 terminal.draw(|frame| self.app.draw(frame)).unwrap();
@@ -2727,9 +2732,23 @@ fn a_preview_one_row_high_still_moves_by_a_page() {
     run.screen();
     run.app.ask_for_preview();
     run.until("preview", |app| {
-        app.documents[0].preview.as_ref().unwrap().sheet.height() > 0
+        app.documents[0]
+            .preview
+            .as_ref()
+            .unwrap()
+            .page
+            .sheet
+            .height()
+            > 0
     });
-    run.app.document().preview.as_mut().unwrap().area.height = 1;
+    run.app
+        .document()
+        .preview
+        .as_mut()
+        .unwrap()
+        .page
+        .area
+        .height = 1;
     run.app.preview_key(Command::Move(Movement::PageDown));
-    assert_eq!(run.app.document().preview.as_ref().unwrap().top, 1);
+    assert_eq!(run.app.document().preview.as_ref().unwrap().page.top, 1);
 }

@@ -23,6 +23,8 @@ const KEY_FILE: &str = "deepseek.key";
 /// refuse a file with a setting that they do not know.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
+    /// For new dialogs.
+    server: Kind,
     deepseek: Choice,
     ollama: Choice,
     address: String,
@@ -40,6 +42,7 @@ struct Choice {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            server: Kind::DeepSeek,
             deepseek: Choice {
                 model: "deepseek-flash".into(),
                 think: Some("high".into()),
@@ -61,6 +64,11 @@ impl Settings {
     fn parse(text: &str) -> Result<Self, String> {
         let mut settings = Self::default();
         for (section, values) in config::table(text)? {
+            if section == "server" {
+                let kind = values.as_str().and_then(kind);
+                settings.server = kind.ok_or("server must be \"ollama\" or \"deepseek\"")?;
+                continue;
+            }
             let Value::Table(values) = values else {
                 return Err(format!("there is no setting \"{section}\""));
             };
@@ -104,6 +112,71 @@ impl Settings {
                 read_key(env::var(KEY_VARIABLE).ok(), &folder.join(KEY_FILE)).map(Server::deepseek)
             }
         }
+    }
+}
+
+/// What a dialog starts with.
+#[derive(Clone)]
+pub struct Start {
+    pub server: Server,
+    pub model: String,
+    pub think: Option<String>,
+    context: Option<u32>,
+}
+
+impl Start {
+    pub fn request(&self, messages: Vec<Message>) -> Request {
+        Request {
+            server: self.server.clone(),
+            model: self.model.clone(),
+            think: self.think.clone(),
+            context: self.context,
+            messages,
+        }
+    }
+
+    /// Whether messages may leave the user's network, or none if the server
+    /// does not say. Waits for its answer.
+    pub fn is_remote(&self) -> Option<bool> {
+        if self.server.is_remote() {
+            return Some(true);
+        }
+        let latest = format!("{}:latest", self.model);
+        let models = models(&self.server).ok()?;
+        let mut models = models.iter();
+        let model = models.find(|model| model.name == self.model || model.name == latest);
+        model.map(|model| model.remote)
+    }
+}
+
+/// Reads what is needed to ask a server, or the one in the settings. Lists the
+/// models if none is set, which waits for the server.
+pub fn start(folder: &Path, kind: Option<Kind>) -> Result<Start, String> {
+    let settings = Settings::read(folder)?;
+    let kind = kind.unwrap_or(settings.server);
+    let server = settings.server(kind, folder)?;
+    let (choice, context) = match kind {
+        Kind::Ollama => (settings.ollama, settings.context),
+        Kind::DeepSeek => (settings.deepseek, None),
+    };
+    if choice.model.is_empty() {
+        let names: Vec<_> = models(&server)?.into_iter().map(|m| m.name).collect();
+        let names = names.join(", ");
+        return Err(format!("set the model in llm.toml, to one of: {names}"));
+    }
+    Ok(Start {
+        server,
+        model: choice.model,
+        think: choice.think,
+        context,
+    })
+}
+
+fn kind(name: &str) -> Option<Kind> {
+    match name {
+        "ollama" => Some(Kind::Ollama),
+        "deepseek" => Some(Kind::DeepSeek),
+        _ => None,
     }
 }
 
@@ -162,29 +235,16 @@ enum Next {
 /// Asks each line of the input, as one dialog. This tries a server without the
 /// editor.
 pub fn ask_each_line(server: &str) -> io::Result<()> {
-    let kind = match server {
-        "ollama" => Kind::Ollama,
-        "deepseek" => Kind::DeepSeek,
-        _ => return Err(io::Error::other("the server must be ollama or deepseek")),
-    };
+    let kind = kind(server);
+    let kind = kind.ok_or_else(|| io::Error::other("the server must be ollama or deepseek"))?;
     let folder = config::folder().ok_or_else(|| io::Error::other("HOME is not set"))?;
-    let settings = Settings::read(&folder).map_err(io::Error::other)?;
-    let server = settings.server(kind, &folder).map_err(io::Error::other)?;
-    let (choice, context) = match kind {
-        Kind::Ollama => (&settings.ollama, settings.context),
-        Kind::DeepSeek => (&settings.deepseek, None),
+    let start = start(&folder, Some(kind)).map_err(|e| io::Error::other(printable(&e)))?;
+    let remote = if start.server.is_remote() {
+        " (remote)"
+    } else {
+        ""
     };
-    if choice.model.is_empty() {
-        let models = models(&server).map_err(io::Error::other)?;
-        let names: Vec<_> = models.iter().map(|model| printable(&model.name)).collect();
-        return Err(io::Error::other(format!(
-            "set the model in {}, to one of: {}",
-            folder.join("llm.toml").display(),
-            names.join(", ")
-        )));
-    }
-    let remote = if server.is_remote() { " (remote)" } else { "" };
-    eprintln!("{server}{remote}, {}", printable(&choice.model));
+    eprintln!("{}{remote}, {}", start.server, printable(&start.model));
 
     let (send, next) = channel();
     let mut signals = Signals::new([SIGINT])?;
@@ -216,13 +276,7 @@ pub fn ask_each_line(server: &str) -> io::Result<()> {
                     from: From::User,
                     text,
                 });
-                let request = Request {
-                    server: server.clone(),
-                    model: choice.model.clone(),
-                    think: choice.think.clone(),
-                    context,
-                    messages: dialog.clone(),
-                };
+                let request = start.request(dialog.clone());
                 let events = send.clone();
                 running = Some(ask(request, move |event| {
                     events.send(Next::Reply(event)).is_ok()
@@ -331,9 +385,13 @@ mod tests {
         assert_eq!(settings.ollama, choice("y", "on"));
         assert_eq!(settings.address, "http://jebel.local:11434");
         assert_eq!(settings.context, Some(8192));
+        assert_eq!(settings.server, Kind::DeepSeek);
+        let settings = Settings::parse("server = 'ollama'").unwrap();
+        assert_eq!(settings.server, Kind::Ollama);
         for (text, expected) in [
             ("[ollama]\nx =", "line 2"),
             ("model = 'x'", "no setting \"model\""),
+            ("server = 'other'", "server must be"),
             ("[other]", "no section \"other\""),
             ("[deepseek]\naddress = 'http://x'", "no setting \"address\""),
             ("[deepseek]\nkey = 'x'", "no setting \"key\""),

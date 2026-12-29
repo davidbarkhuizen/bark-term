@@ -131,6 +131,13 @@ The scripts for tmux ran in a private tmux that was not shown in Ptyxis. The two
 
 Do these with `brk-edit --ask ollama` and `brk-edit --ask deepseek` in every pull request that touches `brk-edit-llm`. The list is in [the specification](spec-llm-dialog.md#10-tests).
 
+The tab, for both servers:
+
+1. Press `F4`, write two lines with `Alt+Enter` between them, and send with `Enter`. The reply streams, and the header counts the seconds.
+2. Stop a long reply with `Esc`. The question is in the box again.
+3. Move to the messages with `F9` or a click, and scroll up during a reply. They stay where they are.
+4. Press `Ctrl+Q` with an unsent message. It asks first.
+
 ### Results on 29 December 2026
 
 By script. Ollama 0.40.25 ran on another machine in the local network, with `qwen3.6:35b-a3b`. The model on DeepSeek was `deepseek-flash`.
@@ -148,3 +155,5 @@ By script. Ollama 0.40.25 ran on another machine in the local network, with `qwe
 **Charges.** About 79,000 tokens were received, which should cost 4.9 cents, and the balance fell by 5. Twelve of the replies were stopped after about a second. Written to the end, they would have cost some 5 cents more. The balance follows a minute or two late, and only in whole cents.
 
 **One failure without a known cause.** Of ten long replies from DeepSeek, one failed after 36 seconds. The script did not keep the message, and it did not happen again.
+
+**The tab.** By script in tmux: 1, 2 and 4 passed with both servers, and 3 with DeepSeek. Not done yet: all of it in Ptyxis, where `F4` and `Alt+Enter` need checking.

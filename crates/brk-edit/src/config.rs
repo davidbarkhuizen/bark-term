@@ -100,6 +100,8 @@ pub fn folder() -> Option<PathBuf> {
 /// Where the two files are, if the user has a home folder.
 #[derive(Clone, Default)]
 pub struct Files {
+    /// The folder of all of them, and of `llm.toml`.
+    pub folder: Option<PathBuf>,
     pub settings: Option<PathBuf>,
     pub keys: Option<PathBuf>,
     /// The folder of the user's own themes.
@@ -114,6 +116,7 @@ impl Files {
             settings: file("settings.toml"),
             keys: file("keys.toml"),
             themes: file("themes"),
+            folder: folder.clone(),
         }
     }
 }

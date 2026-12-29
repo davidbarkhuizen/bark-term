@@ -8,7 +8,7 @@ use brk_edit_project::{Contents, Details, Fingerprint};
 use brk_edit_syntax::{Highlights, Language, Request};
 use brk_edit_tui::{View, printable};
 
-use crate::app::Preview;
+use crate::app::{Dialog, Page, Preview};
 use crate::disk::Id;
 
 /// Unsaved text is copied this long after the last edit...
@@ -48,6 +48,8 @@ pub struct Document {
     pub indent: Indent,
 
     pub preview: Option<Preview>,
+    /// This is a dialog, and the text is the message being written.
+    pub dialog: Option<Box<Dialog>>,
     pub colours: Highlights,
     pub painter: Option<Sender<Request>>,
     /// The version and bytes that colours were last requested for.
@@ -87,6 +89,7 @@ impl Document {
             crlf: false,
             indent,
             preview: None,
+            dialog: None,
             colours: Highlights::default(),
             painter: None,
             asked: None,
@@ -99,16 +102,22 @@ impl Document {
     }
 
     pub fn modified(&self) -> bool {
+        if self.dialog.is_some() {
+            return self.buffer.rope().len_chars() > 0;
+        }
         self.gone || self.saved != Some(self.buffer.contents())
     }
 
     /// Whether opening a file may take this document's place.
     pub fn is_unused(&self) -> bool {
-        self.path.is_none() && self.buffer.version() == 0
+        self.path.is_none() && self.dialog.is_none() && self.buffer.version() == 0
     }
 
     /// Safe to show. May be the same as another document's.
     pub fn name(&self) -> String {
+        if let Some(dialog) = &self.dialog {
+            return dialog.title().to_owned();
+        }
         match &self.path {
             Some(path) => {
                 let name = path.file_name().unwrap_or(path.as_os_str());
@@ -116,6 +125,14 @@ impl Document {
             }
             None if self.number == 1 => "untitled".into(),
             None => format!("untitled {}", self.number),
+        }
+    }
+
+    /// The page of the preview or the dialog.
+    pub fn page(&mut self) -> Option<&mut Page> {
+        match &mut self.dialog {
+            Some(dialog) => Some(&mut dialog.page),
+            None => self.preview.as_mut().map(|preview| &mut preview.page),
         }
     }
 
@@ -288,6 +305,12 @@ impl Document {
         self.print = Fingerprint::Absent;
         self.gone = true;
         self.keep_soon(now);
+    }
+
+    /// The buffer is another one, whose versions begin again.
+    pub fn replaced(&mut self) {
+        self.noticed = u64::MAX;
+        self.copy_is_outdated();
     }
 
     pub fn copy_is_current(&mut self) {
