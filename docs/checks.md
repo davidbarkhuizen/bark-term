@@ -54,8 +54,12 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 | MD-1, MD-3 | `a_preview_beside_the_source_follows_edits`, `a_preview_in_a_narrow_window_replaces_the_source`, `a_preview_scrolls_with_the_source_and_by_itself` | |
 | MD-2, MD-5 | `the_page_looks_as_stored`, `styles`, `commonmark_examples`, `tabs_are_as_wide_as_the_setting_says` | |
 | MD-4 | `links_open_files_beside_the_document`, `web_links_open_in_the_browser_or_show_their_address` | 6 |
-| CONF-1, CONF-2 | `settings_and_keys_apply_when_saved`, `mistakes_are_explained` | |
+| CONF-1, CONF-2 | `settings_and_keys_apply_when_saved`, `mistakes_are_explained`, `a_settings_file_that_cannot_be_read_gives_a_message` | |
 | CONF-3 | `each_theme_colours_the_screen` | 3 |
+| CONF-4 | `the_settings_file_is_created_once`, `the_first_start_creates_settings_and_quitting_keeps_a_change` | |
+| CONF-5 | `a_command_changes_one_setting_in_the_file`, `changing_a_setting_changes_nothing_else`, `a_setting_that_cannot_be_kept_says_why`, `a_deleted_settings_file_returns_with_the_settings_in_use`, `quitting_does_not_wait_for_ever_for_a_setting` | |
+| CONF-8 | `lines_wrap_unless_the_settings_say_otherwise` | |
+| CONF-9 | `a_changed_settings_file_reaches_every_editor`, `a_read_from_before_a_change_does_not_undo_it` | |
 | KEY-1 | `everything_at_once`, `every_default_key_is_checked` | 7 |
 | KEY-2 | `names_and_default_keys_are_unique` | |
 | KEY-3 | `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs`, `the_mouse_uses_the_tree_and_the_results`, `the_move_command_asks_for_a_folder` | |
@@ -65,19 +69,19 @@ How each requirement in the [specification](spec-v0.1.md) is checked. `cargo tes
 
 ## Quality targets
 
-Measured on 27 December 2026 with `tools/measure.py`, on the reference machine described in [the M0 results](m0-results.md).
+Measured with `tools/measure.py`, the search on 27 December 2026 and the rest on 29 December with soft wrap on, on the reference machine described in [the M0 results](m0-results.md).
 
 | Measure | Target | Result |
 |---|---|---|
-| Start to an editable screen | 50 ms | 8 ms |
-| Key press to screen update, 95th percentile, 10 MB file | 16 ms | 1.7 ms |
-| Open a 10 MB file | 200 ms | 64 ms |
+| Start to an editable screen | 50 ms | 11 ms |
+| Key press to screen update, 95th percentile, 10 MB file | 16 ms | 2.2 ms |
+| Open a 10 MB file | 200 ms | 65 ms |
 | Memory with one small file | 50 MB | 7 MB |
-| Memory just after opening a 100 MB file | under 300 MB | 122 MB, with a peak of 222 MB |
-| Typing in a 10 MB line | exempt | 1.0 ms, 95th percentile |
+| Memory just after opening a 100 MB file | under 300 MB | 123 MB, with a peak of 223 MB |
+| Typing in a 10 MB line | exempt | 4.3 ms, 95th percentile |
 | Search a project of 10,000 files, 95 MB | 500 ms | about 30 ms |
 | Processor use when idle | about 0% | 0.0% |
-| Program size | 10 MB | 6.0 MB |
+| Program size | 10 MB | 6.1 MB |
 
 ## Checks by hand
 

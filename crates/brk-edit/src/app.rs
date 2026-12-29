@@ -3,6 +3,7 @@
 mod find;
 mod preview;
 mod project;
+mod settings;
 mod tree;
 
 use std::collections::{HashSet, VecDeque};
@@ -49,6 +50,9 @@ const UNEXPECTED: Duration = Duration::from_millis(500);
 
 /// How long to wait for the last recovery copies when the program must end.
 const LAST_COPIES: Duration = Duration::from_secs(10);
+
+/// How long quitting waits for a change to the settings file.
+const LAST_SETTING: Duration = Duration::from_secs(2);
 
 pub enum Message {
     Input(Input),
@@ -119,9 +123,16 @@ pub struct App {
     pub prompt: Option<Prompt>,
     pub notice: String,
     settings: Settings,
+    /// The settings file as it was last read or written.
+    settings_seen: Result<Option<String>, String>,
+    /// What it said when it was last valid.
+    settings_in_file: Settings,
+    /// When to read the settings file again.
+    settings_due: Option<Instant>,
+    /// Changes on their way to the settings file.
+    settings_changing: usize,
     keys: Keymap,
     files: Files,
-    wrap: bool,
     clipboard: Clipboard,
     sender: Sender<Message>,
     disk: Sender<Job>,
@@ -153,24 +164,28 @@ pub struct App {
 pub struct Setup {
     pub paths: Vec<PathBuf>,
     pub files: Files,
-    pub settings_text: Option<String>,
-    pub keys_text: Option<String>,
+    /// The text of each file, none if there is no file, or why it cannot be read.
+    pub settings_text: Result<Option<String>, String>,
+    pub keys_text: Result<Option<String>, String>,
     pub store: io::Result<Store>,
 }
 
 impl App {
     pub fn new(setup: Setup, clipboard: Clipboard, sender: Sender<Message>) -> Self {
         let mut notice = String::new();
-        let settings = setup.settings_text.map_or(Ok(Settings::default()), |text| {
-            config::parse_settings(&text)
+        let settings_seen = setup.settings_text;
+        let settings = settings_seen.clone().and_then(|text| {
+            let parse = |text: String| config::parse_settings(&text);
+            text.map_or(Ok(Settings::default()), parse)
         });
         let settings = settings.unwrap_or_else(|error| {
             notice = format!("default settings used: {error}");
             Settings::default()
         });
-        let keys = setup
-            .keys_text
-            .map_or(Ok(Keymap::default()), |text| config::parse_keys(&text));
+        let keys = setup.keys_text.and_then(|text| {
+            let parse = |text: String| config::parse_keys(&text);
+            text.map_or(Ok(Keymap::default()), parse)
+        });
         let keys = keys.unwrap_or_else(|error| {
             notice = format!("default keys used: {error}");
             Keymap::default()
@@ -197,8 +212,11 @@ impl App {
             current: 0,
             prompt: None,
             notice,
-            wrap: settings.soft_wrap,
+            settings_in_file: settings.clone(),
             settings,
+            settings_seen,
+            settings_due: None,
+            settings_changing: 0,
             keys,
             files: setup.files,
             clipboard,
@@ -226,6 +244,7 @@ impl App {
         };
         app.add_untitled(Rope::new());
         app.send(Job::FindCopies);
+        app.watch();
         app.open_next();
         app
     }
@@ -265,7 +284,7 @@ impl App {
 
     pub fn draw(&mut self, frame: &mut Frame) {
         for document in &mut self.documents {
-            document.view.wrap = self.wrap;
+            document.view.wrap = self.settings.soft_wrap;
             document.view.tab = self.settings.tab_width;
         }
         let (width, height) = SMALLEST;
@@ -296,7 +315,7 @@ impl App {
                 prompt: self.prompt.as_mut(),
                 notice: &notice,
                 request: &request,
-                theme: &self.settings.theme,
+                theme: &self.settings.colours(),
             },
         );
     }
@@ -320,7 +339,8 @@ impl App {
             .flatten();
         let tree = self.tree.as_ref().and_then(Tree::due);
         let scroll = self.tree.as_ref().and_then(Tree::scroll_due);
-        documents.chain(paste).chain(tree).chain(scroll).min()
+        let others = [paste, tree, scroll, self.settings_due];
+        documents.chain(others.into_iter().flatten()).min()
     }
 
     pub fn tick(&mut self, now: Instant) {
@@ -334,6 +354,7 @@ impl App {
             self.refresh_stale();
         }
         self.scroll_while_dragging(now);
+        self.read_settings(now);
         for i in 0..self.documents.len() {
             let document = &mut self.documents[i];
             document.notice_edits(now);
@@ -397,6 +418,11 @@ impl App {
             }
         }
         self.finish_keeping();
+        if self.settings_changing > 0 && !self.stopped {
+            let (done, finished) = channel();
+            self.send(Job::Finish(done));
+            let _ = finished.recv_timeout(LAST_SETTING);
+        }
         self.clipboard.close();
     }
 
@@ -457,7 +483,7 @@ impl App {
         let files = self.documents.iter().filter_map(|d| d.path.clone());
         let folders = self.tree.as_ref().map_or(HashSet::new(), Tree::folders);
         self.send(Job::Watch(Watched {
-            files: files.collect(),
+            files: files.chain(self.files.settings.clone()).collect(),
             folders,
         }));
     }
@@ -626,12 +652,22 @@ impl App {
                     self.replaced(Some(report));
                 }
             }
+            Done::Settings(read) => self.settings_read(read),
+            Done::SettingChanged { notice, result } => self.setting_changed(&notice, result),
             Done::Changed(paths) => {
                 let due = Some(Instant::now() + CHECK_AFTER);
                 for document in &mut self.documents {
                     if document.path.as_ref().is_some_and(|p| paths.contains(p)) {
                         document.check_due = due;
                     }
+                }
+                if self
+                    .files
+                    .settings
+                    .as_ref()
+                    .is_some_and(|p| paths.contains(p))
+                {
+                    self.settings_due = due;
                 }
             }
         }
@@ -652,7 +688,7 @@ impl App {
         self.last_id += 1;
         let request = self.last_id;
         let template = if Some(&path) == self.files.settings.as_ref() {
-            Some(config::SETTINGS_TEMPLATE.to_owned())
+            Some(self.settings.file())
         } else if Some(&path) == self.files.keys.as_ref() {
             Some(config::keys_template())
         } else {
@@ -898,7 +934,10 @@ impl App {
         document.gone = false;
         document.conflict = false;
         document.keep_soon(Instant::now());
-        self.notice = format!("{name} was reloaded");
+        // What changed there has its own message.
+        if !self.is_settings(path) {
+            self.notice = format!("{name} was reloaded");
+        }
     }
 
     // ---- saving ----
@@ -1037,17 +1076,16 @@ impl App {
     }
 
     fn apply_config(&mut self, index: usize, path: &Path) {
-        let is = |file: &Option<PathBuf>| {
-            let file = file.as_ref();
-            file.is_some_and(|f| f == path || f.canonicalize().is_ok_and(|f| f == path))
-        };
         let text = || self.documents[index].buffer.rope().to_string();
-        let result = if is(&self.files.settings) {
-            config::parse_settings(&text()).map(|settings| {
-                self.wrap = settings.soft_wrap;
-                self.settings = settings;
-            })
-        } else if is(&self.files.keys) {
+        let result = if self.is_settings(path) {
+            let text = text();
+            let result = config::parse_settings(&text).map(|settings| {
+                self.settings = settings.clone();
+                self.settings_in_file = settings;
+            });
+            self.settings_seen = Ok(Some(text));
+            result
+        } else if is_file(&self.files.keys, path) {
             config::parse_keys(&text()).map(|keys| self.keys = keys)
         } else {
             return;
@@ -1480,9 +1518,11 @@ impl App {
                 self.show((current + count - 1) % count);
             }
             Command::ToggleWrap => {
-                self.wrap = !self.wrap;
+                let wrap = !self.settings.soft_wrap;
+                self.settings.soft_wrap = wrap;
                 self.document().follow = true;
-                self.notice = format!("soft wrap {}", if self.wrap { "on" } else { "off" });
+                let notice = format!("soft wrap {}", if wrap { "on" } else { "off" });
+                self.change_setting("soft-wrap", wrap.to_string(), notice);
             }
             Command::Redraw => {
                 #[cfg(debug_assertions)]
@@ -1890,6 +1930,12 @@ fn home() -> Option<PathBuf> {
 }
 
 /// A typed path, where `~` may stand for the home folder.
+/// Whether a resolved path is this file, which may be a link.
+fn is_file(file: &Option<PathBuf>, path: &Path) -> bool {
+    let file = file.as_ref();
+    file.is_some_and(|f| f == path || f.canonicalize().is_ok_and(|f| f == path))
+}
+
 fn expand(text: &str) -> PathBuf {
     match (text.strip_prefix("~/"), home()) {
         (Some(rest), Some(home)) => home.join(rest),

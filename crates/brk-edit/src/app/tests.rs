@@ -9,7 +9,9 @@ use std::os::unix::fs::PermissionsExt;
 struct Run {
     app: App,
     messages: Receiver<Message>,
-    folder: tempfile::TempDir,
+    place: PathBuf,
+    /// Kept until the end of the test.
+    folder: Option<tempfile::TempDir>,
 }
 
 fn start(files: &[(&str, &str)], open: &[&str]) -> Run {
@@ -21,7 +23,15 @@ fn start(files: &[(&str, &str)], open: &[&str]) -> Run {
 }
 
 fn start_in(folder: tempfile::TempDir, open: &[&str]) -> Run {
-    let path = |name: &str| folder.path().join(name);
+    let mut run = start_at(folder.path(), open);
+    run.folder = Some(folder);
+    run
+}
+
+/// As at a real start, but without creating the settings file.
+fn start_at(folder: &Path, open: &[&str]) -> Run {
+    let folder = folder.canonicalize().unwrap();
+    let path = |name: &str| folder.join(name);
     let (sender, messages) = channel();
     let setup = Setup {
         paths: open.iter().map(|name| path(name)).collect(),
@@ -29,8 +39,8 @@ fn start_in(folder: tempfile::TempDir, open: &[&str]) -> Run {
             settings: Some(path("config/settings.toml")),
             keys: Some(path("config/keys.toml")),
         },
-        settings_text: None,
-        keys_text: None,
+        settings_text: config::read(&path("config/settings.toml")),
+        keys_text: Ok(None),
         store: Store::at(&path("state")),
     };
     let mut app = App::new(setup, Clipboard::internal(), sender);
@@ -39,7 +49,8 @@ fn start_in(folder: tempfile::TempDir, open: &[&str]) -> Run {
     let mut run = Run {
         app,
         messages,
-        folder,
+        place: folder,
+        folder: None,
     };
     run.until("start", |app| app.wait.is_none());
     run
@@ -88,7 +99,7 @@ impl Run {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.folder.path().canonicalize().unwrap().join(name)
+        self.place.join(name)
     }
 
     fn file(&self, name: &str) -> String {
@@ -417,7 +428,7 @@ fn abandon(run: &Run, path: Option<&str>, text: &str) {
 fn abandoned_copies_are_offered_when_their_file_opens() {
     let run = start(&[("a", "text")], &[]);
     abandon(&run, Some("a"), "better text");
-    let mut run = start_in(run.folder, &["a"]);
+    let mut run = start_in(run.folder.unwrap(), &["a"]);
     run.until("question", asks);
     assert_eq!(run.text(), "text");
     run.answer("r");
@@ -438,7 +449,7 @@ fn abandoned_copies_are_offered_when_their_file_opens() {
 fn untitled_copies_are_opened_from_the_list() {
     let run = start(&[], &[]);
     abandon(&run, None, "never saved");
-    let mut run = start_in(run.folder, &[]);
+    let mut run = start_in(run.folder.unwrap(), &[]);
     run.until("announcement", |app| app.notice.contains("1 recovery copy"));
     run.app.run_command(Command::Recover);
     run.press("enter");
@@ -461,11 +472,11 @@ fn settings_and_keys_apply_when_saved() {
     run.event(Event::Paste("theme = 'dark'\nsoft-wrap = true\n".into()));
     run.save();
     assert_eq!(run.app.notice, "saved and applied");
-    assert!(run.app.wrap && run.app.settings.theme == brk_edit_tui::Theme::DARK);
+    assert!(run.app.settings.soft_wrap && run.app.settings.theme == "dark");
     run.typed("!");
     run.press("ctrl+s");
     run.until("error", |app| app.notice.contains("not applied"));
-    assert_eq!(run.app.settings.theme, brk_edit_tui::Theme::DARK);
+    assert_eq!(run.app.settings.theme, "dark");
 
     run.app.run_command(Command::Keys);
     run.until("open", |app| app.documents.len() == 2);
@@ -1423,7 +1434,7 @@ fn long_lines_wrap_or_scroll_sideways() {
     let next = |screen: &[String]| screen.iter().position(|row| row.contains("next"));
     let (one, other) = (next(&wrapped).unwrap(), next(&single).unwrap());
     assert_eq!((one.min(other), one.max(other) > 2), (2, true));
-    run.app.wrap = false;
+    run.app.settings.soft_wrap = false;
     run.press("end");
     let screen = run.screen();
     assert!(
@@ -1463,7 +1474,7 @@ fn each_theme_colours_the_screen() {
     let mut run = start(&[("a.rs", "fn x() {}\n")], &["a.rs"]);
     let mut seen = HashSet::new();
     for name in ["terminal", "light", "dark"] {
-        run.app.settings.theme = brk_edit_tui::Theme::named(name).unwrap();
+        run.app.settings.theme = name.to_owned();
         let mut terminal = Terminal::new(TestBackend::new(40, 5)).unwrap();
         terminal.draw(|frame| run.app.draw(frame)).unwrap();
         seen.insert(format!(
@@ -1758,7 +1769,7 @@ fn a_folder_is_moved_with_the_tabs_inside_it() {
     run.press("enter");
     run.tree_shows(&["one", "  deep", "two"]);
     run.app
-        .open(run.folder.path().join("project/one/deep/a.txt"), false);
+        .open(run.place.join("project/one/deep/a.txt"), false);
     run.until("open", |app| app.documents[0].path.is_some());
     run.typed("unsaved ");
     run.drag(2, 5, 3);
@@ -1997,6 +2008,186 @@ fn moving_works_through_links() {
     run.notices("moved out to real");
     let link = fs::symlink_metadata(run.path("project/real/out")).unwrap();
     assert!(link.is_symlink() && run.path("outside/b.txt").exists());
+}
+
+// ---- the settings file ----
+
+const SETTINGS: &str = "config/settings.toml";
+
+fn with_settings(text: &str) -> Run {
+    let folder = tempfile::tempdir().unwrap();
+    fs::create_dir(folder.path().join("config")).unwrap();
+    fs::write(folder.path().join(SETTINGS), text).unwrap();
+    start_in(folder, &[])
+}
+
+impl Run {
+    fn toggle_wrap(&mut self) {
+        self.app.run_command(Command::ToggleWrap);
+    }
+
+    #[track_caller]
+    fn written(&mut self) {
+        self.until("written", |app| app.settings_changing == 0);
+    }
+
+    /// Reads the settings file as if its folder were not watched.
+    #[track_caller]
+    fn read_settings(&mut self) {
+        self.app.settings_due = None;
+        let read = config::read(&self.path(SETTINGS));
+        self.app.settings_read(read);
+    }
+}
+
+#[test]
+fn lines_wrap_unless_the_settings_say_otherwise() {
+    assert!(start(&[], &[]).app.settings.soft_wrap);
+    assert!(with_settings("tab-width = 2").app.settings.soft_wrap);
+    assert!(!with_settings("soft-wrap = false").app.settings.soft_wrap);
+}
+
+#[test]
+fn the_settings_file_is_created_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("new/settings.toml");
+    config::create_settings(&file);
+    let text = fs::read_to_string(&file).unwrap();
+    assert_eq!(config::parse_settings(&text), Ok(Settings::default()));
+    for text in ["", "not valid"] {
+        fs::write(&file, text).unwrap();
+        config::create_settings(&file);
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    }
+    // The disk that the link points to may only be missing for now.
+    let (link, target) = (folder.path().join("link"), folder.path().join("target"));
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    config::create_settings(&link);
+    assert!(!target.exists());
+}
+
+#[test]
+fn a_settings_file_that_cannot_be_read_gives_a_message() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::create_dir(folder.path().join("config")).unwrap();
+    fs::write(folder.path().join(SETTINGS), b"theme = 'dark' # \xff").unwrap();
+    let run = start_in(folder, &[]);
+    assert_eq!(run.app.notice, "default settings used: not valid UTF-8");
+}
+
+#[test]
+fn a_command_changes_one_setting_in_the_file() {
+    let mut run = with_settings("theme = 'dark' # mine\nsoft-wrap = true # why\n");
+    let mode = fs::Permissions::from_mode(0o600);
+    fs::set_permissions(run.path(SETTINGS), mode).unwrap();
+    run.app.run_command(Command::Settings);
+    run.until("open", |app| app.documents[0].path.is_some());
+    run.toggle_wrap();
+    run.written();
+    let text = "theme = 'dark' # mine\nsoft-wrap = false # why\n";
+    assert_eq!(run.file(SETTINGS), text);
+    let mode = fs::metadata(run.path(SETTINGS)).unwrap().permissions();
+    assert_eq!(mode.mode() & 0o777, 0o600);
+    // The tab follows, and leaves the message alone.
+    run.until("reload", |app| app.documents[0].buffer.rope() == text);
+    assert_eq!(run.app.notice, "soft wrap off");
+    assert!(!run.app.document().modified());
+}
+
+#[test]
+fn a_setting_that_cannot_be_kept_says_why() {
+    let mut run = with_settings("soft-wrap = true\ncolour = 1\n");
+    run.toggle_wrap();
+    run.written();
+    assert!(run.app.notice.contains("but not kept: there is no setting"));
+    assert_eq!(run.file(SETTINGS), "soft-wrap = true\ncolour = 1\n");
+
+    let mut run = with_settings("soft-wrap = true\n");
+    run.app.run_command(Command::Settings);
+    run.until("open", |app| app.documents[0].path.is_some());
+    run.typed("#");
+    run.toggle_wrap();
+    assert!(run.app.notice.contains("has unsaved changes"));
+    assert!(!run.app.settings.soft_wrap && run.app.settings_changing == 0);
+    // It stays in use until that setting changes in the file.
+    fs::write(
+        run.path(SETTINGS),
+        "# new\nsoft-wrap = true\ntab-width = 2\n",
+    )
+    .unwrap();
+    run.read_settings();
+    assert!(!run.app.settings.soft_wrap && run.app.settings.tab_width == 2);
+}
+
+#[test]
+fn a_deleted_settings_file_returns_with_the_settings_in_use() {
+    let mut run = with_settings("theme = 'dark'\ntab-width = 8\n");
+    fs::remove_file(run.path(SETTINGS)).unwrap();
+    run.read_settings();
+    run.toggle_wrap();
+    run.written();
+    let settings = config::parse_settings(&run.file(SETTINGS)).unwrap();
+    assert_eq!(settings, run.app.settings);
+    assert_eq!((settings.theme.as_str(), settings.tab_width), ("dark", 8));
+    assert!(!settings.soft_wrap);
+}
+
+#[test]
+fn a_read_from_before_a_change_does_not_undo_it() {
+    let mut run = with_settings("soft-wrap = true\ntab-width = 4\n");
+    fs::write(run.path(SETTINGS), "soft-wrap = true\ntab-width = 2\n").unwrap();
+    let early = config::read(&run.path(SETTINGS));
+    run.toggle_wrap();
+    run.app.settings_read(early);
+    assert!(!run.app.settings.soft_wrap);
+    run.written();
+    assert!(!run.app.settings.soft_wrap && run.app.settings.tab_width == 2);
+}
+
+#[test]
+fn a_changed_settings_file_reaches_every_editor() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::create_dir(folder.path().join("config")).unwrap();
+    fs::write(folder.path().join(SETTINGS), "").unwrap();
+    let mut one = start_at(folder.path(), &[]);
+    let mut two = start_at(folder.path(), &[]);
+    one.toggle_wrap();
+    two.until("wrap", |app| !app.settings.soft_wrap);
+    assert_eq!(two.app.notice, "settings applied from the file");
+    assert_eq!(one.app.notice, "soft wrap off");
+
+    // Both at once: each keeps the other's change.
+    two.app.notice = "NOT saved".into();
+    fs::write(one.path(SETTINGS), "soft-wrap = false\ntheme = 'dark'\n").unwrap();
+    one.toggle_wrap();
+    one.written();
+    two.until("both", |app| {
+        app.settings.soft_wrap && app.settings.theme == "dark"
+    });
+    assert_eq!(
+        (one.app.settings.clone(), &*two.app.notice),
+        (two.app.settings.clone(), "NOT saved")
+    );
+
+    fs::write(one.path(SETTINGS), "theme = 'pink'").unwrap();
+    two.until("error", |app| {
+        app.notice.starts_with("settings file not applied: theme")
+    });
+    assert_eq!(two.app.settings.theme, "dark");
+}
+
+#[test]
+fn quitting_does_not_wait_for_ever_for_a_setting() {
+    let mut run = with_settings("");
+    // A disk thread that never answers.
+    let (stuck, _jobs) = channel();
+    run.app.disk = stuck;
+    run.toggle_wrap();
+    run.press("ctrl+q");
+    assert!(run.app.quit);
+    let start = Instant::now();
+    run.app.close();
+    assert!(start.elapsed() < LAST_SETTING * 2);
 }
 
 // ---- small windows ----

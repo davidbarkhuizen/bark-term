@@ -242,6 +242,24 @@ fn edits_saves_resizes_and_quits() {
 }
 
 #[test]
+fn the_first_start_creates_settings_and_quitting_keeps_a_change() {
+    let folder = folder(&[]);
+    let file = folder.path().join("config/brk-edit/settings.toml");
+    let mut editor = Editor::start(folder.path(), &[]);
+    editor.shows("untitled");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("theme = \"terminal\"") && text.contains("soft-wrap = true"));
+    // The palette, the command and quitting, all at once.
+    editor.send(b"\x10soft wrap\r\x11");
+    assert!(editor.ends().success());
+    let changed = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        changed,
+        text.replace("soft-wrap = true", "soft-wrap = false")
+    );
+}
+
+#[test]
 fn signals_restore_the_terminal_and_keep_the_text() {
     for signal in [Signal::HUP, Signal::TERM, Signal::INT] {
         let folder = folder(&[("a.txt", "one\n")]);

@@ -17,6 +17,8 @@ use brk_edit_project::{
 use notify::event::ModifyKind;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
+use crate::config::{self, Settings};
+
 /// Identifies an open document, whatever its tab or path.
 pub type Id = u64;
 
@@ -57,6 +59,10 @@ pub enum Job {
     Watch(Watched),
     List(PathBuf),
     Tree(TreeJob),
+    ReadSettings(PathBuf),
+    /// Answers when everything before it is done.
+    Finish(Sender<()>),
+    ChangeSetting(Change),
     Replace {
         number: u64,
         files: Vec<Replace>,
@@ -69,6 +75,17 @@ pub enum Job {
 pub struct Watched {
     pub files: HashSet<PathBuf>,
     pub folders: HashSet<PathBuf>,
+}
+
+/// A setting changed by a command.
+pub struct Change {
+    pub path: PathBuf,
+    pub name: &'static str,
+    /// As it is written in the file.
+    pub value: String,
+    /// What the user was told.
+    pub notice: String,
+    pub in_use: Settings,
 }
 
 /// Changes made in the project tree.
@@ -144,6 +161,13 @@ pub enum Done {
     Replaced {
         number: u64,
         report: Report,
+    },
+    /// The text of the settings file, if there is one.
+    Settings(Result<Option<String>, String>),
+    /// The settings file's new text, after a change.
+    SettingChanged {
+        notice: String,
+        result: Result<String, String>,
     },
 }
 
@@ -246,6 +270,10 @@ fn work(job: Job, store: Option<&Store>) -> Option<Done> {
             return None;
         }
         Job::Watch(_) => return None,
+        Job::Finish(done) => {
+            let _ = done.send(());
+            return None;
+        }
         Job::List(folder) => Done::Listed {
             result: tree::list(&folder),
             folder,
@@ -259,6 +287,17 @@ fn work(job: Job, store: Option<&Store>) -> Option<Done> {
                 TreeJob::Delete(path) => tree::delete(path),
             },
             job,
+        },
+        Job::ReadSettings(path) => Done::Settings(config::read(&path)),
+        Job::ChangeSetting(change) => Done::SettingChanged {
+            result: config::change_setting(
+                &change.path,
+                change.name,
+                &change.value,
+                &change.in_use,
+                store,
+            ),
+            notice: change.notice,
         },
         Job::Replace {
             number,
@@ -429,10 +468,12 @@ impl Watch {
         for folder in self.folders.difference(&folders) {
             let _ = watcher.unwatch(folder);
         }
-        for folder in folders.difference(&self.folders) {
-            let _ = watcher.watch(folder, RecursiveMode::NonRecursive);
-        }
-        self.folders = folders;
+        // One that does not exist yet is tried again the next time.
+        let watched = folders.into_iter().filter(|folder| {
+            self.folders.contains(folder)
+                || watcher.watch(folder, RecursiveMode::NonRecursive).is_ok()
+        });
+        self.folders = watched.collect();
         new
     }
 }
