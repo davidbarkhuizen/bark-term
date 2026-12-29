@@ -211,18 +211,27 @@ impl Dialog {
         self.at_end = self.page.is_at_end();
     }
 
-    /// What is sent: only what has a reply, and then the new question. Earlier
-    /// steps go with it if the model may use tools.
+    /// What is sent: only what has a reply or has changed files, and then the
+    /// new question. Earlier steps go with it if the model may use tools.
     fn messages(&self) -> Vec<Message> {
         let Some((question, before)) = self.exchanges.split_last() else {
             return Vec::new();
         };
-        let replied = |e: &&Exchange| matches!(e.end, Some(End::Whole | End::CutOff));
+        let tools = question.tools != Tools::Off;
         let mut messages = Vec::new();
-        for exchange in before.iter().filter(replied) {
+        for exchange in before {
+            let replied = matches!(exchange.end, Some(End::Whole | End::CutOff));
+            // If it does not know what it changed, it may do that again.
+            if !replied && !(tools && exchange.made_changes()) {
+                continue;
+            }
             messages.push(Message::User(exchange.sent()));
-            if question.tools != Tools::Off {
-                messages.extend(exchange.steps.iter().flat_map(step_messages));
+            if tools {
+                let steps = exchange.steps.iter().filter(|step| step.sent);
+                messages.extend(steps.flat_map(step_messages));
+            }
+            if !replied {
+                continue;
             }
             messages.push(Message::Model {
                 text: exchange.reply.clone(),
@@ -278,7 +287,11 @@ impl Dialog {
                 fold(&mut parts, thought(&exchange.thinking), &exchange.thinking);
             }
             parts.push(part(Show::Markdown, &exchange.reply));
-            let not_sent = "not part of what is sent next";
+            let not_sent = if exchange.made_changes() {
+                "its changes were made, and it is part of what is sent next"
+            } else {
+                "not part of what is sent next"
+            };
             let steps = exchange.steps.len();
             let end = match &exchange.end {
                 None => continue,

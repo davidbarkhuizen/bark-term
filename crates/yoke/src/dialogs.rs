@@ -58,6 +58,8 @@ pub struct Step {
     pub text: String,
     pub calls: Vec<(Call, Outcome)>,
     pub usage: Usage,
+    /// The model knows what came of the calls.
+    pub sent: bool,
 }
 
 impl Step {
@@ -105,6 +107,7 @@ impl Step {
                 read: line["tokens_read"].as_u64()?,
                 written: line["tokens_written"].as_u64()?,
             },
+            sent: true,
         })
     }
 }
@@ -118,6 +121,13 @@ pub enum End {
 }
 
 impl Exchange {
+    /// Whether the model has changed files, and knows it.
+    pub fn made_changes(&self) -> bool {
+        let steps = self.steps.iter().filter(|step| step.sent);
+        let mut calls = steps.flat_map(|step| &step.calls);
+        calls.any(|(call, outcome)| call.name == "edit_file" && !outcome.failed)
+    }
+
     /// The question as the model gets it, after what is attached.
     pub fn sent(&self) -> String {
         let mut sent = String::new();
@@ -654,6 +664,7 @@ mod tests {
                 read: 3,
                 written: 4,
             },
+            sent: true,
         };
         let mut one = exchange("a", "b", End::Whole);
         one.tools = Tools::Ask;

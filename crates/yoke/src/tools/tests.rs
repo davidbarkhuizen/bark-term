@@ -348,6 +348,7 @@ fn results_must_leave_room_in_the_context() {
         result: "é".repeat(3_000),
         failed: false,
         why: None,
+        tells: false,
         change: None,
     };
     let used = |read| Usage { read, written: 100 };
@@ -585,4 +586,27 @@ fn edits_are_only_offered_if_they_are_allowed() {
     };
     let outcome = project.run(&[call], &AtomicBool::new(false)).remove(0);
     assert!(outcome.result.contains("no tool named edit_file"));
+}
+
+#[test]
+fn errors_about_what_is_in_a_file_are_known() {
+    let place = Place::new(&[("a", b"one\n"), ("binary", b"\0"), (".gitignore", b"")]);
+    let read = |arguments| place.call("read_file", arguments);
+    let edit = |path, old| place.call("edit_file", &edit(path, old, "x"));
+    for outcome in [
+        read(r#"{"path":"a","first_line":9}"#),
+        read(r#"{"path":"binary"}"#),
+        edit("a", "two"),
+        edit("binary", "two"),
+    ] {
+        assert!(outcome.failed && outcome.tells, "{outcome:?}");
+    }
+    for outcome in [
+        read(r#"{"path":"b"}"#),
+        read(r#"{"path":"a","first_line":"x"}"#),
+        edit("a", ""),
+        edit("b", "one"),
+    ] {
+        assert!(outcome.failed && !outcome.tells, "{outcome:?}");
+    }
 }

@@ -112,6 +112,9 @@ pub struct Outcome {
     pub failed: bool,
     /// What the user should know, but the model should not.
     pub why: Option<String>,
+    /// The error says something about what is in a file, which the model did
+    /// not know.
+    pub tells: bool,
     /// What the model wants to change. The result says that it was done.
     pub change: Option<Change>,
 }
@@ -124,6 +127,7 @@ impl Outcome {
             result,
             failed,
             why,
+            tells: false,
             change: None,
         }
     }
@@ -135,6 +139,7 @@ impl Outcome {
             result: format!("error: {why}"),
             failed: true,
             why: None,
+            tells: false,
             change: None,
         }
     }
@@ -163,11 +168,24 @@ struct Failure {
     /// For the model.
     error: String,
     why: Option<&'static str>,
+    tells: bool,
 }
 
 impl From<String> for Failure {
     fn from(error: String) -> Self {
-        Self { error, why: None }
+        Self {
+            error,
+            why: None,
+            tells: false,
+        }
+    }
+}
+
+/// An error that depends on what is in a file.
+fn telling(error: String) -> Failure {
+    Failure {
+        tells: true,
+        ..error.into()
     }
 }
 
@@ -228,15 +246,16 @@ impl Project {
             _ => self.search(&arguments, cancel),
         });
         let failed = found.is_err();
-        let (result, why) = match found {
-            Ok(result) => (result, None),
-            Err(Failure { error, why }) => (format!("error: {error}"), why),
+        let (result, why, tells) = match found {
+            Ok(result) => (result, None, false),
+            Err(Failure { error, why, tells }) => (format!("error: {error}"), why, tells),
         };
         Outcome {
             label: label(call),
             result,
             failed,
             why: why.map(str::to_owned),
+            tells,
             change: None,
         }
     }
@@ -273,6 +292,7 @@ impl Project {
         let (real, found) = self.reach(folder, cancel).map_err(|why| Failure {
             error: format!("there are no files in {folder} in the project"),
             why: Some(why),
+            tells: false,
         })?;
         if found == [real.clone()] {
             return Err(format!("{folder} is a file, not a folder").into());
@@ -333,9 +353,9 @@ impl Project {
             return Ok((open.text.clone(), open.lossy));
         }
         match load(real) {
-            Ok(loaded) if loaded.binary => Err(format!("{path} is a binary file").into()),
+            Ok(loaded) if loaded.binary => Err(telling(format!("{path} is a binary file"))),
             Ok(loaded) => Ok((loaded.text, loaded.lossy)),
-            Err(error @ LoadError::TooLarge) => Err(format!("{path} is {error}").into()),
+            Err(error @ LoadError::TooLarge) => Err(telling(format!("{path} is {error}"))),
             Err(_) => Err(missing(path, "it cannot be read")),
         }
     }
@@ -360,6 +380,7 @@ impl Project {
         let never = |why| Failure {
             error: format!("{path} cannot be changed"),
             why: Some(why),
+            tells: true,
         };
         // It says what a model may see.
         if real.file_name().is_some_and(|name| name == ".gitignore") {
@@ -376,7 +397,7 @@ impl Project {
             },
         };
         let name = self.name(&real);
-        let change = edit::replace(&text, (real.clone(), &name), old, new)?;
+        let change = edit::replace(&text, (real.clone(), &name), old, new).map_err(telling)?;
         texts.insert(real, change.text.clone());
         Ok(change)
     }
@@ -388,7 +409,7 @@ impl Project {
         let real = self.file(path, cancel)?;
         let (text, lossy) = self.text(&real, path)?;
         let mut result = numbered(&text, first, count)
-            .ok_or_else(|| format!("{path} has only {} lines", line_count(&text)))?;
+            .ok_or_else(|| telling(format!("{path} has only {} lines", line_count(&text))))?;
         if lossy {
             result += "[not valid UTF-8: some characters are replaced]";
         }
@@ -484,6 +505,7 @@ fn missing(path: &str, why: &'static str) -> Failure {
     Failure {
         error: format!("there is no file {path} in the project"),
         why: Some(why),
+        tells: false,
     }
 }
 
@@ -501,7 +523,8 @@ fn changed(call: &Call, change: Result<Change, Failure>) -> Outcome {
             );
             outcome.change = Some(change);
         }
-        Err(Failure { error, why }) => {
+        Err(Failure { error, why, tells }) => {
+            outcome.tells = tells;
             outcome.result += &error;
             outcome.why = why.map(str::to_owned);
         }
