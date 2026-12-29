@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use yoke_tui::ratatui::Frame;
 use yoke_tui::ratatui::buffer::Buffer as Screen;
 use yoke_tui::ratatui::layout::Rect;
@@ -28,6 +28,8 @@ pub struct Scene<'a> {
     pub current: usize,
     pub prompt: Option<&'a mut Prompt>,
     pub notice: &'a str,
+    /// One is open in the tree, even if that is hidden.
+    pub project: bool,
     /// Comes first in the status bar while there is no notice, or is empty.
     pub request: &'a str,
     pub theme: &'a Theme,
@@ -123,7 +125,7 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         let rows = (document.view).rows_needed(&document.buffer, text.width, limit);
         let [header, messages, line, message] = Dialog::places(text, rows);
         if !header.is_empty() {
-            fill(screen, header, &dialog.header(), theme.bar);
+            fill(screen, header, &dialog.header(scene.project), theme.bar);
         }
         let style = if focused { theme.text } else { theme.dim };
         if !line.is_empty() {
@@ -605,6 +607,24 @@ fn draw_tabs(
     places
 }
 
+/// Cuts a text into rows, anywhere.
+fn cut(text: &str, width: usize) -> Vec<String> {
+    let mut rows = vec![String::new()];
+    let mut used = 0;
+    for c in text.chars() {
+        let wide = c.width().unwrap_or(0);
+        if used + wide > width && used > 0 {
+            rows.push(String::new());
+            used = 0;
+        }
+        used += wide;
+        if let Some(row) = rows.last_mut() {
+            row.push(c);
+        }
+    }
+    rows
+}
+
 fn draw_prompt(
     screen: &mut Screen,
     text: Rect,
@@ -636,16 +656,36 @@ fn draw_prompt(
         }
     };
     let field = match prompt {
-        Prompt::Choice { question, options } => {
+        Prompt::Choice { .. } => {
+            let looks = prompt.is_about_tools();
+            let Prompt::Choice { question, options } = prompt else {
+                return None;
+            };
+            let escape = if looks { "Look first" } else { "Cancel" };
             let options: Vec<_> = options
                 .iter()
                 .map(|(key, label, _)| format!("[{key}] {label}"))
                 .collect();
-            let options = format!("{}  [Esc] Cancel", options.join("  "));
-            // Use two rows if they do not fit in one.
+            let options = format!("{}  [Esc] {escape}", options.join("  "));
+            // Use more rows if they do not fit in one.
             let together = format!(" {question}  {options}");
             if together.width() > usize::from(bottom.width) && text.height > 0 {
-                fill(screen, above(1), &format!(" {question}"), theme.bar);
+                let rows = cut(question, usize::from(text.width).saturating_sub(1));
+                let area = above(rows.len());
+                let more = rows.len().saturating_sub(area.height.into());
+                for (row, y) in rows.iter().zip(area.top()..area.bottom()) {
+                    let row = if more > 0 && y + 1 == area.bottom() {
+                        format!(" and {} more rows", more + 1)
+                    } else {
+                        format!(" {row}")
+                    };
+                    let line = Rect {
+                        y,
+                        height: 1,
+                        ..area
+                    };
+                    fill(screen, line, &row, theme.bar);
+                }
                 fill(screen, bottom, &format!(" {options}"), theme.bar);
             } else {
                 fill(screen, bottom, &together, theme.bar);

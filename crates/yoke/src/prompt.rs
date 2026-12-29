@@ -6,6 +6,7 @@ use yoke_tui::Field;
 
 use crate::command::{COMMANDS, Command, Keymap, Movement};
 use crate::disk::Id;
+use crate::llm::Tools;
 
 /// What a prompt can lead to.
 #[derive(Clone, Debug)]
@@ -37,6 +38,18 @@ pub enum Action {
     LlmServer(yoke_llm::Kind),
     LlmModel(String),
     LlmThinking(Option<String>),
+    LlmTools(Tools),
+    /// About what the tools found in this dialog.
+    Tools(Id, ToolAnswer),
+    /// Open an address in the browser.
+    Browse(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolAnswer {
+    Send,
+    Always,
+    Refuse,
 }
 
 pub enum Prompt {
@@ -53,6 +66,16 @@ pub enum Prompt {
         question: String,
         options: Vec<(char, &'static str, Action)>,
     },
+}
+
+impl Prompt {
+    /// Whether it asks to send what tools found. Closing that changes nothing.
+    pub fn is_about_tools(&self) -> bool {
+        let Self::Choice { options, .. } = self else {
+            return false;
+        };
+        matches!(options[..], [(_, _, Action::Tools(..)), ..])
+    }
 }
 
 pub struct FindBar {

@@ -16,6 +16,7 @@ use yoke_tui::{PageRequest, Sheet, Theme, folded, is_remote, printable, start_pr
 use super::{App, Focus, Message};
 use crate::command::{self, Command, Movement};
 use crate::disk::Id;
+use crate::prompt::{Action, Prompt};
 
 /// Larger texts have no preview.
 const LARGEST: usize = 10 << 20;
@@ -245,6 +246,13 @@ impl App {
             (folder, "save this text to a file to follow its links")
         };
         match target(&address) {
+            // A misled model could put what it has read into an address.
+            Target::Web if self.used_tools() => {
+                self.prompt = Some(Prompt::Choice {
+                    question: format!("Open {}?", printable(&address)),
+                    options: vec![('o', "Open", Action::Browse(address))],
+                });
+            }
             Target::Web => self.browse(address),
             Target::File(path) => match folder {
                 Some(folder) => self.to_open.push_back(folder.join(path)),
@@ -254,7 +262,7 @@ impl App {
         }
     }
 
-    fn browse(&mut self, address: String) {
+    pub(super) fn browse(&mut self, address: String) {
         self.notice = "opening the browser".into();
         let sender = self.sender.clone();
         // Both checking for a connection and starting a browser can be slow.

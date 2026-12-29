@@ -123,6 +123,20 @@ pub fn count(number: usize, one: &str, many: &str) -> String {
 }
 
 impl App {
+    /// The files in tabs, as they are there.
+    pub(super) fn open_texts(&self) -> HashMap<PathBuf, OpenText> {
+        let open = self.documents.iter().filter_map(|d| {
+            let text = OpenText {
+                text: d.buffer.rope().clone(),
+                id: d.id,
+                version: d.buffer.version(),
+                lossy: d.lossy,
+            };
+            Some((d.path.clone()?, text))
+        });
+        open.collect()
+    }
+
     pub(super) fn start_project_search(&mut self) {
         let Some(Prompt::Find(bar)) = &self.prompt else {
             return;
@@ -166,19 +180,7 @@ impl App {
         });
         self.prompt = None;
         self.focus = Focus::Results;
-        let open: HashMap<PathBuf, OpenText> = self
-            .documents
-            .iter()
-            .filter_map(|d| {
-                let text = OpenText {
-                    text: d.buffer.rope().clone(),
-                    id: d.id,
-                    version: d.buffer.version(),
-                    lossy: d.lossy,
-                };
-                Some((d.path.clone()?, text))
-            })
-            .collect();
+        let open = self.open_texts();
         let sender = std::sync::Mutex::new(self.sender.clone());
         thread::spawn(move || {
             let search = Search {

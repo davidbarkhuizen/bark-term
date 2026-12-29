@@ -61,10 +61,6 @@ pub struct Step {
 }
 
 impl Step {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the tab does not run tools yet")
-    )]
     pub fn line(&self) -> String {
         let calls = self.calls.iter().map(|(call, outcome)| {
             json!({

@@ -56,6 +56,7 @@ pub enum Command {
     ChangeServer,
     ChangeModel,
     ChangeThinking,
+    ChangeTools,
     LlmSettings,
     Attach,
     CopyReply,
@@ -338,6 +339,7 @@ pub const COMMANDS: &[Entry] = &[
         "Change LLM Thinking",
         &[],
     ),
+    entry(C::ChangeTools, "change-llm-tools", "Change LLM Tools", &[]),
     entry(
         C::Attach,
         "attach",
