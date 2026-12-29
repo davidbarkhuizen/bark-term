@@ -5,11 +5,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use yoke_core::{Query, Rope, Selection, find_all, replace_all};
+use yoke_core::{NextMatch, Query, Rope, Selection, find_all, replace_all};
 use yoke_project::{CHANGED, NOT_UTF8};
 use yoke_tui::Field;
 
-use super::{App, Message};
+use super::{App, Message, Wait};
 use crate::command::Command;
 use crate::disk::Id;
 use crate::prompt::{FindBar, Prompt};
@@ -359,6 +359,37 @@ impl App {
         let document = self.document();
         document.buffer.set_selections(vec![selection]);
         document.follow = true;
+    }
+
+    /// Selects the word at the cursor, or adds the next match of the selection.
+    pub(super) fn select_next(&mut self) {
+        let document = self.document();
+        let id = document.id;
+        let Some(search) = document.buffer.select_word_or_search() else {
+            return;
+        };
+        self.wait = Some(Wait::NextMatch);
+        let sender = self.sender.clone();
+        thread::spawn(move || {
+            let found = search.find();
+            let _ = sender.send(Message::NextMatch(id, search, found));
+        });
+    }
+
+    pub(super) fn next_match_found(
+        &mut self,
+        id: Id,
+        search: &NextMatch,
+        found: Option<Selection>,
+    ) {
+        self.wait = None;
+        if let Some(index) = self.index(id)
+            && let Some(found) = found
+        {
+            let document = &mut self.documents[index];
+            document.buffer.add_match(search, found);
+            document.follow = true;
+        }
     }
 
     // ---- replacing ----

@@ -21,7 +21,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md) and in [that of L
 | EDIT-1 | `opens_edits_and_saves`, `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs` | |
 | EDIT-2 | `random_edits_undo_to_the_original`, `words_and_runs_of_deleting_are_undo_steps` | |
 | EDIT-3 | `copy_and_paste_with_several_cursors`, `copy_takes_the_line_and_paste_gives_each_cursor_its_piece`, `pasting_nothing_keeps_the_selection`, `copying_nothing_keeps_the_clipboard`, `cutting_shared_lines_keeps_the_right_cursor` | 2 |
-| EDIT-4 | `next_match_selects_the_word_then_adds_matches`, `cursors_added_past_a_short_line_keep_the_column`, `typing_is_one_undo_step_at_every_cursor` | |
+| EDIT-4 | `next_match_selects_the_word_then_adds_matches`, `a_match_is_not_added_to_a_changed_text_or_selection`, `typing_after_select_next_waits_for_the_match`, `cursors_added_past_a_short_line_keep_the_column`, `typing_is_one_undo_step_at_every_cursor` | |
 | EDIT-5, EDIT-13 | `the_marker_makes_way_for_the_current_tab`, `closing_and_quitting_ask_about_each_modified_buffer`, `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs` | |
 | EDIT-6 | `long_lines_wrap_or_scroll_sideways`, `rows_cover_a_wrapped_text_once_in_both_directions` | 3 |
 | EDIT-7 | `finds_the_indentation`, `new_lines_keep_the_indentation_and_line_ending`, `tab_fills_to_the_next_stop_or_indents_lines`, `tab_stops_are_counted_in_columns` | |

@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
-use yoke_core::{Format, Motion, Rope, Selection};
+use yoke_core::{Format, Motion, NextMatch, Rope, Selection};
 use yoke_project::{
     Contents, Copy, Fingerprint, LoadError, Loaded, SaveError, SearchEvent, Store, absolute_var,
 };
@@ -67,6 +67,8 @@ pub enum Message {
     Clipboard(ClipboardReply),
     KeepFailed(io::Error),
     Found(FindKey, Vec<Range<usize>>),
+    /// The next match of the selection in a document.
+    NextMatch(Id, NextMatch, Option<Selection>),
     Edits(Edits),
     Search(u64, SearchEvent),
     Preview(Id, Sheet),
@@ -108,6 +110,8 @@ enum Wait {
     /// A right-click there waits to know whether there is something to paste.
     Menu(Instant, (u16, u16)),
     Open(u64),
+    /// Keys typed after it are for the cursor that it adds, too.
+    NextMatch,
     Restore,
     Themes,
     Dialogs,
@@ -634,6 +638,7 @@ impl App {
             }
             Message::Done(done) => self.done(done),
             Message::Found(key, ranges) => self.found(key, ranges),
+            Message::NextMatch(id, search, found) => self.next_match_found(id, &search, found),
             Message::Preview(id, sheet) => self.previewed(id, sheet),
             Message::Dialog(id, update) => self.dialog_update(id, update),
             Message::Dialogs(done) => self.dialogs_done(done),
@@ -1820,7 +1825,7 @@ impl App {
                 // Selecting everything should not scroll to the end.
                 document.follow = false;
             }
-            Command::SelectNext => document.buffer.add_next_match(),
+            Command::SelectNext => self.select_next(),
             Command::CursorAbove => document.add_cursor(false),
             Command::CursorBelow => document.add_cursor(true),
             Command::Cancel => document.buffer.single_cursor(),
