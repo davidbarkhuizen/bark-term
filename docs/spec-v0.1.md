@@ -11,7 +11,7 @@
 
 yoke is a small, fast text editor for the Linux terminal, written in Rust. It brings the feel of Sublime Text to the console: modeless editing, tabs, a project tree, strong search, multiple cursors, and settings kept in plain text files. It also previews Markdown, using placeholders for anything a terminal cannot show.
 
-v0.1 delivers file handling, editing, find and replace (in a file and across a project), the project tree, syntax highlighting, and Markdown preview. Dialogs with language models are part of v0.1 too, and have [a specification of their own](spec-llm-dialog.md).
+v0.1 delivers file handling, editing, find and replace (in a file and across a project), the project tree, syntax highlighting, and Markdown preview. Dialogs with language models are part of v0.1 too, and have [a specification of their own](spec-llm-dialog.md), as have [their tools](spec-llm-tools.md).
 
 The owner's decisions are recorded in [section 10](#10-decisions).
 

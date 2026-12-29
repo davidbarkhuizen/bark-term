@@ -1,6 +1,6 @@
 # Tools in LLM dialogs
 
-For release 0.1. Proposed on 29 December 2026, and partly agreed the same day: [section 13](#13-decisions) says what is still open. Built so far: the first three pull requests of [section 14](#14-order-of-work). "Today" means the code at `b992728`.
+For release 0.1. Proposed on 29 December 2026, and partly agreed the same day: [section 13](#13-decisions) says what the owner decided, and what was built as recommended. All of it is built. "Today" means the code at `b992728`.
 
 ## 1. Summary
 
@@ -56,7 +56,7 @@ Five points shape the design:
 | TOOL-9 | Tools work the same with Ollama and DeepSeek, and a dialog can still change server or model |
 | TOOL-10 | Calls and results are kept in the dialog's file, and a dialog that is opened again goes on with them |
 
-LLM-9 says that nothing from the project is ever sent unless it is attached. It becomes: "unless it is attached, or the user has turned on tools in that dialog".
+LLM-9 says that nothing from the project is ever sent unless it is attached. It now says: "unless it is attached, or the user has turned on tools in that dialog".
 
 KEY-2 and KEY-3 apply as before.
 
@@ -432,11 +432,11 @@ Not proposed: a list of allowed commands, tools for the web, doing calls at the 
 
 ## 14. Order of work
 
-One pull request at a time, each merged before the next begins, as before. No step sends project files from the editor before `ask` works.
+All of it is merged. One pull request at a time, each merged before the next began, as before. No step sent project files from the editor before `ask` worked.
 
-| PR | What | Done when |
-|---|---|---|
-| 1 | `yoke-llm`: thinking sent back in every dialog; tools, calls and results on the wire. `tools.rs` and the rules of section 5. The loop in `--ask SERVER FOLDER` | The tests for the wire, the tools and their reach pass. The four questions in section 9 have answers, and this document is corrected. The dialog specification no longer says that thinking is left out |
-| 2 | Steps in the dialog's file and on screen, with rows that fold | A file with steps, made by a test, is shown, folded and sent again |
-| 3 | The loop in the tab, with limits, stopping, asking, the setting and Change LLM Tools; asking before web links | TOOL-1 to TOOL-10, with both servers |
-| 4 | README, the changes to LLM-9 and to the dialog specification, and the checks by hand | [checks.md](checks.md) has a row for each requirement |
+| PR | What | Done when | Merged |
+|---|---|---|---|
+| 1 | `yoke-llm`: thinking sent back in every dialog; tools, calls and results on the wire. `tools.rs` and the rules of section 5. The loop in `--ask SERVER FOLDER` | The tests for the wire, the tools and their reach pass. The four questions in section 9 have answers, and this document is corrected. The dialog specification no longer says that thinking is left out | #54 |
+| 2 | Steps in the dialog's file and on screen, with rows that fold | A file with steps, made by a test, is shown, folded and sent again | #55 |
+| 3 | The loop in the tab, with limits, stopping, asking, the setting and Change LLM Tools; asking before web links | TOOL-1 to TOOL-10, with both servers | #56 |
+| 4 | README, the changes to LLM-9 and to the dialog specification, and the checks by hand | [checks.md](checks.md) has a row for each requirement | #57 |
