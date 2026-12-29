@@ -23,7 +23,7 @@ Five points shape the design:
 4. **What was sent must be sent again.** Both servers forget everything between requests. DeepSeek refuses a dialog whose earlier thinking is missing, if it has tools.
 5. **`Esc` must still stop everything at once**, also while a tool runs.
 
-**Not included:** changing files (section 11 shows how it would fit), running programs, the web, tools of the user's own, MCP servers, and doing calls at the same time.
+**Not included:** changing files (which has [a specification of its own](spec-llm-edits.md)), running programs, the web, tools of the user's own, MCP servers, and doing calls at the same time.
 
 ## 2. What comes from yoke-python-poc
 
@@ -375,14 +375,9 @@ A step is one more kind of line, between the question and the reply:
 
 `yoke --ask SERVER FOLDER` turns tools on for that folder, and prints each call and the size of its result to standard error. It does not ask, as the folder was given on purpose. This is how the real servers are tested before the tab has any of this.
 
-## 11. Later: changing files
+## 11. Next: changing files
 
-This is the likely next step, and is described here only to show that the design leaves room for it.
-
-- One tool, `edit_file`, with a path, a piece of the current text and what to put in its place. The piece must occur exactly once. Whole files are not rewritten: that costs more, and small models lose parts of them.
-- **It changes tabs, not files.** The file opens in a tab, and the change is one undo step that is left unsaved, as when replacing in a project. The user sees it, can undo it, and saves it. Point 4 of the dialog specification, that nothing in a reply is written to a file by itself, stays true.
-- **It always asks,** showing the change, whatever the setting for tools is.
-- It fails if the text has changed since the model read it, which the "exactly once" rule mostly takes care of.
+This has [a specification of its own](spec-llm-edits.md), and is not built yet. A model proposes to replace a piece of a file. If the user agrees, the change is made in a tab, and left unsaved.
 
 Running programs is a different matter. It would need a sandbox, as a program can read any file and use the network, which undoes section 5.
 

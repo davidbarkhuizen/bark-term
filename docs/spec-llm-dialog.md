@@ -25,7 +25,7 @@ Four points shape the design:
 
 Tools came later, and have [a specification of their own](spec-llm-tools.md).
 
-**Not included:** letting the model change files, workflows based on specifications, images, other services, a panel beside the code, and searching old dialogs. Changing files is a likely next step.
+**Not included:** letting the model change files, workflows based on specifications, images, other services, a panel beside the code, and searching old dialogs. Changing files comes next, and has [a specification of its own](spec-llm-edits.md).
 
 ## 2. Requirements
 
