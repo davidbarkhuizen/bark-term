@@ -142,9 +142,9 @@ fn a_dialog_goes_on() {
     first.reply("ing\\n\\nmore");
     let screen = run.shows("more");
     assert!(screen[0].ends_with(" dialog: one two"), "{screen:#?}");
-    assert!(screen[1].contains("[not kept]  replying 0:0"));
+    assert!(screen[1].contains("  replying 0:0"));
     assert!(screen[1].starts_with(" Ollama at http://127.0.0.1:"));
-    assert!(!screen[1].contains("remote"));
+    assert!(!screen[1].contains("remote") && !screen[1].contains("not kept"));
     let expected = ["thinking: 10 characters", "Heading", "", "more"];
     assert_eq!(screen[3..7], expected, "{screen:#?}");
     // A second question would cost twice.
@@ -301,7 +301,7 @@ fn mistakes_in_the_settings_can_be_corrected() {
     run.press("enter");
     assert!(run.app.notice.contains("reading llm.toml again"));
     // The server did not say where the model runs.
-    run.header("(remote?)  [not kept]  m  think: default");
+    run.header("(remote?)  m  think: default");
     assert_eq!(run.text(), "a");
     run.press("enter");
     run.shows("cannot reach Ollama at http://127.0.0.1:1");
@@ -338,4 +338,134 @@ fn typing_in_the_messages_goes_to_the_box() {
         (run.text().as_str(), run.app.focus),
         ("a b ", Focus::Preview)
     );
+}
+
+impl Run {
+    /// Runs a command that waits for the files of dialogs.
+    fn files(&mut self, command: Command) {
+        self.app.run_command(command);
+        self.until("files", |app| app.wait.is_none());
+    }
+
+    fn listed(&self) -> Vec<String> {
+        match &self.app.prompt {
+            Some(Prompt::List(list)) => {
+                let items = list.matching();
+                items.iter().map(|item| item.title.clone()).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Asks, and lets the server answer.
+    fn exchange(&mut self, asked: &Receiver<Asked>, question: &str, reply: &str) {
+        self.typed(question);
+        self.press("enter");
+        let mut asked = next(asked);
+        asked.reply(reply);
+        asked.end();
+        self.header("7 tokens");
+    }
+}
+
+#[test]
+fn a_dialog_is_kept_and_goes_on_where_it_was() {
+    let (mut run, asked) = dialog();
+    run.files(Command::OpenDialog);
+    assert_eq!(run.app.notice, "there are no dialogs yet");
+    run.exchange(&asked, "one", "first");
+    // Closing in the middle keeps what has arrived.
+    run.typed("two");
+    run.press("enter");
+    let mut second = next(&asked);
+    second.reply("part");
+    run.shows("part");
+    // While it is open, choosing it only shows its tab.
+    run.press("ctrl+n");
+    run.files(Command::OpenDialog);
+    assert_eq!(run.listed(), ["one"]);
+    run.press("enter");
+    run.until("shown", |app| app.wait.is_none());
+    assert_eq!((run.app.current, run.app.documents.len()), (0, 2));
+    run.press("ctrl+w");
+    second.closed();
+    assert!(run.app.documents.iter().all(|d| d.dialog.is_none()));
+
+    // It stays with its own model, whatever new dialogs start with.
+    let settings = run.path("config/llm.toml");
+    let text = run.file("config/llm.toml").replace("small", "other");
+    let text = text.replace("server = \"ollama\"", "server = \"deepseek\"");
+    fs::write(settings, text).unwrap();
+    run.files(Command::OpenDialog);
+    run.press("enter");
+    run.until("open", |app| {
+        app.wait.is_none() && app.documents[app.current].dialog.is_some()
+    });
+    run.header("7 tokens  small  think: default");
+    let screen = run.shows("[stopped: not part of what is sent next]");
+    assert!(screen[0].contains("dialog: one"), "{screen:#?}");
+    assert!(!run.app.document().modified());
+    run.typed("three");
+    run.press("enter");
+    let third = next(&asked);
+    assert!(third.body.contains("\"small\"") && third.body.contains("first"));
+    assert!(third.body.contains("three") && !third.body.contains("part"));
+}
+
+#[test]
+fn dialogs_are_cleared_after_asking() {
+    let (mut run, asked) = dialog();
+    run.files(Command::ClearDialogs);
+    assert!(run.app.notice.contains("no dialogs to delete"));
+    run.exchange(&asked, "one", "reply");
+    run.press("f4");
+    run.header("small");
+    run.exchange(&asked, "two", "reply");
+    run.press("ctrl+w");
+    run.files(Command::ClearDialogs);
+    let question = "Delete 1 dialog (1 KB) of all projects, for good?";
+    assert_eq!(run.question(), question);
+    run.press("esc");
+    let count = |run: &Run| fs::read_dir(run.path("state/dialogs")).unwrap().count();
+    assert_eq!(count(&run), 2);
+    run.files(Command::ClearDialogs);
+    run.typed("d");
+    run.until("cleared", |app| app.notice.contains("deleted"));
+    assert_eq!(
+        run.app.notice,
+        "1 dialog deleted, 1 left: open, or could not be deleted"
+    );
+    assert_eq!(count(&run), 1);
+}
+
+#[test]
+fn quitting_waits_until_the_reply_is_kept() {
+    let (mut run, asked) = dialog();
+    run.typed("one");
+    run.press("enter");
+    let mut reply = next(&asked);
+    reply.reply("part");
+    run.shows("part");
+    run.press("ctrl+q");
+    assert!(run.app.quit);
+    let state = run.path("state/dialogs");
+    let folder = run.folder.take();
+    run.app.close();
+    let file = fs::read_dir(state).unwrap().next().unwrap().unwrap();
+    let text = fs::read_to_string(file.path()).unwrap();
+    assert_eq!(text.lines().count(), 3, "{text}");
+    assert!(text.contains("part") && text.contains("\"end\":\"stopped\""));
+    drop(folder);
+}
+
+#[test]
+fn a_dialog_that_cannot_be_kept_says_so() {
+    let (mut run, asked) = dialog();
+    fs::write(run.path("state/dialogs"), "").unwrap();
+    run.typed("one");
+    run.press("enter");
+    run.header("[not kept]");
+    assert!(run.app.notice.contains("not being kept"));
+    next(&asked).end();
+    run.header("7 tokens");
 }

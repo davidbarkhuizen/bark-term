@@ -149,11 +149,27 @@ impl Start {
     }
 }
 
-/// Reads what is needed to ask a server, or the one in the settings. Lists the
-/// models if none is set, which waits for the server.
-pub fn start(folder: &Path, kind: Option<Kind>) -> Result<Start, String> {
+/// Reads what is needed to ask the server in the settings, or to go on as
+/// before with a server, model and thinking.
+pub fn start(
+    folder: &Path,
+    before: Option<(Kind, String, Option<String>)>,
+) -> Result<Start, String> {
     let settings = Settings::read(folder)?;
-    let kind = kind.unwrap_or(settings.server);
+    let kind = before.as_ref().map_or(settings.server, |(kind, ..)| *kind);
+    let start = start_with(settings, kind, folder)?;
+    Ok(match before {
+        Some((_, model, think)) => Start {
+            model,
+            think,
+            ..start
+        },
+        None => start,
+    })
+}
+
+/// Lists the models if none is set, which waits for the server.
+fn start_with(settings: Settings, kind: Kind, folder: &Path) -> Result<Start, String> {
     let server = settings.server(kind, folder)?;
     let (choice, context) = match kind {
         Kind::Ollama => (settings.ollama, settings.context),
@@ -172,7 +188,14 @@ pub fn start(folder: &Path, kind: Option<Kind>) -> Result<Start, String> {
     })
 }
 
-fn kind(name: &str) -> Option<Kind> {
+pub fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Ollama => "ollama",
+        Kind::DeepSeek => "deepseek",
+    }
+}
+
+pub fn kind(name: &str) -> Option<Kind> {
     match name {
         "ollama" => Some(Kind::Ollama),
         "deepseek" => Some(Kind::DeepSeek),
@@ -238,7 +261,9 @@ pub fn ask_each_line(server: &str) -> io::Result<()> {
     let kind = kind(server);
     let kind = kind.ok_or_else(|| io::Error::other("the server must be ollama or deepseek"))?;
     let folder = config::folder().ok_or_else(|| io::Error::other("HOME is not set"))?;
-    let start = start(&folder, Some(kind)).map_err(|e| io::Error::other(printable(&e)))?;
+    let settings = Settings::read(&folder).map_err(io::Error::other)?;
+    let start = start_with(settings, kind, &folder);
+    let start = start.map_err(|e| io::Error::other(printable(&e)))?;
     let remote = if start.server.is_remote() {
         " (remote)"
     } else {

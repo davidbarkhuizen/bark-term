@@ -1,6 +1,8 @@
 //! A tab for a dialog with a language model. The document's own text is the
 //! message being written.
 
+use std::env;
+use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,13 +13,18 @@ use brk_edit_tui::ratatui::layout::Rect;
 use brk_edit_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, start_dialog};
 
 use super::preview::Page;
-use super::{App, Focus, Message as AppMessage};
+use super::{App, Focus, Message as AppMessage, Wait, age, shown};
+use crate::dialogs::{Done, End, Entry, Exchange, Job};
 use crate::disk::Id;
 use crate::document::Document;
 use crate::llm::{self, Start};
+use crate::prompt::{Action, Item, List, Prompt};
 
 /// The most characters of the first message in the title.
 const TITLE: usize = 30;
+
+/// The same in the list of dialogs.
+const LISTED: usize = 50;
 
 /// The fewest rows of the message box.
 const BOX: u16 = 3;
@@ -38,8 +45,9 @@ pub struct Dialog {
     /// None if it is not known.
     remote: Option<bool>,
     exchanges: Vec<Exchange>,
+    /// Its messages could not be written to a file.
+    not_kept: bool,
     running: Option<Running>,
-    usage: Option<Usage>,
     /// Raised by every change to what is shown.
     version: u64,
     worker: Sender<DialogRequest>,
@@ -48,24 +56,6 @@ pub struct Dialog {
     pub page: Page,
     /// Keeps the end in sight while a reply grows.
     at_end: bool,
-}
-
-/// A question and what came back.
-struct Exchange {
-    model: String,
-    question: String,
-    thinking: String,
-    reply: String,
-    state: State,
-}
-
-#[derive(PartialEq, Eq)]
-enum State {
-    Arriving,
-    Whole,
-    CutOff,
-    Stopped,
-    Failed(String),
 }
 
 struct Running {
@@ -93,12 +83,13 @@ impl Dialog {
             None => " (remote?)",
         };
         // What matters most comes first, as a narrow window cuts off the end.
-        let mut header = format!(" {}{remote}  [not kept]", start.server);
+        let kept = if self.not_kept { "  [not kept]" } else { "" };
+        let mut header = format!(" {}{remote}{kept}", start.server);
         if let Some(running) = &self.running {
             let seconds = running.since.elapsed().as_secs();
             let (minutes, seconds) = (seconds / 60, seconds % 60);
             header += &format!("  {} {minutes}:{seconds:02}", running.doing);
-        } else if let Some(usage) = self.usage {
+        } else if let Some(usage) = self.usage() {
             header += &format!("  {} tokens", usage.read + usage.written);
         }
         let think = printable(start.think.as_deref().unwrap_or("default"));
@@ -149,7 +140,7 @@ impl Dialog {
             from,
             text: text.to_owned(),
         };
-        let replied = |e: &&Exchange| matches!(e.state, State::Whole | State::CutOff);
+        let replied = |e: &&Exchange| matches!(e.end, Some(End::Whole | End::CutOff));
         let before = self.exchanges.iter().filter(replied);
         let before = before.flat_map(|exchange| {
             [
@@ -170,7 +161,7 @@ impl Dialog {
             parts.push(part(Show::Name, "You"));
             parts.push(part(Show::Plain, &exchange.question));
             parts.push(part(Show::Name, &exchange.model));
-            let arriving = exchange.state == State::Arriving;
+            let arriving = exchange.end.is_none();
             if arriving && exchange.reply.is_empty() {
                 parts.push(part(Show::Dim, &exchange.thinking));
             } else if !exchange.thinking.is_empty() {
@@ -179,21 +170,23 @@ impl Dialog {
             }
             parts.push(part(Show::Markdown, &exchange.reply));
             let not_sent = "not part of what is sent next";
-            let end = match &exchange.state {
-                State::Arriving | State::Whole => continue,
-                State::CutOff => "[cut off by a limit on its length]".into(),
-                State::Stopped => format!("[stopped: {not_sent}]"),
-                State::Failed(why) => format!("[{}: {not_sent}]", printable(why)),
+            let end = match &exchange.end {
+                None | Some(End::Whole) => continue,
+                Some(End::CutOff) => "[cut off by a limit on its length]".into(),
+                Some(End::Stopped) => format!("[stopped: {not_sent}]"),
+                Some(End::Failed(why)) => format!("[{}: {not_sent}]", printable(why)),
             };
             parts.push(part(Show::Dim, &end));
         }
         parts
     }
 
-    /// Takes in an event, and returns the question if there is no whole reply.
-    fn reply(&mut self, event: Event) -> Option<String> {
+    /// Takes in an event.
+    fn reply(&mut self, event: Event) {
         self.version += 1;
-        let exchange = self.exchanges.last_mut()?;
+        let Some(exchange) = self.exchanges.last_mut() else {
+            return;
+        };
         let doing = match event {
             Event::Waiting(Phase::Sent) => "waiting",
             Event::Waiting(Phase::LoadingModel) => "loading the model",
@@ -207,24 +200,14 @@ impl Dialog {
                 "replying"
             }
             Event::Done(usage, ending) => {
-                self.usage = Some(usage);
-                self.running = None;
-                exchange.state = match ending {
-                    Ending::Whole => State::Whole,
-                    Ending::CutOff => State::CutOff,
-                };
-                return None;
+                exchange.usage = Some(usage);
+                return self.end(match ending {
+                    Ending::Whole => End::Whole,
+                    Ending::CutOff => End::CutOff,
+                });
             }
-            Event::Stopped => {
-                self.running = None;
-                exchange.state = State::Stopped;
-                return Some(exchange.question.clone());
-            }
-            Event::Failed(why) => {
-                self.running = None;
-                exchange.state = State::Failed(why);
-                return Some(exchange.question.clone());
-            }
+            Event::Stopped => return self.end(End::Stopped),
+            Event::Failed(why) => return self.end(End::Failed(why)),
         };
         if let Some(running) = &mut self.running
             && running.doing != doing
@@ -232,36 +215,55 @@ impl Dialog {
             running.doing = doing;
             running.since = Instant::now();
         }
-        None
+    }
+
+    fn end(&mut self, end: End) {
+        self.running = None;
+        if let Some(exchange) = self.exchanges.last_mut() {
+            exchange.end = Some(end);
+        }
+    }
+
+    fn usage(&self) -> Option<Usage> {
+        self.exchanges.iter().rev().find_map(|e| e.usage)
     }
 }
 
-/// The first words of a message.
-fn title(text: &str) -> String {
-    let mut title = String::from("dialog:");
-    let most = title.len() + TITLE;
+fn title(question: &str) -> String {
+    format!("dialog: {}", first_words(question, TITLE))
+}
+
+fn dialogs(count: usize) -> String {
+    format!("{count} dialog{}", if count == 1 { "" } else { "s" })
+}
+
+/// The first words of a message, safe to show.
+fn first_words(text: &str, most: usize) -> String {
+    let mut words = String::new();
     for word in text.split_whitespace() {
         let word = printable(word);
-        if title.chars().count() + 1 + word.chars().count() > most {
-            let left = most.saturating_sub(title.chars().count() + 1);
-            // A first word that is too long is cut.
-            if title.ends_with(':') {
-                title.push(' ');
-                title.extend(word.chars().take(left));
+        let gap = usize::from(!words.is_empty());
+        if words.chars().count() + gap + word.chars().count() > most {
+            if words.is_empty() {
+                words.extend(word.chars().take(most));
             }
-            title.push('…');
-            break;
+            return words + "…";
         }
-        title.push(' ');
-        title += &word;
+        if gap > 0 {
+            words.push(' ');
+        }
+        words += &word;
     }
-    title
+    words
 }
 
 impl App {
     pub(super) fn new_dialog(&mut self) {
         self.last_id += 1;
-        let id = self.last_id;
+        self.add_dialog(self.last_id, Vec::new());
+    }
+
+    fn add_dialog(&mut self, id: Id, exchanges: Vec<Exchange>) {
         let mut document = Document::new(id, Rope::new(), self.settings.indent);
         // The numbers are for texts without a title.
         document.number = 0;
@@ -271,12 +273,14 @@ impl App {
             let _ = sender.send(AppMessage::Dialog(id, Update::Sheet(sheet)));
         });
         document.dialog = Some(Box::new(Dialog {
-            title: "dialog".into(),
+            title: exchanges
+                .first()
+                .map_or("dialog".into(), |first| title(&first.question)),
             start: None,
             remote: None,
-            exchanges: Vec::new(),
+            exchanges,
+            not_kept: self.dialogs.is_none(),
             running: None,
-            usage: None,
             version: 0,
             worker,
             asked: None,
@@ -291,10 +295,16 @@ impl App {
     /// Reading files and asking the server for its models can both be slow.
     fn read_llm_settings(&self, id: Id) {
         let (sender, folder) = (self.sender.clone(), self.files.folder.clone());
+        let dialog = self
+            .index(id)
+            .and_then(|i| self.documents[i].dialog.as_ref());
+        // One held on the user's own server must not go on elsewhere by itself.
+        let last = dialog.and_then(|dialog| dialog.exchanges.last());
+        let last = last.map(|e| (e.kind, e.model.clone(), e.think.clone()));
         thread::spawn(move || {
             let send = |update| sender.send(AppMessage::Dialog(id, update)).is_ok();
             let start = folder.ok_or("there is no home folder for llm.toml".to_owned());
-            let start = start.and_then(|folder| llm::start(&folder, None));
+            let start = start.and_then(|folder| llm::start(&folder, last));
             let copy = start.clone();
             send(Update::Ready(start));
             if let Some(remote) = copy.ok().and_then(|start| start.is_remote()) {
@@ -317,12 +327,21 @@ impl App {
                 dialog.follow();
             }
             Update::Reply(event) => {
-                if let Some(question) = dialog.reply(event)
-                    && document.buffer.rope().len_chars() == 0
-                {
+                dialog.reply(event);
+                if dialog.running.is_some() {
+                    return;
+                }
+                let Some(last) = dialog.exchanges.last() else {
+                    return;
+                };
+                let line = last.reply_line();
+                let replied = matches!(last.end, Some(End::Whole | End::CutOff));
+                if !replied && document.buffer.rope().len_chars() == 0 {
                     // To change it, or to try again.
+                    let question = last.question.clone();
                     document.start_again(&question);
                 }
+                self.add_to_file(id, line);
             }
         }
     }
@@ -370,17 +389,146 @@ impl App {
             doing: "waiting",
             since: Instant::now(),
         });
-        dialog.exchanges.push(Exchange {
-            model: start.model.clone(),
+        let exchange = Exchange {
             question,
+            kind: start.server.kind(),
+            model: start.model.clone(),
+            think: start.think.clone(),
             thinking: String::new(),
             reply: String::new(),
-            state: State::Arriving,
-        });
+            usage: None,
+            end: None,
+        };
+        let line = exchange.question_line();
+        dialog.exchanges.push(exchange);
         dialog.version += 1;
         dialog.at_end = true;
         document.start_again("");
         self.focus = Focus::Editor;
+        self.add_to_file(id, line);
+    }
+
+    // ---- files ----
+
+    /// Returns false if there will be no answer.
+    pub(super) fn keep_dialogs(&self, job: Job) -> bool {
+        let dialogs = self.dialogs.as_ref();
+        dialogs.is_some_and(|dialogs| dialogs.send(job).is_ok())
+    }
+
+    fn add_to_file(&self, id: Id, line: String) {
+        let project = self.project_folder();
+        self.keep_dialogs(Job::Add { id, project, line });
+    }
+
+    /// The folder in the project tree, or else the one brk-edit started in.
+    fn project_folder(&self) -> PathBuf {
+        let root = self.tree.as_ref().map(|tree| tree.root.clone());
+        root.or_else(|| env::current_dir().ok()).unwrap_or_default()
+    }
+
+    /// Its tab is about to close. What has arrived of a reply is kept.
+    pub(super) fn end_dialog(&mut self, index: usize) {
+        let document = &mut self.documents[index];
+        let id = document.id;
+        let Some(dialog) = &mut document.dialog else {
+            return;
+        };
+        if dialog.running.is_some() {
+            dialog.end(End::Stopped);
+            let line = dialog.exchanges.last().map(Exchange::reply_line);
+            self.add_to_file(id, line.unwrap_or_default());
+        }
+        self.keep_dialogs(Job::Close(id));
+    }
+
+    /// Asks for something that the user waits for.
+    pub(super) fn ask_dialogs(&mut self, job: Job) {
+        if self.keep_dialogs(job) {
+            self.wait = Some(Wait::Dialogs);
+        } else {
+            self.notice = "there is no folder for dialogs".into();
+        }
+    }
+
+    pub(super) fn open_dialog(&mut self, file: PathBuf) {
+        self.last_id += 1;
+        let id = self.last_id;
+        self.ask_dialogs(Job::Open { id, file });
+    }
+
+    pub(super) fn dialogs_done(&mut self, done: Done) {
+        let waited = matches!(self.wait, Some(Wait::Dialogs));
+        if waited {
+            self.wait = None;
+        }
+        match done {
+            Done::NotKept(id, error) => {
+                if waited {
+                    self.wait = Some(Wait::Dialogs);
+                }
+                self.notice = format!("this dialog is not being kept: {error}");
+                let index = self.index(id);
+                if let Some(dialog) = index.and_then(|i| self.documents[i].dialog.as_mut()) {
+                    dialog.not_kept = true;
+                }
+            }
+            // The user stopped waiting.
+            Done::Opened(id, _) if !waited => {
+                self.keep_dialogs(Job::Close(id));
+            }
+            Done::Opened(id, exchanges) => self.add_dialog(id, exchanges),
+            Done::Cleared { deleted, left } => {
+                self.notice = format!("{} deleted", dialogs(deleted));
+                if left > 0 {
+                    self.notice += &format!(", {left} left: open, or could not be deleted");
+                }
+            }
+            _ if !waited => {}
+            Done::AlreadyOpen(id) => {
+                if let Some(index) = self.index(id) {
+                    self.show(index);
+                    self.focus = Focus::Editor;
+                }
+            }
+            Done::NotOpened(why) => self.notice = why,
+            Done::Listed(entries) => self.list_dialogs(entries),
+            Done::Counted { files: 0, .. } => {
+                self.notice = "there are no dialogs to delete, except open ones".into();
+            }
+            Done::Counted { files, bytes } => {
+                let size = match bytes {
+                    0..1_000_000 => format!("{} KB", bytes.div_ceil(1_000)),
+                    _ => format!("{:.1} MB", bytes as f64 / 1e6),
+                };
+                let which = "of all projects, for good";
+                self.prompt = Some(Prompt::Choice {
+                    question: format!("Delete {} ({size}) {which}?", dialogs(files)),
+                    options: vec![('d', "Delete", Action::ClearDialogs)],
+                });
+            }
+        }
+    }
+
+    fn list_dialogs(&mut self, mut entries: Vec<Entry>) {
+        if entries.is_empty() {
+            self.notice = "there are no dialogs yet".into();
+            return;
+        }
+        let project = self.project_folder();
+        // Otherwise they stay in order.
+        entries.sort_by_key(|entry| entry.project != project);
+        let item = |entry: Entry| Item {
+            title: first_words(&entry.question, LISTED),
+            note: if entry.project == project {
+                age(entry.used)
+            } else {
+                format!("{}, {}", shown(&entry.project), age(entry.used))
+            },
+            action: Action::OpenDialog(entry.file),
+        };
+        let items = entries.into_iter().map(item).collect();
+        self.prompt = Some(Prompt::List(List::new("Open dialog", items)));
     }
 
     pub(super) fn stop_reply(&mut self) {
@@ -466,12 +614,12 @@ mod tests {
             ("Why?", "dialog: Why?"),
             ("a\n\n  b", "dialog: a b"),
             (
-                "Why does this function lock up twice?",
-                "dialog: Why does this function lock…",
+                "Why does this function lock up twice a day?",
+                "dialog: Why does this function lock up…",
             ),
             (
                 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "dialog: aaaaaaaaaaaaaaaaaaaaaaaaaaaaa…",
+                "dialog: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…",
             ),
             ("a\u{1b}[2J", "dialog: a␛[2J"),
         ] {
