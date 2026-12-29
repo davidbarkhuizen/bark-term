@@ -1736,7 +1736,7 @@ impl App {
                     text.replace('\n', ending)
                 };
                 let pieces: Vec<_> = pieces.iter().map(convert).collect();
-                document.buffer.paste(&pieces);
+                document.buffer.paste(&pieces, ending);
             }
         }
     }

@@ -235,9 +235,10 @@ impl Buffer {
         self.edit(edits, step, After::Collapse(self.cursors.primary));
     }
 
-    /// Pastes one piece per cursor if the counts match, otherwise all at each.
-    pub fn paste(&mut self, pieces: &[String]) {
-        let joined = pieces.join("\n");
+    /// Pastes one piece per cursor if the counts match, otherwise all at each,
+    /// joined with `ending`.
+    pub fn paste(&mut self, pieces: &[String], ending: &str) {
+        let joined = join(pieces, ending);
         let one_each = pieces.len() == self.cursors.all.len();
         let edits = self
             .cursors
@@ -789,6 +790,18 @@ fn merge(selections: Vec<Selection>, primary: usize) -> Cursors {
     Cursors { all, primary: kept }
 }
 
+/// The text of several pieces, each on a line of its own.
+pub fn join(pieces: &[String], ending: &str) -> String {
+    let mut text = String::new();
+    for piece in pieces {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push_str(ending);
+        }
+        text.push_str(piece);
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -850,7 +863,7 @@ mod tests {
                     4 => b.move_all(Motion::WordRight, true),
                     5 => b.add_next_match(),
                     6 => drop(b.cut()),
-                    7 => b.paste(&["1".into(), "2".into(), "3".into()]),
+                    7 => b.paste(&["1".into(), "2".into(), "3".into()], "\n"),
                     8 => b.indent("  "),
                     9 => b.outdent(2),
                     10 => b.delete(Motion::Right),
@@ -901,11 +914,15 @@ mod tests {
         let mut b = buffer("one\ntwo");
         assert_eq!(b.copy(), ["one\n"]);
         cursors(&mut b, &[0, 4]);
-        b.paste(&["1".into(), "2".into()]);
+        b.paste(&["1".into(), "2".into()], "\n");
         assert_eq!(b.rope().to_string(), "1one\n2two");
         b.undo();
-        b.paste(&["1".into(), "2".into(), "3".into()]);
-        assert_eq!(b.rope().to_string(), "1\n2\n3one\n1\n2\n3two");
+        b.paste(&["1".into(), "2".into(), "3".into()], "\r\n");
+        assert_eq!(b.rope().to_string(), "1\r\n2\r\n3one\n1\r\n2\r\n3two");
+        // Whole lines already have their endings.
+        let mut b = buffer("");
+        b.paste(&["1\n".into(), "2\n".into()], "\n");
+        assert_eq!(b.rope().to_string(), "1\n2\n");
     }
 
     #[test]

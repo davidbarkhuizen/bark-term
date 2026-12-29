@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
+use brk_edit_core::join;
 use crossterm::clipboard::CopyToClipboard;
 use crossterm::execute;
 
@@ -65,7 +66,7 @@ impl Clipboard {
         if pieces.iter().all(String::is_empty) {
             return;
         }
-        let _ = self.requests.send(Request::Copy(pieces.join("\n")));
+        let _ = self.requests.send(Request::Copy(join(&pieces, "\n")));
         self.pieces = pieces;
     }
 
@@ -78,7 +79,7 @@ impl Clipboard {
     pub fn paste(&self, desktop: Option<String>) -> Vec<String> {
         match desktop {
             // Another program has copied something since.
-            Some(text) if text != self.pieces.join("\n") => vec![text],
+            Some(text) if text != join(&self.pieces, "\n") => vec![text],
             _ => self.pieces.clone(),
         }
     }

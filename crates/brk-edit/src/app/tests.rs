@@ -519,6 +519,15 @@ fn copy_and_paste_with_several_cursors() {
     assert_eq!(run.text(), "ba\ndc\n");
     run.press("esc");
     assert_eq!(run.app.document().buffer.selections().len(), 1);
+
+    let mut run = start(&[("a", "ab\r\ncd\r\n")], &["a"]);
+    run.press("alt+down");
+    run.press("ctrl+shift+right");
+    run.press("ctrl+c");
+    run.press("esc");
+    run.press("ctrl+end");
+    run.press("ctrl+v");
+    assert_eq!(run.text(), "ab\r\ncd\r\nab\r\ncd");
 }
 
 #[test]
