@@ -20,8 +20,16 @@ pub struct Theme {
     pub chosen: Style,
     /// Code in the Markdown preview.
     pub code: Style,
-    kinds: Option<[u8; 11]>,
+    /// The kinds of code, in the order of `Kind`.
+    kinds: [Style; 11],
 }
+
+/// The themes that are part of the program.
+pub const THEMES: [(&str, Theme); 3] = [
+    ("terminal", Theme::TERMINAL),
+    ("dark", Theme::DARK),
+    ("light", Theme::LIGHT),
+];
 
 const fn on(fg: u8, bg: u8) -> Style {
     Style::new().fg(Color::Indexed(fg)).bg(Color::Indexed(bg))
@@ -29,6 +37,39 @@ const fn on(fg: u8, bg: u8) -> Style {
 
 const fn bg(colour: u8) -> Style {
     Style::new().bg(Color::Indexed(colour))
+}
+
+const fn palette(numbers: [u8; 11]) -> [Style; 11] {
+    let mut colours = [Color::Reset; 11];
+    let mut i = 0;
+    while i < colours.len() {
+        colours[i] = Color::Indexed(numbers[i]);
+        i += 1;
+    }
+    kinds(colours)
+}
+
+const fn kinds(colours: [Color; 11]) -> [Style; 11] {
+    let mut styles = [Style::new(); 11];
+    let mut i = 0;
+    while i < styles.len() {
+        styles[i] = Style::new().fg(colours[i]);
+        i += 1;
+    }
+    let marked = [
+        (Kind::Comment, Modifier::ITALIC),
+        (Kind::Emphasis, Modifier::ITALIC),
+        (Kind::Heading, Modifier::BOLD),
+        (Kind::Strong, Modifier::BOLD),
+        (Kind::Link, Modifier::UNDERLINED),
+    ];
+    let mut i = 0;
+    while i < marked.len() {
+        let kind = marked[i].0 as usize;
+        styles[kind] = styles[kind].add_modifier(marked[i].1);
+        i += 1;
+    }
+    styles
 }
 
 impl Theme {
@@ -45,7 +86,19 @@ impl Theme {
         current_tab: Style::new().add_modifier(Modifier::BOLD),
         chosen: Style::new().add_modifier(Modifier::REVERSED),
         code: Style::new().fg(Color::White).bg(Color::DarkGray),
-        kinds: None,
+        kinds: kinds([
+            Color::DarkGray,
+            Color::LightMagenta,
+            Color::Reset,
+            Color::LightBlue,
+            Color::LightBlue,
+            Color::Magenta,
+            Color::LightBlue,
+            Color::Cyan,
+            Color::Green,
+            Color::Reset,
+            Color::Yellow,
+        ]),
     };
 
     pub const DARK: Self = Self {
@@ -59,7 +112,7 @@ impl Theme {
         current_tab: on(255, 234).add_modifier(Modifier::BOLD),
         chosen: on(255, 24),
         code: bg(237),
-        kinds: Some([244, 180, 252, 117, 117, 176, 117, 152, 150, 252, 222]),
+        kinds: palette([244, 180, 252, 117, 117, 176, 117, 152, 150, 252, 222]),
     };
 
     pub const LIGHT: Self = Self {
@@ -73,39 +126,53 @@ impl Theme {
         current_tab: on(232, 231).add_modifier(Modifier::BOLD),
         chosen: on(232, 153),
         code: bg(254),
-        kinds: Some([243, 130, 235, 25, 25, 90, 25, 24, 28, 235, 94]),
+        kinds: palette([243, 130, 235, 25, 25, 90, 25, 24, 28, 235, 94]),
     };
 
     pub fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "terminal" => Self::TERMINAL,
-            "dark" => Self::DARK,
-            "light" => Self::LIGHT,
-            _ => return None,
-        })
+        let found = THEMES.iter().find(|(known, _)| *known == name);
+        found.map(|(_, theme)| *theme)
     }
 
     pub fn kind(&self, kind: Kind) -> Style {
-        let (index, terminal) = match kind {
-            Kind::Comment => (0, Color::DarkGray),
-            Kind::Constant => (1, Color::LightMagenta),
-            Kind::Emphasis => (2, Color::Reset),
-            Kind::Function => (3, Color::LightBlue),
-            Kind::Heading => (4, Color::LightBlue),
-            Kind::Keyword => (5, Color::Magenta),
-            Kind::Link => (6, Color::LightBlue),
-            Kind::Property => (7, Color::Cyan),
-            Kind::String => (8, Color::Green),
-            Kind::Strong => (9, Color::Reset),
-            Kind::Type => (10, Color::Yellow),
-        };
-        let colour = self.kinds.map_or(terminal, |k| Color::Indexed(k[index]));
-        let style = Style::new().fg(colour);
-        match kind {
-            Kind::Comment | Kind::Emphasis => style.add_modifier(Modifier::ITALIC),
-            Kind::Heading | Kind::Strong => style.add_modifier(Modifier::BOLD),
-            Kind::Link => style.add_modifier(Modifier::UNDERLINED),
-            _ => style,
-        }
+        self.kinds[kind as usize]
+    }
+
+    /// The parts of the screen, by the names that theme files use.
+    pub fn screen(&mut self) -> [(&'static str, &mut Style); 10] {
+        [
+            ("text", &mut self.text),
+            ("dim", &mut self.dim),
+            ("current-number", &mut self.current_number),
+            ("current-line", &mut self.current_line),
+            ("selection", &mut self.selection),
+            ("found", &mut self.found),
+            ("bar", &mut self.bar),
+            ("current-tab", &mut self.current_tab),
+            ("chosen", &mut self.chosen),
+            ("code", &mut self.code),
+        ]
+    }
+
+    /// The kinds of code, by the names that theme files use.
+    pub fn code(&mut self) -> [(&'static str, &mut Style); 11] {
+        const NAMES: [(&str, Kind); 11] = [
+            ("comment", Kind::Comment),
+            ("constant", Kind::Constant),
+            ("emphasis", Kind::Emphasis),
+            ("function", Kind::Function),
+            ("heading", Kind::Heading),
+            ("keyword", Kind::Keyword),
+            ("link", Kind::Link),
+            ("property", Kind::Property),
+            ("string", Kind::String),
+            ("strong", Kind::Strong),
+            ("type", Kind::Type),
+        ];
+        let mut styles = self.kinds.each_mut().map(Some);
+        NAMES.map(|(name, kind)| {
+            let style = styles[kind as usize].take();
+            (name, style.expect("each kind has one name"))
+        })
     }
 }

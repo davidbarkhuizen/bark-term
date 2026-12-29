@@ -157,12 +157,12 @@ Two rules keep the result from being surprising:
 **Rules**
 
 - `base` must be a built-in theme, so themes cannot refer to each other in a circle. Without it, the base is `terminal`.
-- A theme file cannot have the name of a built-in theme. The built-in one is used, with a message.
+- A theme file cannot have the name of a built-in theme. The built-in one is used, and saving such a file in the editor says so.
 - A name must be a plain file name, without `/`, and not start with a dot.
 - A missing or invalid theme gives a message that names the theme and the problem, and the last valid theme stays in use, as in CONF-2. At the start, that is `terminal`. The other settings still apply.
 - The theme that the settings name is watched like the settings file, also while its file is missing or invalid. Repairing it therefore applies it, in every running editor. Saving it in the editor applies it at once.
 - Loading a theme needs the disk, so the message on saving comes when that is done: `saved and applied`, or `saved, but not applied: ` and the reason. If themes finish loading out of order, only the one that was asked for last counts.
-- Opening a theme file that does not exist yet creates the `themes` folder, so that it can be saved, and offers a template. This has `base` and every name, commented out.
+- Opening a theme file that does not exist yet creates the `themes` folder, so that it can be saved, and offers a template. This is based on `dark`, and lists every name with its value there, commented out.
 
 Headings in the preview, and some labels, add bold or underline of their own to these styles. A theme cannot turn those off, as they show the level of a heading.
 
@@ -233,5 +233,5 @@ Not proposed: settings for each project, exact RGB colours, separate themes by t
 Three pull requests, each useful alone:
 
 1. The settings file: soft wrap on by default, creating the file, keeping changes, applying changes made elsewhere, and the gap in section 4. **Built.**
-2. Theme files.
+2. Theme files. **Built.**
 3. Change Theme.

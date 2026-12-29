@@ -24,7 +24,8 @@ use brk_edit_tui::crossterm::event::{
 };
 use brk_edit_tui::ratatui::Frame;
 use brk_edit_tui::{
-    Clipboard, ClipboardReply, Event, Field, Input, Session, Sheet, printable, send_to_terminal,
+    Clipboard, ClipboardReply, Event, Field, Input, Session, Sheet, Theme, printable,
+    send_to_terminal,
 };
 
 use crate::command::{Command, Key, Keymap, Movement, page};
@@ -33,6 +34,7 @@ use crate::disk::{self, Done, Id, Job, Keep, Opened, Save, Watched};
 use crate::document::Document;
 use crate::draw::{Places, Scene, draw};
 use crate::prompt::{Action, FindBar, Item, List, PathField, Prompt, parse_line};
+use crate::themes;
 use find::{Edits, Find, Key as FindKey};
 pub use preview::{Preview, split};
 pub use project::{Results, Row};
@@ -131,6 +133,15 @@ pub struct App {
     settings_due: Option<Instant>,
     /// Changes on their way to the settings file.
     settings_changing: usize,
+    theme: Theme,
+    /// The file of the theme that the settings name, even if it is not valid.
+    theme_file: Option<PathBuf>,
+    /// Why that theme is not in use.
+    theme_error: Option<String>,
+    /// The last theme that was asked for.
+    theme_asked: Option<settings::Asked>,
+    /// When to read the theme file again.
+    theme_due: Option<Instant>,
     keys: Keymap,
     files: Files,
     clipboard: Clipboard,
@@ -182,6 +193,11 @@ impl App {
             notice = format!("default settings used: {error}");
             Settings::default()
         });
+        let found = themes::find(setup.files.themes.as_deref(), &settings.theme);
+        let theme_error = found.theme.as_ref().err().cloned();
+        if let Some(error) = &theme_error {
+            notice = settings::theme_notice(&settings.theme, error);
+        }
         let keys = setup.keys_text.and_then(|text| {
             let parse = |text: String| config::parse_keys(&text);
             text.map_or(Ok(Keymap::default()), parse)
@@ -216,6 +232,11 @@ impl App {
             settings,
             settings_seen,
             settings_due: None,
+            theme: found.theme.map_or(Theme::TERMINAL, |theme| *theme),
+            theme_file: found.file,
+            theme_error,
+            theme_asked: None,
+            theme_due: None,
             settings_changing: 0,
             keys,
             files: setup.files,
@@ -315,7 +336,7 @@ impl App {
                 prompt: self.prompt.as_mut(),
                 notice: &notice,
                 request: &request,
-                theme: &self.settings.colours(),
+                theme: &self.theme,
             },
         );
     }
@@ -339,7 +360,7 @@ impl App {
             .flatten();
         let tree = self.tree.as_ref().and_then(Tree::due);
         let scroll = self.tree.as_ref().and_then(Tree::scroll_due);
-        let others = [paste, tree, scroll, self.settings_due];
+        let others = [paste, tree, scroll, self.settings_due, self.theme_due];
         documents.chain(others.into_iter().flatten()).min()
     }
 
@@ -355,6 +376,7 @@ impl App {
         }
         self.scroll_while_dragging(now);
         self.read_settings(now);
+        self.read_theme(now);
         for i in 0..self.documents.len() {
             let document = &mut self.documents[i];
             document.notice_edits(now);
@@ -483,7 +505,10 @@ impl App {
         let files = self.documents.iter().filter_map(|d| d.path.clone());
         let folders = self.tree.as_ref().map_or(HashSet::new(), Tree::folders);
         self.send(Job::Watch(Watched {
-            files: files.chain(self.files.settings.clone()).collect(),
+            files: files
+                .chain(self.files.settings.clone())
+                .chain(self.theme_file.clone())
+                .collect(),
             folders,
         }));
     }
@@ -652,6 +677,11 @@ impl App {
                     self.replaced(Some(report));
                 }
             }
+            Done::Theme {
+                request,
+                name,
+                found,
+            } => self.theme_found(request, name, found),
             Done::Settings(read) => self.settings_read(read),
             Done::SettingChanged { notice, result } => self.setting_changed(&notice, result),
             Done::Changed(paths) => {
@@ -668,6 +698,9 @@ impl App {
                     .is_some_and(|p| paths.contains(p))
                 {
                     self.settings_due = due;
+                }
+                if self.theme_file.as_ref().is_some_and(|p| paths.contains(p)) {
+                    self.theme_due = due;
                 }
             }
         }
@@ -691,6 +724,8 @@ impl App {
             Some(self.settings.file())
         } else if Some(&path) == self.files.keys.as_ref() {
             Some(config::keys_template())
+        } else if self.theme_at(&path).is_some() {
+            Some(themes::template())
         } else {
             None
         };
@@ -1084,9 +1119,18 @@ impl App {
                 self.settings_in_file = settings;
             });
             self.settings_seen = Ok(Some(text));
+            if result.is_ok() && !self.use_theme(settings::Why::Saved) {
+                // The message comes when the theme does.
+                return;
+            }
             result
         } else if is_file(&self.files.keys, path) {
             config::parse_keys(&text()).map(|keys| self.keys = keys)
+        } else if let Some(name) = self.theme_at(path) {
+            match self.theme_saved(&name, &text()) {
+                Some(result) => result,
+                None => return,
+            }
         } else {
             return;
         };

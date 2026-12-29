@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 
 use brk_edit_core::{Indent, Rope};
 use brk_edit_project::{Fingerprint, Loaded, NOT_UTF8, SaveError, Store, absolute_var};
-use brk_edit_tui::Theme;
 use toml::de::DeTable;
 use toml::{Table, Value};
 
 use crate::command::{COMMANDS, Keymap};
+use crate::themes;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -33,10 +33,6 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub fn colours(&self) -> Theme {
-        Theme::named(&self.theme).unwrap_or(Theme::TERMINAL)
-    }
-
     /// A settings file that says all of this.
     pub fn file(&self) -> String {
         let Self {
@@ -54,7 +50,8 @@ impl Settings {
             "\
 # Settings for brk-edit. Changes apply when this file is saved.
 
-# Colours: \"terminal\" uses your terminal's own. Or \"dark\", or \"light\".
+# Colours: \"terminal\" uses your terminal's own. Or \"dark\", or \"light\", or the
+# name of a file in the themes folder beside this one, without .toml.
 theme = {theme}
 
 # Wrap long lines to fit the window.
@@ -98,6 +95,8 @@ indent = {indent}
 pub struct Files {
     pub settings: Option<PathBuf>,
     pub keys: Option<PathBuf>,
+    /// The folder of the user's own themes.
+    pub themes: Option<PathBuf>,
 }
 
 impl Files {
@@ -108,6 +107,7 @@ impl Files {
         Self {
             settings: file("settings.toml"),
             keys: file("keys.toml"),
+            themes: file("themes"),
         }
     }
 }
@@ -188,7 +188,7 @@ fn with_setting(text: &str, name: &str, value: &str) -> Result<String, String> {
     Ok(new)
 }
 
-fn table(text: &str) -> Result<Table, String> {
+pub fn table(text: &str) -> Result<Table, String> {
     text.parse::<Table>().map_err(|error| explain(text, &error))
 }
 
@@ -215,9 +215,9 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
             "theme" => {
                 settings.theme = value
                     .as_str()
-                    .filter(|name| Theme::named(name).is_some())
+                    .filter(|name| themes::is_name(name))
                     .map(str::to_owned)
-                    .ok_or_else(|| bad("\"terminal\", \"dark\" or \"light\""))?;
+                    .ok_or_else(|| bad("the name of a theme, such as \"dark\""))?;
             }
             "soft-wrap" => {
                 settings.soft_wrap = value.as_bool().ok_or_else(|| bad("true or false"))?;
@@ -335,7 +335,8 @@ mod tests {
     fn mistakes_are_explained() {
         for (text, expected) in [
             ("theme = 'dark'\nx =", "line 2"),
-            ("theme = 'pink'", "theme must be"),
+            ("theme = 'a/b'", "theme must be"),
+            ("theme = 1", "theme must be"),
             ("tab-width = 0", "tab-width must be"),
             ("indent = 'x'", "indent must be"),
             ("soft-wrap = 1", "true or false"),

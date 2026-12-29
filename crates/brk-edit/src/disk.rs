@@ -18,6 +18,7 @@ use notify::event::ModifyKind;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::config::{self, Settings};
+use crate::themes::{self, Found};
 
 /// Identifies an open document, whatever its tab or path.
 pub type Id = u64;
@@ -60,6 +61,11 @@ pub enum Job {
     List(PathBuf),
     Tree(TreeJob),
     ReadSettings(PathBuf),
+    FindTheme {
+        request: u64,
+        folder: Option<PathBuf>,
+        name: String,
+    },
     /// Answers when everything before it is done.
     Finish(Sender<()>),
     ChangeSetting(Change),
@@ -164,6 +170,11 @@ pub enum Done {
     },
     /// The text of the settings file, if there is one.
     Settings(Result<Option<String>, String>),
+    Theme {
+        request: u64,
+        name: String,
+        found: Found,
+    },
     /// The settings file's new text, after a change.
     SettingChanged {
         notice: String,
@@ -287,6 +298,15 @@ fn work(job: Job, store: Option<&Store>) -> Option<Done> {
                 TreeJob::Delete(path) => tree::delete(path),
             },
             job,
+        },
+        Job::FindTheme {
+            request,
+            folder,
+            name,
+        } => Done::Theme {
+            request,
+            found: themes::find(folder.as_deref(), &name),
+            name,
         },
         Job::ReadSettings(path) => Done::Settings(config::read(&path)),
         Job::ChangeSetting(change) => Done::SettingChanged {
@@ -454,14 +474,19 @@ impl Watch {
         }
     }
 
-    /// Returns the files in folders that were not watched until now.
+    /// Returns the files that were not watched until now.
     fn set(&mut self, wanted: Watched) -> Vec<PathBuf> {
         let parents = wanted.files.iter().filter_map(|f| f.parent());
         let parents = parents.map(Path::to_owned);
         let folders: HashSet<PathBuf> = parents.chain(wanted.folders.iter().cloned()).collect();
-        let is_new = |file: &&PathBuf| file.parent().is_some_and(|f| !self.folders.contains(f));
+        let mut current = self.wanted.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_new = |file: &&PathBuf| {
+            !current.files.contains(*file)
+                || file.parent().is_some_and(|f| !self.folders.contains(f))
+        };
         let new = wanted.files.iter().filter(is_new).cloned().collect();
-        *self.wanted.lock().unwrap_or_else(PoisonError::into_inner) = wanted;
+        *current = wanted;
+        drop(current);
         let Some(watcher) = &mut self.watcher else {
             return new;
         };
