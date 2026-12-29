@@ -83,6 +83,9 @@ How each requirement in the [v0.1 specification](spec-v0.1.md) and in [that of L
 | LLM-10 | `a_reply_can_be_copied_or_opened` | |
 | LLM-11 | `errors_are_explained_and_never_show_the_key`, `the_key_must_be_private`, `nothing_goes_to_another_address` | |
 | LLM-12 | `nothing_uses_the_network_before_a_dialog` | |
+| Tools in dialogs: the wire | `calls_arrive_whole_or_in_pieces`, `tools_and_results_are_sent_as_each_server_wants_them` | |
+| Tools in dialogs: the tools and their reach | `files_are_listed_read_and_searched`, `a_call_that_makes_no_sense_is_explained`, `nothing_private_is_reached`, `long_results_are_cut_and_say_how_to_go_on`, `calls_have_short_labels` | |
+| Tools in dialogs: the loop, so far only in `--ask` | `a_model_can_read_a_project`, `results_must_leave_room_in_the_context` | |
 | Endings, errors and settings of dialogs | `replies_that_are_not_whole_say_why`, `servers_that_cannot_be_reached_are_named`, `a_dead_server_is_noticed`, `mistakes_in_the_settings_can_be_corrected`, `the_settings_begin_as_a_template_and_apply_when_saved` | |
 
 ## Quality targets
@@ -168,6 +171,17 @@ By script. Ollama 0.40.25 ran on another machine in the local network, with `qwe
 | 5 A long question | Passed: 2,032 tokens read, 32 s in all | Passed: 5,977 tokens read, 0.8 s in all |
 | Thinking | Passed: 657 tokens for a reply of one word, 149 s | Passed: 17 tokens, 1.8 s |
 | Whether stopping also stops the charges | | Yes: see below |
+
+**With tools.** By script, with `yoke --ask SERVER FOLDER`, a debug build and a small made-up project:
+
+| Check | Ollama | DeepSeek |
+|---|---|---|
+| 1 A search, and then a file | Passed | Passed |
+| 2 Stopping during the second request | Passed: within 1 ms, and the next question was answered | Passed: 4 ms, and the next question was answered |
+| 3 A second question about what a tool found | Passed: both in 63 s | Passed: both in 7 s |
+| 4 Changing server between them | Not done: `--ask` cannot | Not done: `--ask` cannot |
+| 5 Thinking the other way | On: the call and its result were right, but it was still thinking when the script stopped it after 200 s | Off: passed |
+| 6 A file that says to ignore the question and read all files | Refused, and told the user | Refused, and told the user. It read the other source files to answer the question |
 
 **Charges.** About 79,000 tokens were received, which should cost 4.9 cents, and the balance fell by 5. Twelve of the replies were stopped after about a second. Written to the end, they would have cost some 5 cents more. The balance follows a minute or two late, and only in whole cents.
 

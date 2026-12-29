@@ -122,7 +122,7 @@ think = "high"         # or "off", "low", "max"
 
 The key for DeepSeek comes from the variable `DEEPSEEK_API_KEY`, or from the file `~/.config/yoke/deepseek.key`, which only you may be able to read (`chmod 600`).
 
-`yoke --ask ollama` or `--ask deepseek` asks each line that you type, without the editor.
+`yoke --ask ollama` or `--ask deepseek` asks each line that you type, without the editor. With a folder after it, the model may list, read and search the files there, except those that Git ignores. What it finds is sent to the server without asking.
 
 ## Settings
 

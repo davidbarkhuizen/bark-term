@@ -77,6 +77,37 @@ pub struct LineMatch {
     pub replacement: Option<String>,
 }
 
+/// Goes through what Git would track in a folder or, if `inside` is given, only
+/// through that part of it.
+fn walk(folder: &Path, inside: Option<&Path>) -> WalkBuilder {
+    let inside = inside.map(Path::to_owned);
+    let mut walk = WalkBuilder::new(folder);
+    walk.hidden(false)
+        // Only Git's own rules count.
+        .ignore(false)
+        .filter_entry(move |entry| {
+            let path = entry.path();
+            let on_the_way =
+                |inside: &PathBuf| inside.starts_with(path) || path.starts_with(inside);
+            entry.file_name() != ".git" && inside.as_ref().is_none_or(on_the_way)
+        });
+    walk
+}
+
+/// The files that a search of `folder` would visit and that are in `inside`, or
+/// are `inside` itself. In order. Both paths must be resolved.
+pub fn files(folder: &Path, inside: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
+    let entries = walk(folder, Some(inside)).build();
+    let entries = entries.take_while(|_| !cancel.load(Ordering::Relaxed));
+    let files = entries.filter_map(|entry| {
+        let entry = entry.ok()?;
+        entry.file_type()?.is_file().then(|| entry.into_path())
+    });
+    let mut files: Vec<_> = files.filter(|file| file.starts_with(inside)).collect();
+    files.sort();
+    files
+}
+
 impl Search<'_> {
     pub fn run(&self, send: impl Fn(SearchEvent) + Sync) {
         let incomplete = Mutex::new(Vec::new());
@@ -94,12 +125,7 @@ impl Search<'_> {
                 send(SearchEvent::File(found));
             }
         };
-        let walk = WalkBuilder::new(self.folder)
-            .hidden(false)
-            // Only Git's own rules count.
-            .ignore(false)
-            .filter_entry(|entry| entry.file_name() != ".git")
-            .build_parallel();
+        let walk = walk(self.folder, None).build_parallel();
         walk.run(|| {
             Box::new(|entry| {
                 if self.cancel.load(Ordering::Relaxed) || full() {

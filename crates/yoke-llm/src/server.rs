@@ -74,6 +74,8 @@ pub struct Details {
     pub context: Option<u64>,
     /// `on`, `off` or levels. Empty if there is nothing to choose.
     pub think: Vec<String>,
+    /// Whether it can call tools. None if the server does not say.
+    pub tools: Option<bool>,
 }
 
 impl Server {

@@ -58,10 +58,15 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 impl Store {
     /// Uses `$XDG_STATE_HOME/yoke`, or `~/.local/state/yoke`.
     pub fn open() -> io::Result<Self> {
+        let place = Self::place().ok_or_else(|| io::Error::other("HOME is not set"))?;
+        Self::at(&place)
+    }
+
+    /// The folder that `open` uses, which need not exist yet.
+    pub fn place() -> Option<PathBuf> {
         let state = absolute_var("XDG_STATE_HOME")
-            .or_else(|| Some(absolute_var("HOME")?.join(".local/state")))
-            .ok_or_else(|| io::Error::other("HOME is not set"))?;
-        Self::at(&state.join("yoke"))
+            .or_else(|| Some(absolute_var("HOME")?.join(".local/state")));
+        Some(state?.join("yoke"))
     }
 
     pub fn at(folder: &Path) -> io::Result<Self> {

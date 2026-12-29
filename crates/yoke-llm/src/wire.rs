@@ -2,13 +2,16 @@
 
 use serde_json::{Value, json};
 
-use crate::{Details, From, Kind, Model, Phase, Request, Usage};
+use crate::{Call, Details, Kind, Message, Model, Phase, Request, Usage};
 
 /// Something in one line of a reply.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Part {
     Thinking(String),
     Text(String),
+    /// A call or, if it has a number, perhaps only a piece of the call with
+    /// that number.
+    Call(Option<u64>, Call),
     Usage(Usage),
     /// Why the model stopped writing.
     Reason(String),
@@ -24,20 +27,15 @@ pub fn path(kind: Kind) -> &'static str {
 }
 
 pub fn body(request: &Request) -> Value {
-    let messages = request.messages.iter().map(|message| {
-        let role = match message.from {
-            From::User => "user",
-            From::Model => "assistant",
-        };
-        json!({ "role": role, "content": message.text })
-    });
+    let kind = request.server.kind();
+    let messages = request.messages.iter().map(|m| message(kind, m));
     let mut body = json!({
         "model": request.model,
         "messages": messages.collect::<Vec<_>>(),
         "stream": true,
     });
     let think = request.think.as_deref();
-    match request.server.kind() {
+    match kind {
         Kind::Ollama => {
             match think {
                 Some("on") => body["think"] = true.into(),
@@ -64,7 +62,69 @@ pub fn body(request: &Request) -> Value {
             }
         }
     }
+    if !request.tools.is_empty() {
+        let tools = request.tools.iter().map(|tool| {
+            let function = json!({
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": tool.parameters,
+            });
+            json!({ "type": "function", "function": function })
+        });
+        body["tools"] = tools.collect();
+        match kind {
+            // Otherwise it drops the oldest messages without a word if there
+            // are too many, and the question is one of them.
+            Kind::Ollama => body["truncate"] = false.into(),
+            Kind::DeepSeek if request.last => body["tool_choice"] = "none".into(),
+            Kind::DeepSeek => {}
+        }
+    }
     body
+}
+
+fn message(kind: Kind, message: &Message) -> Value {
+    match message {
+        Message::User(text) => json!({ "role": "user", "content": text }),
+        Message::Model {
+            text,
+            thinking,
+            calls,
+        } => {
+            let mut message = json!({ "role": "assistant", "content": text });
+            match kind {
+                Kind::Ollama if thinking.is_empty() => {}
+                Kind::Ollama => message["thinking"] = thinking.as_str().into(),
+                // It refuses calls without this, but it may be empty, as when
+                // thinking was off or another server wrote them.
+                Kind::DeepSeek => message["reasoning_content"] = thinking.as_str().into(),
+            }
+            if !calls.is_empty() {
+                message["tool_calls"] = calls.iter().map(|c| call(kind, c)).collect();
+            }
+            message
+        }
+        Message::Result { id, name, text } => {
+            let mut result = json!({ "role": "tool", "tool_call_id": id, "content": text });
+            if kind == Kind::Ollama {
+                result["tool_name"] = name.as_str().into();
+            }
+            result
+        }
+    }
+}
+
+fn call(kind: Kind, call: &Call) -> Value {
+    let arguments = match kind {
+        Kind::DeepSeek => call.arguments.as_str().into(),
+        // It takes nothing but an object. The model was told what was wrong.
+        Kind::Ollama => serde_json::from_str(&call.arguments)
+            .ok()
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({})),
+    };
+    let function = json!({ "name": call.name, "arguments": arguments });
+    json!({ "id": call.id, "type": "function", "function": function })
 }
 
 /// Reads one line of a reply, or returns the error that it holds.
@@ -89,14 +149,16 @@ pub fn parts(kind: Kind, line: &[u8]) -> Result<Vec<Part>, String> {
         return Err(error.to_owned());
     }
     let mut parts = Vec::new();
+    let count = |value: &Value| value.as_u64().unwrap_or(0);
     let text = |value: &Value| value.as_str().filter(|t| !t.is_empty()).map(str::to_owned);
     let choice = &value["choices"][0];
-    let (thinking, answer, reason) = match kind {
+    let (thinking, answer, calls, reason) = match kind {
         Kind::Ollama => {
             let message = &value["message"];
             (
                 &message["thinking"],
                 &message["content"],
+                &message["tool_calls"],
                 &value["done_reason"],
             )
         }
@@ -105,13 +167,35 @@ pub fn parts(kind: Kind, line: &[u8]) -> Result<Vec<Part>, String> {
             (
                 &delta["reasoning_content"],
                 &delta["content"],
+                &delta["tool_calls"],
                 &choice["finish_reason"],
             )
         }
     };
     parts.extend(text(thinking).map(Part::Thinking));
     parts.extend(text(answer).map(Part::Text));
-    let count = |value: &Value| value.as_u64().unwrap_or(0);
+    for call in calls.as_array().into_iter().flatten() {
+        let function = &call["function"];
+        let part = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let arguments = match &function["arguments"] {
+            Value::Null => String::new(),
+            Value::String(text) => text.clone(),
+            value => value.to_string(),
+        };
+        let number = match kind {
+            // Always whole, and not always numbered.
+            Kind::Ollama => None,
+            Kind::DeepSeek => Some(count(&call["index"])),
+        };
+        parts.push(Part::Call(
+            number,
+            Call {
+                id: part(&call["id"]),
+                name: part(&function["name"]),
+                arguments,
+            },
+        ));
+    }
     let done = value["done"] == true;
     let usage = &value["usage"];
     if done {
@@ -177,6 +261,7 @@ pub fn deepseek_details(models: &Value, model: &str) -> Details {
         remote: Some(true),
         context: found.and_then(|m| m["context_window"].as_u64()),
         think,
+        tools: None,
     }
 }
 
@@ -187,14 +272,14 @@ pub fn ollama_details(shown: &Value) -> Details {
         Value::Bool(false) => Some("off".to_owned()),
         value => value.as_str().map(str::to_owned),
     };
+    let able = shown["capabilities"].as_array();
+    let able = |what: &str| able.is_some_and(|all| all.iter().any(|c| c == what));
     let think: Vec<_> = match shown["thinking"]["values"].as_array() {
         Some(values) => values.iter().filter_map(level).collect(),
         // Older servers only say that it can think.
         None => {
-            let able = shown["capabilities"].as_array();
-            let able = able.is_some_and(|all| all.iter().any(|c| c == "thinking"));
             let both = ["off", "on"].map(str::to_owned);
-            both.into_iter().filter(|_| able).collect()
+            both.into_iter().filter(|_| able("thinking")).collect()
         }
     };
     Details {
@@ -202,6 +287,7 @@ pub fn ollama_details(shown: &Value) -> Details {
         context: shown["serving_context_length"].as_u64(),
         // A single one is no choice.
         think: if think.len() > 1 { think } else { Vec::new() },
+        tools: shown["capabilities"].is_array().then(|| able("tools")),
     }
 }
 

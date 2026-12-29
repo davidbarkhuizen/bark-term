@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use yoke_core::{Buffer, Motion, Rope, Selection};
 use yoke_llm::{Details, Kind, Model, models};
-use yoke_llm::{Ending, Event, From, Message, Phase, Stop, Usage, ask};
+use yoke_llm::{Ending, Event, Message, Phase, Stop, Usage, ask};
 use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, start_dialog};
 
@@ -198,18 +198,19 @@ impl Dialog {
 
     /// What is sent: only what has a reply, and then the new question.
     fn messages(&self, question: &Exchange) -> Vec<Message> {
-        let message = |from, text| Message { from, text };
         let replied = |e: &&Exchange| matches!(e.end, Some(End::Whole | End::CutOff));
         let before = self.exchanges.iter().filter(replied);
         let before = before.flat_map(|exchange| {
             [
-                message(From::User, exchange.sent()),
-                message(From::Model, exchange.reply.clone()),
+                Message::User(exchange.sent()),
+                Message::Model {
+                    text: exchange.reply.clone(),
+                    thinking: exchange.thinking.clone(),
+                    calls: Vec::new(),
+                },
             ]
         });
-        before
-            .chain([message(From::User, question.sent())])
-            .collect()
+        before.chain([Message::User(question.sent())]).collect()
     }
 
     fn parts(&self) -> Vec<Part> {
@@ -281,11 +282,14 @@ impl Dialog {
                 exchange.reply += &text;
                 "replying"
             }
+            Event::Call(_) => return,
             Event::Done(usage, ending) => {
                 exchange.usage = Some(usage);
                 return self.end(match ending {
                     Ending::Whole => End::Whole,
                     Ending::CutOff => End::CutOff,
+                    // It was not offered any.
+                    Ending::Calls => End::Failed("the model asked for a tool".into()),
                 });
             }
             Event::Stopped => return self.end(End::Stopped),

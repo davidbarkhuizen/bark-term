@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::ask::{Limits, ask_within};
-use crate::{Details, Stop, details, models};
-use crate::{Ending, Event, From, Key, Kind, Message, Model, Phase, Request, Server, Usage};
+use crate::{Call, Details, Stop, Tool, details, models};
+use crate::{Ending, Event, Key, Kind, Message, Model, Phase, Request, Server, Usage};
 
 const BOTH: [Kind; 2] = [Kind::Ollama, Kind::DeepSeek];
 
@@ -163,21 +163,27 @@ fn line(kind: Kind, value: &Value) -> Vec<u8> {
     }
 }
 
-fn request(kind: Kind, address: &str) -> Request {
-    let message = |from, text: &str| Message {
-        from,
+fn said(text: &str, thinking: &str, calls: &[Call]) -> Message {
+    Message::Model {
         text: text.into(),
-    };
+        thinking: thinking.into(),
+        calls: calls.to_vec(),
+    }
+}
+
+fn request(kind: Kind, address: &str) -> Request {
     Request {
         server: Server::fake(kind, address.into()),
         model: "small".into(),
         think: None,
         context: None,
         messages: vec![
-            message(From::User, "one"),
-            message(From::Model, "two"),
-            message(From::User, "three"),
+            Message::User("one".into()),
+            said("two", "hm", &[]),
+            Message::User("three".into()),
         ],
+        tools: Vec::new(),
+        last: false,
     }
 }
 
@@ -258,28 +264,194 @@ fn a_reply_arrives_in_pieces() {
     }
 }
 
+/// The heading and the body of a request.
+fn sent(kind: Kind, change: impl FnOnce(&mut Request)) -> (String, Value) {
+    let server = fake(vec![Send(whole(200, ""))], None);
+    let mut request = request(kind, &server.address);
+    change(&mut request);
+    let (_stop, _events) = ask(PATIENT, request);
+    let (heading, body) = server.asked.recv_timeout(Duration::from_secs(10)).unwrap();
+    (heading, serde_json::from_str(&body).unwrap())
+}
+
+fn call(id: &str, name: &str, arguments: &str) -> Call {
+    Call {
+        id: id.into(),
+        name: name.into(),
+        arguments: arguments.into(),
+    }
+}
+
+#[test]
+fn calls_arrive_whole_or_in_pieces() {
+    let path = r#"{"path":"é\"\\"}"#;
+    let whole = |id: &str, name: &str, arguments: Value| {
+        let function = json!({ "name": name, "arguments": arguments });
+        json!({ "message": { "tool_calls": [{ "id": id, "function": function }] } })
+    };
+    let ollama = [
+        whole("x", "read", serde_json::from_str(path).unwrap()),
+        whole("y", "list", json!({})),
+    ];
+    let piece = |index: u64, id: Option<&str>, name: Option<&str>, arguments: &str| {
+        let function = json!({ "name": name, "arguments": arguments });
+        json!({ "index": index, "id": id, "type": "function", "function": function })
+    };
+    let (start, end) = path.split_at(path.find('"').unwrap() + 10);
+    // The pieces of two calls, mixed, and two in one line.
+    let deepseek = [
+        json!([piece(0, Some("x"), Some("read"), "")]),
+        json!([
+            piece(0, None, None, start),
+            piece(1, Some("y"), Some("list"), "{")
+        ]),
+        json!([piece(1, None, None, "}")]),
+        json!([piece(0, None, None, end)]),
+    ];
+    for (kind, reason) in [(Kind::Ollama, "stop"), (Kind::DeepSeek, "tool_calls")] {
+        let reply = |reason| {
+            let mut bytes = thinking(kind, "hm");
+            bytes.extend(text(kind, "I'll look"));
+            match kind {
+                Kind::Ollama => ollama.iter().for_each(|v| bytes.extend(line(kind, v))),
+                Kind::DeepSeek => deepseek
+                    .iter()
+                    .for_each(|calls| bytes.extend(delta(&json!({ "tool_calls": calls }), None))),
+            }
+            bytes.extend(self::end(kind, reason));
+            let mut script = vec![self::start()];
+            script.extend(bytes.chunks(7).map(|piece| Send(piece.to_vec())));
+            play(kind, script)
+        };
+        let before = [
+            Event::Thinking("hm".into()),
+            Event::Text("I'll look".into()),
+        ];
+        let events = reply(reason);
+        assert_eq!(events[..2], before, "{kind:?}");
+        assert_eq!(
+            events[2..],
+            [
+                Event::Call(call("x", "read", path)),
+                Event::Call(call("y", "list", "{}")),
+                Event::Done(COUNTED, Ending::Calls),
+            ]
+        );
+        // Their arguments may not be whole.
+        let events = reply("length");
+        assert_eq!(events[..2], before);
+        assert_eq!(events[2..], [Event::Done(COUNTED, Ending::CutOff)]);
+    }
+    // An older Ollama gives no ids, but DeepSeek may need them later.
+    let nameless = json!({ "message": { "tool_calls": [
+        { "function": { "name": "a", "arguments": {} } },
+        { "function": { "name": "b", "arguments": {} } },
+    ] } });
+    let kind = Kind::Ollama;
+    let script = [line(kind, &nameless), self::end(kind, "stop")].map(Send);
+    let events = play(kind, [vec![self::start()], script.to_vec()].concat());
+    let [Event::Call(a), Event::Call(b), Event::Done(..)] = &events[..] else {
+        panic!("{events:?}");
+    };
+    assert!(!a.id.is_empty() && !b.id.is_empty() && a.id != b.id);
+}
+
+#[test]
+fn tools_and_results_are_sent_as_each_server_wants_them() {
+    let sent = |kind, last| {
+        let (_, body) = sent(kind, |request| {
+            request.tools = vec![Tool {
+                name: "read",
+                description: "Read it",
+                parameters: json!({ "type": "object" }),
+            }];
+            request.last = last;
+            let calls = [
+                call("x", "read", r#"{"path":"a"}"#),
+                call("y", "read", "{bad"),
+            ];
+            let result = |id: &str, text: &str| Message::Result {
+                id: id.into(),
+                name: "read".into(),
+                text: text.into(),
+            };
+            request.messages = vec![
+                Message::User("one".into()),
+                said("", "hm", &calls),
+                result("x", "1: a"),
+                result("y", "error: no"),
+            ];
+        });
+        body
+    };
+    let function = json!({ "name": "read", "description": "Read it",
+        "parameters": { "type": "object" } });
+    let tools = json!([{ "type": "function", "function": function }]);
+    let calls = |good: Value, bad: Value| {
+        json!([
+            { "id": "x", "type": "function", "function": { "name": "read", "arguments": good } },
+            { "id": "y", "type": "function", "function": { "name": "read", "arguments": bad } },
+        ])
+    };
+
+    let body = sent(Kind::Ollama, true);
+    assert_eq!((&body["tools"], &body["truncate"]), (&tools, &json!(false)));
+    assert_eq!(body.get("tool_choice"), None);
+    let expected = json!([
+        { "role": "user", "content": "one" },
+        { "role": "assistant", "content": "", "thinking": "hm",
+            "tool_calls": calls(json!({ "path": "a" }), json!({})) },
+        { "role": "tool", "tool_call_id": "x", "tool_name": "read", "content": "1: a" },
+        { "role": "tool", "tool_call_id": "y", "tool_name": "read", "content": "error: no" },
+    ]);
+    assert_eq!(body["messages"], expected);
+
+    let body = sent(Kind::DeepSeek, false);
+    assert_eq!((&body["tools"], body.get("truncate")), (&tools, None));
+    assert_eq!(body.get("tool_choice"), None);
+    let expected = json!([
+        { "role": "user", "content": "one" },
+        { "role": "assistant", "content": "", "reasoning_content": "hm",
+            "tool_calls": calls(json!(r#"{"path":"a"}"#), json!("{bad")) },
+        { "role": "tool", "tool_call_id": "x", "content": "1: a" },
+        { "role": "tool", "tool_call_id": "y", "content": "error: no" },
+    ]);
+    assert_eq!(body["messages"], expected);
+    // It refuses calls that come without any thinking, even an empty one.
+    for (kind, expected) in [(Kind::Ollama, None), (Kind::DeepSeek, Some(&json!("")))] {
+        let (_, body) = self::sent(kind, |request| {
+            request.messages = vec![said("", "", &[call("x", "read", "{}")])];
+        });
+        let message = &body["messages"][0];
+        let thinking = message.get("thinking").or(message.get("reasoning_content"));
+        assert_eq!(thinking, expected, "{kind:?}");
+    }
+    let last = sent(Kind::DeepSeek, true);
+    assert_eq!(
+        (&last["tools"], &last["tool_choice"]),
+        (&tools, &json!("none"))
+    );
+}
+
 #[test]
 fn the_whole_dialog_is_sent_as_each_server_wants_it() {
     let sent = |kind, think: Option<&str>, context| {
-        let server = fake(vec![Send(whole(200, ""))], None);
-        let request = Request {
-            think: think.map(str::to_owned),
-            context,
-            ..request(kind, &server.address)
-        };
-        let (_stop, _events) = ask(PATIENT, request);
-        let (heading, body) = server.asked.recv_timeout(Duration::from_secs(10)).unwrap();
-        (heading, serde_json::from_str::<Value>(&body).unwrap())
+        sent(kind, |request| {
+            request.think = think.map(str::to_owned);
+            request.context = context;
+        })
     };
-    let messages = json!([
-        { "role": "user", "content": "one" },
-        { "role": "assistant", "content": "two" },
-        { "role": "user", "content": "three" },
-    ]);
+    let messages = |thinking: &str| {
+        json!([
+            { "role": "user", "content": "one" },
+            { "role": "assistant", "content": "two", thinking: "hm" },
+            { "role": "user", "content": "three" },
+        ])
+    };
     let (heading, body) = sent(Kind::Ollama, None, None);
     assert!(heading.starts_with("POST /api/chat "), "{heading}");
     assert!(!heading.to_lowercase().contains("authorization"));
-    let plain = json!({ "model": "small", "stream": true, "messages": messages });
+    let plain = json!({ "model": "small", "stream": true, "messages": messages("thinking") });
     assert_eq!(body, plain);
     let (_, body) = sent(Kind::Ollama, Some("off"), Some(4096));
     assert_eq!(
@@ -296,7 +468,7 @@ fn the_whole_dialog_is_sent_as_each_server_wants_it() {
             .to_lowercase()
             .contains("authorization: bearer secret-key")
     );
-    assert_eq!(body["messages"], messages);
+    assert_eq!(body["messages"], messages("reasoning_content"));
     assert_eq!(body["stream_options"]["include_usage"], true);
     assert_eq!(body.get("thinking"), None);
     let (_, body) = sent(Kind::DeepSeek, Some("off"), None);
@@ -562,6 +734,7 @@ fn servers_describe_their_models() {
         remote: Some(true),
         context: Some(1000),
         think: words(&["off", "low", "max"]),
+        tools: None,
     };
     assert_eq!(found, expected);
     // Both of Ollama's answers are in one here.
@@ -582,9 +755,12 @@ fn servers_describe_their_models() {
             remote: Some(!remote.is_empty()),
             context: Some(2000),
             think: words(think),
+            tools: Some(false),
         };
         assert_eq!(found, expected);
     }
     let (found, _) = ask(Kind::Ollama, json!({}));
     assert_eq!(found, Details::default());
+    let (found, _) = ask(Kind::Ollama, json!({ "capabilities": ["tools"] }));
+    assert_eq!(found.tools, Some(true));
 }
