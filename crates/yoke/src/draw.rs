@@ -158,7 +158,7 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
             theme,
         );
         places.handle = document.view.handle(&document.buffer);
-        screen.set_style(places.handle.unwrap_or_default(), theme.bar);
+        draw_handle(screen, places.handle, theme);
     }
     if scene.focus != Focus::Editor {
         cursor = None;
@@ -248,11 +248,15 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
     places
 }
 
-/// The line makes the handle visible without colours too.
 fn draw_bar(screen: &mut Screen, page: &Page, theme: &Theme) {
     let Some(bar) = page.bar else { return };
     screen.set_style(bar, theme.text);
-    let handle = page.handle().unwrap_or_default();
+    draw_handle(screen, page.handle(), theme);
+}
+
+/// The line makes the handle of a scroll bar visible without colours too.
+fn draw_handle(screen: &mut Screen, handle: Option<Rect>, theme: &Theme) {
+    let handle = handle.unwrap_or_default();
     for y in handle.top()..handle.bottom() {
         screen.set_string(handle.x, y, "│", theme.bar);
     }

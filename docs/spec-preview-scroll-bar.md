@@ -199,4 +199,4 @@ By hand, as check 19: *Show the preview of a long Markdown file, and drag the ha
 | Should a press on the handle of the *text* stop scrolling it? | Yes, here. It was a mistake in EDIT-21, and the code is shared |
 | Should a preview that was scrolled keep its place when its width changes (MD-8)? | Yes. Otherwise the bar and the movable edge work against each other |
 | Should using the bar move the focus to the preview? | No, as with the wheel and the text's bar. One can look something up and go on typing |
-| Should the text's handle get the `│` too? | Yes, as a change of its own, as tests that compare whole rows of the text need changes |
+| Should the text's handle get the `│` too? | Yes. It was a change of its own, as tests that compare whole rows of the text needed changes |

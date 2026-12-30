@@ -756,12 +756,20 @@ fn the_scroll_bar_shows_the_place_and_can_be_dragged() {
     // Ten rows of text are on screen, from row 1.
     let mut run = start(&[("a", &"line\n".repeat(39))], &["a"]);
     assert_eq!(handle(&mut run), Some((69, 1, 3)));
+    // Its line does not need colours.
+    let lines = |run: &mut Run| {
+        let screen = run.screen();
+        let has = |y: &usize| screen[*y].ends_with('│');
+        (1..11).filter(has).collect::<Vec<_>>()
+    };
+    assert_eq!(lines(&mut run), [1, 2, 3]);
     // The handle can be held at any row, and the mouse may leave the bar.
     run.mouse(MouseEventKind::Down(left), 69, 2);
     assert_eq!(run.app.document().view.top_line(), 0);
     run.mouse(MouseEventKind::Drag(left), 30, 11);
     assert_eq!(run.app.document().view.top_line(), 30);
     assert_eq!(handle(&mut run), Some((69, 8, 3)));
+    assert_eq!(lines(&mut run), [8, 9, 10]);
     run.mouse(MouseEventKind::Up(left), 30, 11);
     run.mouse(MouseEventKind::Drag(left), 69, 1);
     assert_eq!(run.app.document().view.top_line(), 30);
@@ -776,7 +784,7 @@ fn the_scroll_bar_shows_the_place_and_can_be_dragged() {
     run.mouse(MouseEventKind::Down(left), 69, 1);
     run.mouse(MouseEventKind::Drag(left), 69, 10);
     assert_eq!(handle(&mut run), Some((69, 10, 1)));
-    assert!(run.screen()[10].ends_with("word"));
+    assert!(without_bar(&run.screen()[10]).ends_with("word"));
 
     let mut run = start(&[("a", "all of it\n")], &["a"]);
     assert_eq!(handle(&mut run), None);
@@ -1715,8 +1723,9 @@ fn a_preview_has_a_scroll_bar() {
     let mut run = twenty();
     assert_eq!(run.bar_of(100), Some((99, 1, 3)));
     let screen = run.wide(100);
+    // The handle of the text, the edge, and the handle of the preview.
     let ends: Vec<_> = (1..11).map(|y| screen[y].matches('│').count()).collect();
-    assert_eq!(ends, [2, 2, 2, 1, 1, 1, 1, 1, 1, 1]);
+    assert_eq!(ends, [3, 3, 2, 1, 1, 1, 1, 1, 1, 1]);
     // Its middle comes to a click.
     run.mouse_of(100, LEFT, 99, 6);
     assert_eq!((run.top_of_page(), run.bar_of(100)), (17, Some((99, 5, 3))));
@@ -1909,7 +1918,7 @@ fn a_preview_follows_what_is_typed_at_the_end() {
     }
     let screen = run.wide(100);
     assert!(run.app.document().view.top_line() > 0);
-    let shown = |row: &String| row.split('│').nth(1).is_some_and(|r| r.contains("word59"));
+    let shown = |row: &String| row.split("│ ").nth(1).is_some_and(|r| r.contains("word59"));
     assert!(screen.iter().any(shown), "{screen:?}");
     let page = run.app.document().page().unwrap();
     assert!(!page.scrolled);
