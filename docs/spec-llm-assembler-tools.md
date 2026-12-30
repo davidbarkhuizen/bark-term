@@ -116,7 +116,7 @@ TOOL-3 stays as it is: with `ask`, results are sent only after the user agrees. 
 | `simulate_cache_behavior` | Later | One of its results is not defined | |
 | `run_in_docker_container` | None | Replaced by the service's sandbox | |
 
-These 15 tools are the first [toolbox](spec-llm-toolboxes.md), `assembler`. A model gets them only if the user opened the box for the project or the dialog, or if the model opened it because it needed it. The tools specification warns that many tools make a small model choose badly. The owner's answer is that the tools are made for a competent one. [Section 13](#13-trying-it-first) measures both, and a model that cannot use them does not have to be given them, as they are off at first.
+These 15 tools are a [toolbox](spec-llm-toolboxes.md), `assembler`. A model gets them only if the user opened the box for the project or the dialog, or if the model opened it because it needed it. The tools specification warns that many tools make a small model choose badly. The owner's answer is that the tools are made for a competent one. [Section 13](#13-trying-it-first) measures both, and a model that cannot use them does not have to be given them, as they are off at first.
 
 The parts are the order of work ([section 14](#14-order-of-work)). They are **[N]**.
 
@@ -799,8 +799,8 @@ In `llm.toml`:
 ```toml
 [toolboxes]
 # off, offer (the model opens it when it needs it) or open. For single
-# projects too: see the specification of toolboxes.
-assembler = "offer"
+# projects too: see the specification of toolboxes. This is the default.
+assembler = "off"
 
 [programs]
 # How to reach the service: address, secret and certificate. This is the default,
@@ -886,7 +886,7 @@ At least 20 small tasks for each server: write a program with known output, repa
 
 | | What | Where | Done when |
 |---|---|---|---|
-| 0 | [Toolboxes](spec-llm-toolboxes.md), up to its step 3 | yoke | [Its section 10](spec-llm-toolboxes.md#10-order-of-work) |
+| 0 | [Toolboxes](spec-llm-toolboxes.md), up to step 3 of its order of work | yoke | [Its section 10](spec-llm-toolboxes.md#10-order-of-work) |
 | 1 | The service, up to its first release | Its own repository | [Its section 14](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#14-order-of-work) |
 | 2 | The client, part 1, in the box, with `--ask` | yoke | Section 13 is done for part 1 |
 | 3 | Part 2 | yoke | Section 13 is done for both parts |
