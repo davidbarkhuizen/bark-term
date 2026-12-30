@@ -94,7 +94,7 @@ KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse a
 
 A key has one command everywhere, whatever is in front. So `Enter` stays Insert Line Break, and the box takes that command as Send Message, as the preview takes it as "follow the link" today. A user who gives Insert Line Break another key moves sending with it.
 
-Terminals do not tell `Shift+Enter` from `Enter`, so it cannot be used. `F4` and `Alt+Enter` work in the test terminals ([checks](checks.md#checks-of-language-models)).
+Terminals do not tell `Shift+Enter` from `Enter`, so it cannot be used. `F4` and `Alt+Enter` work in the test terminals ([checks](../checks.md#checks-of-language-models)).
 
 **Selecting in the messages.** Dragging selects, and a right-click opens a menu with Copy, if something is selected, and Copy All.
 
@@ -193,7 +193,7 @@ The facts are from the documentation of [DeepSeek](https://api-docs.deepseek.com
 
 **Stopping.** `ureq` 3.6 can shut down a connection from another thread. A test program did this while the server was silent before the reply, silent in the middle of it, and silent over TLS. The blocked thread came back in under 1 ms each time, and in the two cases without TLS the server was seen to lose the connection. Looking up a name and connecting cannot be interrupted, so each has a limit of 10 seconds; the tab does not wait for them, and a late answer is dropped.
 
-Stopping closes the connection. DeepSeek's documentation does not say whether it then also stops charging. [It does](checks.md#checks-of-language-models), by the balance in the account.
+Stopping closes the connection. DeepSeek's documentation does not say whether it then also stops charging. [It does](../checks.md#checks-of-language-models), by the balance in the account.
 
 **Noticing a dead server**
 
@@ -322,7 +322,7 @@ The v0.1 specification said that the editor "makes no network requests". It now 
 - files: written and read back, an incomplete last line, two in one second, modes, two editors, clearing with one open
 - the tab: sending, stopping, switching tabs during a reply, closing, quitting, resizing
 
-**Against the real servers.** `yoke --ask SERVER` reads questions from standard input, one per line, and prints each reply and its token counts. The questions form one dialog. `Ctrl+C` stops a reply as `Esc` does in the tab, and ends the program if none is arriving. A list in [checks.md](checks.md) is gone through for both servers in every pull request that touches the crate, and its results are recorded there:
+**Against the real servers.** `yoke --ask SERVER` reads questions from standard input, one per line, and prints each reply and its token counts. The questions form one dialog. `Ctrl+C` stops a reply as `Esc` does in the tab, and ends the program if none is arriving. A list in [checks.md](../checks.md) is gone through for both servers in every pull request that touches the crate, and its results are recorded there:
 
 1. A short question. The reply streams.
 2. A second question that refers to the first.

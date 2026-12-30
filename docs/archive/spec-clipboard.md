@@ -173,7 +173,7 @@ CI has no desktop, no tmux with a buffer that matters, and no network. The tests
 | Choose Windows line ends, copy, and look at the bytes in another program (`wl-paste \| od -c`). Change back | `\r\n` at each line end, then `\n` |
 | Over SSH, copy from a dialog in a terminal that accepts OSC 52 | The text. In Ptyxis nothing is copied, as documented |
 
-These become checks 13 to 17 of the checks by hand in [checks.md](checks.md).
+These become checks 13 to 17 of the checks by hand in [checks.md](../checks.md).
 
 ## 9. Changes and order of work
 
@@ -192,7 +192,7 @@ These become checks 13 to 17 of the checks by hand in [checks.md](checks.md).
 | 2 | LLM-14, LLM-15 | The tests pass, and the run on the X server gives tabs and symbols |
 | 3 | README, the main, the settings and the dialog specification, `docs/checks.md` | Each requirement has a row, and the checks by hand are done or listed as not done |
 
-PR 1 is #66 and PR 2 is #67. The checks by hand are not done yet: [checks.md](checks.md) lists them. The owner does the checks by hand, as they use the real clipboard.
+PR 1 is #66 and PR 2 is #67. The checks by hand are not done yet: [checks.md](../checks.md) lists them. The owner does the checks by hand, as they use the real clipboard.
 
 ## 10. Decisions
 

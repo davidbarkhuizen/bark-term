@@ -11,7 +11,9 @@
 
 yoke is a small, fast text editor for the Linux terminal, written in Rust. It brings the feel of Sublime Text to the console: modeless editing, tabs, a project tree, strong search, multiple cursors, and settings kept in plain text files. It also previews Markdown, using placeholders for anything a terminal cannot show.
 
-v0.1 delivers file handling, editing, find and replace (in a file and across a project), the project tree, syntax highlighting, and Markdown preview. Dialogs with language models are part of v0.1 too, and have [a specification of their own](spec-llm-dialog.md), as have [their tools](spec-llm-tools.md).
+v0.1 delivers file handling, editing, find and replace (in a file and across a project), the project tree, syntax highlighting, and Markdown preview. Dialogs with language models are part of v0.1 too ([section 4.10](#410-dialogs-with-language-models)).
+
+This is the one document with every requirement. The details and reasons of single features are in [the archive](archive/README.md), as they were when each was built.
 
 The owner's decisions are recorded in [section 10](#10-decisions).
 
@@ -133,7 +135,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 | EDIT-23 | Text that is copied for other programs has Linux line ends (LF) or Windows line ends (CRLF), as the user chooses. Linux is the default. Pasting it in yoke gives the line ends of the file it goes to |
 | EDIT-24 | Copying or cutting when there is nothing to copy says so, and keeps the clipboard |
 
-[The editor menu specification](spec-editor-menu.md) and [that of line ends and copying](spec-clipboard.md) have the details.
+[The editor menu specification](archive/spec-editor-menu.md) and [that of line ends and copying](archive/spec-clipboard.md) have the details.
 
 **Clipboard.** Copying always sets the editor's internal clipboard. In a local session it also sets the desktop clipboard, and the copied text stays available after the editor exits where the desktop supports it. Over SSH it sends the text with the OSC 52 terminal sequence. Terminals do not confirm this, and Ptyxis and tmux's default settings ignore it, so the status bar says "copy sent to terminal" without claiming success. The documentation explains the tmux setting. To paste from the desktop over SSH, use the terminal's own paste command.
 
@@ -187,9 +189,9 @@ There is no single undo across unopened files in v0.1, and the confirmation says
 | TREE-8 | Drag a file or folder in the project pane onto another folder to move it there |
 | TREE-9 | Move the chosen file or folder from the keyboard, with a **Project Tree: Move** command |
 | TREE-10 | Copy the path of a file or folder, in full or relative to the project folder, from the menu or the palette |
-| TREE-11 | Drag the right edge of the project pane, or move it with the palette. No keys by default. The pane keeps at least 10 columns, and what is beside it at least 20. The width is the same for all tabs and projects, and is the usual one again at the next start ([its specification](spec-project-pane-edge.md)) |
+| TREE-11 | Drag the right edge of the project pane, or move it with the palette. No keys by default. The pane keeps at least 10 columns, and what is beside it at least 20. The width is the same for all tabs and projects, and is the usual one again at the next start ([its specification](archive/spec-project-pane-edge.md)) |
 
-[The project pane specification](spec-project-pane.md) describes the menu and moving in detail.
+[The project pane specification](archive/spec-project-pane.md) describes the menu and moving in detail.
 
 Creating, renaming and moving use an operation that fails if the target exists, rather than checking first. If the filesystem cannot do this for a rename or a move, it is refused with a message.
 
@@ -205,7 +207,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 | MD-4 | Open web links in the browser and relative file links in the editor; show the address when no browser is available |
 | MD-5 | Show a placeholder for every unsupported element |
 | MD-6 | Drag the edge between the source and the preview, or move it with the palette. No keys by default. Each side keeps at least 20 columns. The share is the same for all tabs, and is a half again at the next start |
-| MD-7 | A scroll bar on the right of the preview shows which part is visible, unless all of it is. Dragging its handle, or clicking elsewhere on it, scrolls the preview. The text, its cursor and the focus stay as they are ([its specification](spec-preview-scroll-bar.md)) |
+| MD-7 | A scroll bar on the right of the preview shows which part is visible, unless all of it is. Dragging its handle, or clicking elsewhere on it, scrolls the preview. The text, its cursor and the focus stay as they are ([its specification](archive/spec-preview-scroll-bar.md)) |
 | MD-8 | A preview that the user has scrolled keeps its place until the user scrolls the text, also when its width changes |
 
 **Supported elements**
@@ -250,7 +252,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 | CONF-8 | Soft wrap is on by default |
 | CONF-9 | When the settings file changes on disk, every running editor applies it at once |
 
-[The settings specification](spec-settings.md) has the details.
+[The settings specification](archive/spec-settings.md) has the details.
 
 ### 4.8 Keyboard and mouse
 
@@ -274,6 +276,54 @@ yoke can run on a remote machine, inside an SSH session, with or without tmux.
 | SSH-2 | A shortcut whose bytes arrive up to 50 ms apart is still recognised, and never types stray text. `Esc` alone takes effect after that wait |
 | SSH-3 | If the connection is lost, unsaved text is kept as a recovery copy (FILE-9) and the program exits |
 
+### 4.10 Dialogs with language models
+
+A tab can hold a dialog with a language model, on the user's own [Ollama](https://ollama.com) server or on DeepSeek's paid service.
+
+| ID | Requirement |
+|---|---|
+| LLM-1 | A dialog opens in a tab (`F4`), with a header, the messages so far, and a box for the next message |
+| LLM-2 | `Enter` sends the message. A command adds a line break instead (`Alt+Enter`) |
+| LLM-3 | The reply appears as it arrives, and the editor stays usable meanwhile, in this tab and in others |
+| LLM-4 | `Esc` stops a reply at once, also while the server is silent |
+| LLM-5 | Ollama and DeepSeek both work, with the same commands. A dialog can change server or model between messages |
+| LLM-6 | The header shows the server, the model, thinking, how much of the context is used, and what is happening. It says `remote` if messages may leave the user's network |
+| LLM-7 | Dialogs are kept in the user's state folder, one file each, named by the time they began. They can be opened again and continued |
+| LLM-8 | **Clear LLM Dialog Logs** deletes them, after asking |
+| LLM-9 | The selection, or the current file, can be attached to a message. Nothing from the project is ever sent otherwise, unless the user has turned on tools (TOOL-2) in that dialog |
+| LLM-10 | A reply can be copied, or opened in a tab of its own, where any part of it can be selected |
+| LLM-11 | The API key is never shown, logged, or written by yoke |
+| LLM-12 | yoke makes no network request until a dialog needs one |
+| LLM-13 | Any part of the messages can be selected and copied, by mouse or keyboard, and so can the whole dialog |
+| LLM-14 | A tab in the messages of a dialog is copied as a tab |
+| LLM-15 | Text copied from a dialog has no control characters except line ends and tabs |
+| LLM-16 | A scroll bar on the right of the messages works like that of the preview (MD-7). At its end, the messages follow a reply as it arrives. A selection stays as it is |
+| LLM-17 | The messages keep their place when their width changes, and their end stays in sight if it was |
+
+**Tools** let the model read the project, and propose changes to it.
+
+| ID | Requirement |
+|---|---|
+| TOOL-1 | A model can list, read and search the files of the open project, through tools that change nothing, unless TOOL-11 allows it |
+| TOOL-2 | Tools are off, ask or on, for each dialog. New dialogs start with what `llm.toml` says, which is off unless the user changes it |
+| TOOL-3 | With `ask`, nothing that a tool found is sent before the user agrees |
+| TOOL-4 | Tools reach only files in the project folder that Git does not ignore, and never yoke's own settings or dialogs |
+| TOOL-5 | The dialog shows each call, what it was for, how much it returned and, unfolded, exactly what was sent |
+| TOOL-6 | `Esc` stops at once, also while a tool runs. The editor stays usable meanwhile |
+| TOOL-7 | A call that fails, or makes no sense, gives the model an error that it can act on |
+| TOOL-8 | A question ends by itself after a fixed number of steps, and before the context overflows |
+| TOOL-9 | Tools work the same with Ollama and DeepSeek, and a dialog can still change server or model |
+| TOOL-10 | Calls and results are kept in the dialog's file, and a dialog that is opened again goes on with them |
+| TOOL-11 | A model can propose to replace a piece of a file in the project, if the user has allowed changes in that dialog. They are not allowed unless `llm.toml` says so |
+| TOOL-12 | Nothing changes before the user agrees, whatever the setting for tools is. All of the change is shown first |
+| TOOL-13 | A change is made in a tab, as one undo step for each file, and is left unsaved. The tab in front, the cursor and what is being typed stay as they are |
+| TOOL-14 | A change is made only to the text that it was shown for. If that has changed, the change is worked out and shown again, or fails |
+| TOOL-15 | All changes of a step are made, or none |
+| TOOL-16 | What the tools for reading cannot reach cannot be changed, and neither can the rules that say what that is |
+| TOOL-17 | The model is told of every change that was made, also after its exchange was stopped or failed, while tools are on |
+
+The details and reasons are in the specifications of [dialogs](archive/spec-llm-dialog.md), [tools](archive/spec-llm-tools.md) and [changes](archive/spec-llm-edits.md).
+
 ## 5. Quality targets
 
 These are starting targets, not measurements. Milestone M0 records the reference machine and confirms or revises them.
@@ -296,7 +346,7 @@ Highlighting works at every supported file size, but lines over 100 KB are left 
 
 The first screen never waits for the terminal to answer a query, such as which features it supports. Some terminals do not reply, and `crossterm` can wait up to 2 seconds.
 
-**Safety and privacy.** Our own crates forbid `unsafe` code, except in small, documented modules where a platform requires it. The editor collects no telemetry. It makes no network request unless the user starts [an LLM dialog](spec-llm-dialog.md).
+**Safety and privacy.** Our own crates forbid `unsafe` code, except in small, documented modules where a platform requires it. The editor collects no telemetry. It makes no network request unless the user starts [an LLM dialog](archive/spec-llm-dialog.md).
 
 **Accessibility.** All v0.1 functions work from the keyboard. Colour is never the only signal. Text size is set in the terminal. Full-screen terminal programs work poorly with screen readers, and v0.1 does not solve this.
 
@@ -342,13 +392,13 @@ We write the editing area, tree, input fields and Markdown preview ourselves. Ex
 
 yoke highlights with its own scanner, which reads one line at a time. All it carries from one line to the next is a small state, such as "inside a block comment", and it saves that state every 64 lines. To colour the screen it starts from the nearest saved state. After an edit it rescans only until the state matches what was saved before. Scintilla, Lite XL and micro work in a similar way.
 
-M0 first tried `tree-sitter`, which builds a syntax tree of the whole file. That took about 40 times the file's size in memory, for detail that v0.1 does not use. `syntect` needs little memory but was too slow ([measurements](m0-results.md)).
+M0 first tried `tree-sitter`, which builds a syntax tree of the whole file. That took about 40 times the file's size in memory, for detail that v0.1 does not use. `syntect` needs little memory but was too slow ([measurements](archive/m0-results.md)).
 
 The cost is that yoke maintains its own language rules, and colours do not depend on the deeper structure of the code.
 
 ### 6.4 Dependencies
 
-Versions are those in `Cargo.lock` on 2026-12-29. Dialogs with language models need [three more](spec-llm-dialog.md#9-dependencies).
+Versions are those in `Cargo.lock` on 2026-12-29. Dialogs with language models need [three more](archive/spec-llm-dialog.md#9-dependencies).
 
 | Purpose | Crate | Version | Notes |
 |---|---|---|---|
@@ -361,7 +411,7 @@ Versions are those in `Cargo.lock` on 2026-12-29. Dialogs with language models n
 | File watching | `notify` | 9.0.1 | |
 | System trash | `trash` | 5.4.2 | For TREE-4 |
 | Desktop clipboard | `arboard` | 3.7.0 | Local sessions only, with the `wayland-data-control` feature; OSC 52 is written directly |
-| Copying by X11, also on GNOME | `x11rb`, `wl-clipboard-rs` | 0.13.2, 0.9.5 | `arboard` uses them too, but refuses formats that it offers: see [that specification](spec-clipboard.md) |
+| Copying by X11, also on GNOME | `x11rb`, `wl-clipboard-rs` | 0.13.2, 0.9.5 | `arboard` uses them too, but refuses formats that it offers: see [that specification](archive/spec-clipboard.md) |
 | System calls | `rustix` | 1.1.7 | Renaming without replacing, for TREE-4; file attributes, for FILE-6; waiting for terminal input |
 | Temporary files | `tempfile` | 3.27.0 | |
 | Settings files | `toml` | 1.2.3 | |

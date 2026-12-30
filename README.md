@@ -44,7 +44,7 @@ Then run `yoke --version`. If the command is not found, add `~/.cargo/bin` (or `
 
 ## Use
 
-Status: every feature in the [specification](docs/spec-v0.1.md) works, and so do [dialogs with language models](docs/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026, and on the same day 0.1.1, with small fixes, 0.1.2, with scroll bars and a movable edge for the preview, 0.1.3, with a movable edge for the project tree, 0.1.4, without the keys that moved these edges, and 0.1.5, which can copy to browsers on GNOME. [The checks](docs/checks.md) say what was tested, and how.
+Status: every feature in the [specification](docs/spec-v0.1.md) works, and so do [dialogs with language models](docs/archive/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026, and on the same day 0.1.1, with small fixes, 0.1.2, with scroll bars and a movable edge for the preview, 0.1.3, with a movable edge for the project tree, 0.1.4, without the keys that moved these edges, and 0.1.5, which can copy to browsers on GNOME. [The checks](docs/checks.md) say what was tested, and how.
 
 ```
 yoke                # start with an empty file
@@ -146,7 +146,7 @@ server = "ollama"      # or "deepseek"
 address = "http://localhost:11434"
 model = "qwen3.6:35b-a3b"  # leave out to choose from a list
 think = "off"          # or "on", or a level that the model has
-# num-ctx = 32768      # the size of the context, in tokens
+# num-ctx = 32768      # the size of the context, in tokens. See docs/llm-optimizations.md
 tools = "off"          # or "ask", "on"
 edits = "off"          # or "ask"
 
@@ -222,10 +222,11 @@ To paste from your desktop, use the terminal's own paste command.
 
 ## More
 
-- [Specification](docs/spec-v0.1.md), with details of [the project pane](docs/spec-project-pane.md), [the menu in the text](docs/spec-editor-menu.md), [settings and themes](docs/spec-settings.md), and [line ends and copying](docs/spec-clipboard.md)
-- [Specification of dialogs with language models](docs/spec-llm-dialog.md)
+- [Specification](docs/spec-v0.1.md), with details of [the project pane](docs/archive/spec-project-pane.md), [the menu in the text](docs/archive/spec-editor-menu.md), [settings and themes](docs/archive/spec-settings.md), and [line ends and copying](docs/archive/spec-clipboard.md)
+- [Specification of dialogs with language models](docs/archive/spec-llm-dialog.md)
+- [Making local language models faster](docs/llm-optimizations.md)
 - [Checks and their results](docs/checks.md)
-- [Prototype results](docs/m0-results.md)
+- [Prototype results](docs/archive/m0-results.md)
 
 ## Development
 

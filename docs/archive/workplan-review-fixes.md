@@ -25,7 +25,7 @@ Lost text comes first, then wrong text, then the rest. Only PR 3 depends on anot
 - **Keep it small.** Fix the bug and nothing else: no new features, settings, dependencies or general hardening. If a fix needs much more code than described here, stop and ask.
 - **Test first.** Write the test, see it fail for the expected reason, then fix the bug. If it does not fail, the finding may be wrong: stop and find out before changing anything.
 - **Extend a nearby test** where that is enough.
-- Each PR also adds any new test to its requirement in [checks.md](checks.md), and puts its own PR number under Merged above.
+- Each PR also adds any new test to its requirement in [checks.md](../checks.md), and puts its own PR number under Merged above.
 
 ## Steps for each PR
 
@@ -131,4 +131,4 @@ This costs one system call for each watched folder when the tab changes, on the 
 
 ## After this plan
 
-The next idea was a vertical scroll bar on the right of the active tab. It has been built since (EDIT-21 in [the specification](spec-v0.1.md)).
+The next idea was a vertical scroll bar on the right of the active tab. It has been built since (EDIT-21 in [the specification](../spec-v0.1.md)).

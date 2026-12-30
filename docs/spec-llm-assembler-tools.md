@@ -9,9 +9,9 @@ The source is a dialog of 29 December 2026 between the owner and a language mode
 - **The tools stay as fine as in the dialog.** A competent model needs that control. Fewer and coarser tools would be wasteful
 - **A live debugger session is essential**
 - **Models may run programs,** which earlier decisions had ruled out
-- **Building, running and debugging belong to a service of its own**, `debug-sandbox-service`, with an HTTP interface, in a repository of its own. It may be an MCP server as well. **In practice it will run on another machine in the network,** so that it can be isolated further. [Its specification](spec-debug-sandbox-service.md) follows from the needs of this document, made more general. It is handed over and developed there
+- **Building, running and debugging belong to a service of its own**, `debug-sandbox-service`, with an HTTP interface, in a repository of its own. It may be an MCP server as well. **In practice it will run on another machine in the network,** so that it can be isolated further. [Its specification](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md) follows from the needs of this document, made more general. It is developed there
 - **Asking once** for each dialog, and not before each run; a harder sandbox; the GNU assembler first; profiling later
-- **Nothing is built yet.** Both documents are reviewed again first
+- **Both documents are approved in general.** Nothing is built yet
 
 Everything else is a proposal.
 
@@ -28,7 +28,7 @@ Everything else is a proposal.
 
 ## 1. Summary
 
-With [tools](spec-llm-tools.md), a model can read a project, and with [edits](spec-llm-edits.md) propose changes to it. It cannot find out whether the assembler code that it wrote works. These tools let it assemble, link, run and step through a program.
+With [tools](archive/spec-llm-tools.md), a model can read a project, and with [edits](archive/spec-llm-edits.md) propose changes to it. It cannot find out whether the assembler code that it wrote works. These tools let it assemble, link, run and step through a program.
 
 ```
  model ◄── tools ──► yoke ◄── HTTPS or HTTP ──► the service ──► sandbox: as, ld, gdb, the program
@@ -67,7 +67,7 @@ Six points shape the design:
 | RISC-V, MIPS and others | The dialog names RISC-V in its notes, but no signature accepts it |
 | Attaching to a running process | Section 6, `launch_gdb_session` |
 | Docker | Section 6.21 |
-| Creating files in the project | Decided for a second version of [edits](spec-llm-edits.md#12-decisions) |
+| Creating files in the project | Decided for a second version of [edits](archive/spec-llm-edits.md#12-decisions) |
 | Tools for Rust, C++ and other languages | The service is made so that it can have them. The tools for them would be another specification |
 
 ## 3. Requirements
@@ -734,10 +734,10 @@ An example, after the workflow in the dialog. Each line is one step of the loop:
 | A program sends something away | No network | Service |
 | `.incbin` or `#include` of a private file | Building is in the sandbox too, and yoke sends only files that the tools may read | Both |
 | It changes or deletes files, never ends, fills the memory | The sandbox and its limits | Service |
-| It uses a defect of Linux to get out | **This remains.** The service makes it harder ([its section 8](spec-debug-sandbox-service.md#8-the-sandbox)), and on a machine of its own there is little to find | Service, and the one who sets it up |
+| It uses a defect of Linux to get out | **This remains.** The service makes it harder ([its section 8](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#8-the-sandbox)), and on a machine of its own there is little to find | Service, and the one who sets it up |
 | Its output misleads the model, or has control characters | The same as for files: results are not trusted, and are shown with visible symbols | yoke |
 | A model runs programs without the user knowing | The question, the header and the rows | yoke |
-| Others use the service, or listen on the way | A secret, HTTPS with a certificate that yoke knows, no requests from web pages ([its section 9](spec-debug-sandbox-service.md#9-where-it-runs-and-who-may-use-it)) | Both |
+| Others use the service, or listen on the way | A secret, HTTPS with a certificate that yoke knows, no requests from web pages ([its section 9](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#9-where-it-runs-and-who-may-use-it)) | Both |
 
 The rule of the tools specification holds: reading private files, reading hostile text and sending to any address must not come together. The program has no network. Results come back to yoke, and go to the model's server by the setting for tools.
 
@@ -886,13 +886,13 @@ At least 20 small tasks for each server: write a program with known output, repa
 
 | | What | Where | Done when |
 |---|---|---|---|
-| 1 | The service, up to its first release | Its own repository | [Its section 14](spec-debug-sandbox-service.md#14-order-of-work) |
+| 1 | The service, up to its first release | Its own repository | [Its section 14](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#14-order-of-work) |
 | 2 | The client, part 1, and `--ask` with `--programs` | yoke | Section 13 is done for part 1 |
 | 3 | Part 2 | yoke | Section 13 is done for both parts |
 | 4 | The question, the settings, the command and the rows | yoke | TOOL-18 to TOOL-28, with both servers |
 | 5 | README, the other specifications, and the checks by hand | yoke | [checks.md](checks.md) has a row for each requirement |
 
-Steps 2 and 3 can begin against the fake service as soon as the interface of the real one is settled. Nothing begins before the owner has reviewed both documents again.
+Steps 2 and 3 can begin against the fake service as soon as the interface of the real one is settled. The owner has approved both documents in general.
 
 ## 15. Open questions
 
@@ -912,7 +912,7 @@ Open. The text above assumes the recommendations.
 | 8 | How does a finished program get into the project? | **The source, through `edit_file`** or by the user's own hand. Creating files is planned for edits. Built files are not kept |
 | 9 | Should the user be able to look into the session, or step by hand? | **Not at first.** The service would allow it, as a debugger in yoke that shares the session. That is a feature of its own |
 
-The questions about the service itself are in [its section 16](spec-debug-sandbox-service.md#16-decisions-and-open-questions).
+The questions about the service itself are in [its section 16](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#16-decisions-and-open-questions).
 
 ## 16. The dialog: contradictions and gaps
 
@@ -945,8 +945,8 @@ What was found, and where this document deals with it.
 
 None is made yet. If this is agreed:
 
-- **[spec-llm-tools.md](spec-llm-tools.md):** TOOL-1; "Not included" in section 1; "Nothing can be run" in section 5; the last paragraph of section 11
-- **[spec-llm-edits.md](spec-llm-edits.md):** "running programs" in section 1, and decision 4
-- **[spec-llm-dialog.md](spec-llm-dialog.md):** point 4 of section 1: "nothing in them is ever run"
+- **[spec-llm-tools.md](archive/spec-llm-tools.md):** TOOL-1; "Not included" in section 1; "Nothing can be run" in section 5; the last paragraph of section 11
+- **[spec-llm-edits.md](archive/spec-llm-edits.md):** "running programs" in section 1, and decision 4
+- **[spec-llm-dialog.md](archive/spec-llm-dialog.md):** point 4 of section 1: "nothing in them is ever run"
 - **[spec-v0.1.md](spec-v0.1.md):** a debugger and linters in "Out of scope"; "Language servers and linter integration" in section 10, if the linter is built; a link to this document
 - **README** and **[checks.md](checks.md):** the settings, the command, the service, and a row for each requirement
