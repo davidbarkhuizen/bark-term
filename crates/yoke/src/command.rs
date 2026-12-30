@@ -107,6 +107,9 @@ pub enum Command {
     CloseResults,
     NextPanel,
     TogglePreview,
+    EdgeLeft,
+    EdgeRight,
+    EdgeMiddle,
     ToggleTree,
     RefreshTree,
     TreeNewFile,
@@ -174,6 +177,9 @@ impl Command {
                 | Self::FindPrevious
                 | Self::ReplaceAll
                 | Self::TogglePreview
+                | Self::EdgeLeft
+                | Self::EdgeRight
+                | Self::EdgeMiddle
         )
     }
 
@@ -312,6 +318,24 @@ pub const COMMANDS: &[Entry] = &[
         "toggle-preview",
         "Show or Hide Markdown Preview",
         &["f8"],
+    ),
+    entry(
+        C::EdgeLeft,
+        "move-preview-edge-left",
+        "Move Preview Edge Left",
+        &["alt+,"],
+    ),
+    entry(
+        C::EdgeRight,
+        "move-preview-edge-right",
+        "Move Preview Edge Right",
+        &["alt+."],
+    ),
+    entry(
+        C::EdgeMiddle,
+        "split-preview-in-half",
+        "Split Preview in Half",
+        &[],
     ),
     entry(C::NextPanel, "next-panel", "Move to Next Panel", &["f9"]),
     entry(C::NewDialog, "new-llm-dialog", "New LLM Dialog", &["f4"]),

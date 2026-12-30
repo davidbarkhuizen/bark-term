@@ -1497,6 +1497,175 @@ fn a_preview_scrolls_with_the_source_and_by_itself() {
     assert!(screen[1].ends_with("│ para 5"), "{screen:?}");
 }
 
+impl Run {
+    /// Uses the mouse on a screen that is wide enough for a preview.
+    fn mouse_of(&mut self, width: u16, kind: MouseEventKind, column: u16, row: u16) {
+        self.wide(width);
+        self.event(Event::Mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }));
+    }
+
+    /// The columns of the text.
+    fn edge(&mut self, width: u16) -> Option<u16> {
+        self.wide(width);
+        let places = &self.app.places;
+        places.edge.map(|edge| edge.x - places.text.x)
+    }
+}
+
+/// A long text with its preview.
+fn with_preview() -> Run {
+    let text: String = (0..60).map(|n| format!("para {n}\n\n")).collect();
+    let mut run = start(&[("a.md", &text), ("b.md", "b")], &["a.md"]);
+    run.wide(100);
+    run.press("f8");
+    run.wide(100);
+    run
+}
+
+#[test]
+fn the_edge_of_a_preview_can_be_dragged() {
+    let mut run = with_preview();
+    for width in [80, 81, 99, 100, 161] {
+        assert_eq!(run.edge(width), Some(width / 2));
+    }
+    // By either of its columns, and as far as both sides keep some room.
+    for (from, to, left) in [(50, 60, 60), (61, 41, 40), (40, 3, 20), (21, 99, 80)] {
+        run.mouse_of(100, LEFT, from, 3);
+        assert!(run.wide(100)[1].contains('┃'));
+        run.mouse_of(100, DRAG, to, 30);
+        assert_eq!(run.edge(100), Some(left));
+        run.mouse_of(100, UP, to, 30);
+        run.mouse_of(100, DRAG, 50, 3);
+        assert_eq!(run.edge(100), Some(left));
+        assert!(!run.wide(100)[1].contains('┃'));
+    }
+    assert_eq!(run.app.focus, Focus::Editor);
+    assert_eq!(run.app.document().buffer.primary(), Selection::at(0));
+    // It keeps its share.
+    assert_eq!((run.edge(200), run.edge(70)), (Some(160), None));
+    run.wide(100);
+    run.press("f8");
+    assert_eq!(run.edge(100), None);
+    run.press("f8");
+    assert_eq!(run.edge(100), Some(80));
+    let other = run.path("b.md");
+    run.app.open(other, false);
+    run.until("open", |app| app.documents.len() == 2);
+    run.press("f8");
+    assert_eq!(run.edge(100), Some(80));
+}
+
+#[test]
+fn dragging_the_edge_ends_without_a_release_too() {
+    const MOVED: MouseEventKind = MouseEventKind::Moved;
+    for end in ["moved", "key", "prompt", "narrow"] {
+        let mut run = with_preview();
+        run.mouse_of(100, LEFT, 50, 3);
+        run.mouse_of(100, DRAG, 60, 3);
+        match end {
+            "moved" => run.mouse_of(100, MOVED, 70, 3),
+            "key" => run.press("down"),
+            "prompt" => {
+                run.press("ctrl+g");
+                run.press("esc");
+            }
+            _ => run.mouse_of(70, DRAG, 30, 3),
+        }
+        run.mouse_of(100, DRAG, 30, 3);
+        assert_eq!(run.edge(100), Some(60), "{end}");
+        assert_eq!(run.app.document().buffer.selections().len(), 1);
+    }
+    // The mouse shows where it is, and the wheel does not let go.
+    let mut run = with_preview();
+    run.mouse_of(100, MOVED, 51, 3);
+    assert!(run.wide(100)[1].contains('┃'));
+    run.mouse_of(100, MOVED, 52, 3);
+    assert!(!run.wide(100)[1].contains('┃'));
+    run.mouse_of(100, LEFT, 51, 3);
+    run.mouse_of(100, MouseEventKind::ScrollDown, 51, 3);
+    run.mouse_of(100, DRAG, 41, 3);
+    assert_eq!(run.edge(100), Some(40));
+}
+
+#[test]
+fn the_edge_leaves_its_neighbours_alone() {
+    let mut run = with_preview();
+    // The scroll bar is just beside it.
+    run.mouse_of(100, LEFT, 49, 9);
+    assert!(run.app.document().view.top_line() > 60);
+    // Its release was missed.
+    run.mouse_of(100, LEFT, 50, 3);
+    let top = run.app.document().view.top_line();
+    run.mouse_of(100, DRAG, 55, 1);
+    assert_eq!(run.app.document().view.top_line(), top);
+    assert_eq!(run.edge(100), Some(55));
+    run.mouse_of(100, UP, 55, 1);
+    // A selection goes on across it.
+    run.press("ctrl+home");
+    run.mouse_of(100, LEFT, 5, 1);
+    run.mouse_of(100, DRAG, 55, 3);
+    assert_eq!(run.edge(100), Some(55));
+    assert_eq!(run.app.document().buffer.primary().range(), 0..14);
+    // A click in the first column of the preview is not for the edge.
+    run.mouse_of(100, UP, 55, 3);
+    run.mouse_of(100, LEFT, 57, 3);
+    assert_eq!(run.app.focus, Focus::Preview);
+}
+
+#[test]
+fn commands_move_the_edge_of_a_preview() {
+    let mut run = with_preview();
+    run.press("alt+.");
+    assert_eq!(run.edge(100), Some(54));
+    run.press("f9");
+    run.press("alt+,");
+    run.press("alt+,");
+    assert_eq!(run.edge(100), Some(46));
+    for _ in 0..20 {
+        run.press("alt+,");
+    }
+    assert_eq!(run.edge(100), Some(20));
+    run.app.run_command(Command::EdgeMiddle);
+    assert_eq!(run.edge(101), Some(50));
+    run.wide(70);
+    run.press("alt+.");
+    assert_eq!(run.app.notice, "the preview is not beside the text");
+    assert_eq!(run.edge(100), Some(50));
+}
+
+#[test]
+fn a_preview_in_use_keeps_its_place_when_it_gets_wider() {
+    let words = "word ".repeat(100);
+    let text: String = (0..30).map(|n| format!("start{n} {words}\n\n")).collect();
+    let mut run = start(&[("a.md", &text)], &["a.md"]);
+    run.wide(100);
+    run.press("f8");
+    run.wide(100);
+    run.press("f9");
+    while !run.wide(100)[1].contains("│ start20") {
+        run.press("down");
+    }
+    for _ in 0..7 {
+        run.press("alt+,");
+        assert!(run.wide(100)[1].contains("│ start20"));
+    }
+    // Also in the middle of a long paragraph.
+    let before = run.app.document().page().unwrap().top;
+    run.press("down");
+    run.press("down");
+    for key in ["alt+.", "alt+,"].repeat(20) {
+        run.press(key);
+        run.wide(100);
+    }
+    let after = run.app.document().page().unwrap().top;
+    assert!((before + 1..=before + 3).contains(&after));
+}
+
 #[test]
 fn links_open_files_beside_the_document() {
     let mut run = start(
