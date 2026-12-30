@@ -47,6 +47,7 @@ Tools came later, and have [a specification of their own](spec-llm-tools.md).
 | LLM-14 | A tab in the messages of a dialog is copied as a tab |
 | LLM-15 | Text copied from a dialog has no control characters except line ends and tabs |
 | LLM-16 | A scroll bar on the right of the messages works like that of [the preview](spec-preview-scroll-bar.md). At its end, the messages follow a reply as it arrives. A selection stays as it is |
+| LLM-17 | The messages keep their place when their width changes, and their end stays in sight if it was |
 
 KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse action has a key.
 

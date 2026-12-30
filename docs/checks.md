@@ -94,6 +94,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | LLM-14 | `tabs_look_like_spaces_and_are_copied_as_tabs`, `a_tab_in_code_is_one_character`, `a_tab_where_a_row_breaks_is_copied_once`, `copies_from_a_dialog_have_tabs_and_no_control_characters` | Check 13 |
 | LLM-15 | `copied_text_has_no_control_characters`, `copies_from_a_dialog_have_tabs_and_no_control_characters` | Check 14 |
 | LLM-16 | `the_messages_have_a_scroll_bar`, `the_bar_and_a_selection_in_the_messages_stay_apart`, `the_bar_leaves_and_finds_the_end_of_a_growing_reply` | |
+| LLM-17 | `the_messages_keep_their_place_when_their_width_changes`, `rows_are_found_again_in_another_width` | |
 | TOOL-1 | `files_are_listed_read_and_searched`, `a_model_can_read_a_project` | Tab 9 |
 | TOOL-2 | `tools_can_be_changed_for_a_dialog`, `another_server_has_a_setting_of_its_own`, `the_settings_for_models_are_read_and_mistakes_explained` | |
 | TOOL-3 | `nothing_that_a_tool_found_is_sent_before_the_user_agrees`, `the_user_can_refuse_or_always_agree`, `a_dialog_behind_another_tab_does_not_interrupt` | Tab 9, 10 |
