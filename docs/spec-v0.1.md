@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built, [checked](checks.md), and released on 30 December 2026. 0.1.1 has small fixes |
+| Status | Built, [checked](checks.md), and released on 30 December 2026. 0.1.1 has small fixes. 0.1.2 has scroll bars for the preview and dialogs, and a movable edge for the preview |
 | Date | 2026-12-27 |
 | Owner | David Barkhuizen |
 | Licence | MIT |
