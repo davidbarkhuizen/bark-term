@@ -35,10 +35,11 @@ A program with a language model in it, or a person's own tool, wants to build a 
 - Live debugging with GDB
 - Looking at files: disassembly, headers, symbols
 - An adapter for MCP ([section 12](#12-the-mcp-adapter))
+- Running on the client's machine, or on another one in the same private network ([section 9](#9-where-it-runs-and-who-may-use-it))
 
 **Planned for, but not in version 1:** other languages (Rust, C++), 32-bit programs, profiling (`perf`), memory checking (Valgrind).
 
-**Not included:** attaching to processes that the service did not start; Windows; use by several users; access over a network; images or containers of the client's choice; a network for the programs.
+**Not included:** attaching to processes that the service did not start; Windows; use by several users; access from the internet; images or containers of the client's choice; a network for the programs.
 
 ## 3. Requirements
 
@@ -57,6 +58,7 @@ A program with a language model in it, or a person's own tool, wants to build a 
 | SVC-11 | A missing external program is named, and the rest goes on working. The service installs nothing |
 | SVC-12 | The service writes neither sources, nor input or output of programs, to its log |
 | SVC-13 | All that the service can do is there over HTTP. The MCP adapter only translates, and can do nothing that a client of the HTTP interface cannot |
+| SVC-14 | The service can run on another machine than its clients. Then everything between them is encrypted, and each side can tell that the other is the right one |
 
 ## 4. Terms
 
@@ -266,7 +268,7 @@ Made with `bwrap` (Bubblewrap) for each job and each session. No field of a requ
 
 **What was tried [T]:** GDB, by its machine interface, in such a sandbox and below `systemd-run --user --scope` with limits of memory and processes. It started a program, made single steps, kept its state while idle, read registers and memory, and ran it to the end. `strace` worked too. **Not tried:** reaching the limits, the list of system calls, several sessions at once, and a start over SSH or without a desktop.
 
-**What remains.** A sandbox shares the kernel with the rest of the machine. It is right for programs that a model writes for its user. It is not for programs that are known to be hostile. A virtual machine would be safer, and could later take the place of `bwrap` behind the same interface.
+**What remains.** A sandbox shares the kernel with the rest of its machine. A program that uses a defect of Linux could get out of it, and would then have what the service's account has on that machine. Two things make that matter less: a machine of its own for the service ([section 9](#9-where-it-runs-and-who-may-use-it)), which has nothing on it worth taking, and later a virtual machine in the place of `bwrap`, behind the same interface.
 
 **GDB is inside, with the program.** A hostile program could attack GDB, or imitate it. So the service treats everything from GDB as untrusted input, and the program's output goes through a channel of its own.
 
@@ -294,20 +296,52 @@ Limits for all processes together need a control group, by `systemd-run --user -
 - At its start, the service deletes what an earlier one left.
 - `SIGTERM` ends all sessions first.
 
-## 9. Who may use it
+## 9. Where it runs, and who may use it
 
-**An open port that runs programs is a danger, even on `127.0.0.1`.** Every program of every user of the machine can reach it, and so can web pages in the user's browser. Therefore:
+**The intended place is a machine of its own** in the user's private network. The client's machine then holds the project, the keys and the browser, and the other one runs the programs. If a program gets out of its sandbox, it is still on a machine with nothing on it. On the client's own machine, the service works in the same way, for a start or for tests.
+
+```
+ client's machine                      the service's machine
+ yoke, agents ──── HTTPS, one port ───► service ──► sandbox: gdb, the program
+                                          ✗ no way out from here
+```
+
+### Isolating the machine
+
+This is the task of the one who sets it up. The documentation of the service describes it, and `GET /v1/info` reports what the service can see of it.
+
+| Step | Why |
+|---|---|
+| An account of its own for the service, without `sudo`, keys or mounted folders | What a program finds if it gets out |
+| A firewall that lets in only the service's port, from the clients' addresses, and SSH for the owner | Fewer who can try |
+| **A firewall that lets nothing out** but answers, for the service's account at least | A program that got out can neither send anything nor reach other machines of the network |
+| Later: a network segment of its own, a virtual machine for each workspace, a machine that is reset each night | More of the same. None of it changes the interface |
+
+### Access
+
+**An open port that runs programs is a danger, also on `127.0.0.1`.** Every program on that machine can reach it, and web pages in a browser can try. In a network, others can also listen.
 
 | Rule | Against |
 |---|---|
-| It listens on `127.0.0.1` only. There is no setting for another address in version 1 | Other machines |
-| Every request needs `Authorization: Bearer SECRET`. The service makes a new secret at each start, and writes it with its address to `$XDG_RUNTIME_DIR/debug-sandbox-service/service.json`, mode 0600 | Other users, and programs in a sandbox |
-| A request with an `Origin` header is refused, and so is a `Host` other than `127.0.0.1:PORT` or `localhost:PORT`. There are no CORS headers | Web pages, also with a changed DNS name |
+| It listens on `127.0.0.1`, unless a setting names another address. It never chooses "all addresses" by itself | Being open by mistake |
+| **On any other address it speaks only HTTPS.** Without a certificate, it does not start. Its first start makes one of its own | Listening, and changing what is sent |
+| The client is given the certificate once, and accepts only that one | Another machine that pretends to be the service |
+| Every request needs `Authorization: Bearer SECRET`, of 256 random bits | Others in the network, other users and programs |
+| After 10 wrong secrets in a minute, an address has to wait | Guessing, and filling the log |
+| A request with an `Origin` header is refused, and so is a `Host` that is not one of the service's own names. There are no CORS headers | Web pages, also with a changed DNS name |
 | Secrets are compared in constant time, and never logged | Guessing |
 
-To use it from another machine, SSH can forward the port. The secret then has to be brought there by the user.
+**On the same machine,** the service makes a new secret at each start, and writes it with its address to `$XDG_RUNTIME_DIR/debug-sandbox-service/service.json`, mode 0600. Clients find it there.
 
-**The secret gives all that the service can do.** It does not separate its clients from each other, except that ids of workspaces cannot be guessed.
+**On another machine,** the secret stays the same until the user changes it. `debug-sandbox-service pair` makes a file with address, certificate and secret. The user copies it to the client, for example with `scp`, and keeps it readable only for themselves. `pair --new` makes the earlier one invalid.
+
+**The secret gives all that the service can do.** It does not separate its clients from each other, except that ids of workspaces cannot be guessed. It is not made for the open internet.
+
+### What the network changes
+
+- **Broken connections are normal.** `wait_ms` and `after_stop` are for this: nothing is lost, and nothing happens twice. The service goes on without a connection until the times of section 8 are over.
+- **Time.** An action took 0.2 to 7 ms on one machine [T]. The way there and back in a local network adds about a millisecond or less by cable, and some by radio [A]. A client keeps its connection open, so that TLS does not begin anew each time.
+- **Programs are built and run with what the service's machine has:** its processor, its tools and its libraries. `GET /v1/info` tells them.
 
 ## 10. What clients must do
 
@@ -321,7 +355,7 @@ To use it from another machine, SSH can forward the port. The secret then has to
 
 - **Rust, one program**, without a part in C. GDB is driven by its machine interface (`--interpreter=mi3` [T]).
 - **External programs** are looked for in `/usr/bin` only: `bwrap`, `systemd-run`; `as`, `ld`, `objdump`, `readelf`, `cc`, `gdb`, `strace`; `nasm`. The first two are required.
-- **Started by the user**, or by `systemd --user`. Clients do not start it.
+- **Started by the user**, or by `systemd`, on a machine of its own with an account of its own. Clients do not start it. It has to work without a desktop and without anybody logged in.
 - **A debugger behind a border of its own** in the code, so that LLDB could come later. The interface has GDB's name only in `command` and `commands`.
 - **The interface is described** in an OpenAPI file in the repository, and tests compare it with the service.
 
@@ -334,7 +368,7 @@ To use it from another machine, SSH can forward the port. The secret then has to
  agents that speak MCP ── stdio ──► adapter ── HTTP ──┘
 ```
 
-- **A command of the same program,** such as `debug-sandbox-service mcp`. The agent starts it, and it speaks MCP over standard input and output. It finds the running service and its secret like any other client. It opens no port.
+- **A command of the same program,** such as `debug-sandbox-service mcp`. The agent starts it, and it speaks MCP over standard input and output. It finds the service, also on another machine, and its secret like any other client. It opens no port.
 - **It keeps what a model should not have to handle:** one workspace for each connection, made at the first call and deleted at the end; `after_stop`; and asking again while something runs.
 - **One tool for each thing that a model does:** about 15, near to those that [yoke gives its models](spec-llm-assembler-tools.md#4-the-tools-at-a-glance). They are not one for each HTTP request. Lists of tools cost tokens in every turn: one existing server measured about 17,300 tokens for its 98 tools, and 4,550 for a selection of 29.
 - **Asking the user** is the task of the agent, which knows its user. The adapter marks the tools that run something, as the protocol allows.
@@ -352,7 +386,8 @@ Without a network, in CI, with the external programs installed there. A test tha
 - **Sessions:** each request in each state; a crash; a loop with a condition; a change of memory; input while running; output that looks like GDB's answers; a program that attacks GDB
 - **Repeating:** the same `step` twice with `after_stop`; a connection that breaks before the answer
 - **Ending:** the client dies, the service is killed, `SIGTERM`, times run out. No process and no file is left
-- **Access:** no secret, a wrong one, `Origin`, `Host`
+- **Access:** no secret, a wrong one, `Origin`, `Host`; another address without TLS is refused at the start; a wrong certificate; many wrong secrets
+- **Two machines,** by hand: the real task over the network, and a connection that breaks in the middle of a step
 - **The adapter:** each tool against the service; the agent goes away; the service does not run
 - **A real task,** by HTTP alone: find an index that is one too large in a sorting routine, by breakpoint, steps, registers and memory
 
@@ -362,7 +397,7 @@ Without a network, in CI, with the external programs installed there. A test tha
 |---|---|---|
 | 1 | Sandbox, control group and limits, as a library with tests. Also over SSH and without a desktop | A program cannot get out in the tests, and each limit holds |
 | 2 | Live sessions, still without HTTP: start, step, continue, interrupt, breakpoints, registers, memory | The real task of section 13 passes |
-| 3 | HTTP, access, workspaces, files, jobs | The OpenAPI file and the service agree |
+| 3 | HTTP, TLS, access, workspaces, files, jobs | The OpenAPI file and the service agree |
 | 4 | All of section 7, `after_stop`, `report`, ending | All tests pass |
 | 5 | A small client on the command line, documentation, first release | Somebody else can use it with the documentation alone |
 | 6 | The MCP adapter | An agent that speaks MCP does the real task with it |
@@ -408,14 +443,14 @@ If step 1 or 2 of the order of work fails, B is the way back.
 
 ## 16. Decisions and open questions
 
-**Decided by the owner on 30 December 2026:** a service and repository of its own; its name, `debug-sandbox-service`; models may run programs in it; HTTP stays as the general interface, and MCP may come on top of it.
+**Decided by the owner on 30 December 2026:** a service and repository of its own; its name, `debug-sandbox-service`; models may run programs in it; HTTP stays as the general interface, and MCP may come on top of it; the service will in practice run on another machine in the network, so that it can be isolated further.
 
 Open. The text above assumes the recommendations.
 
 | | Question | Recommendation |
 |---|---|---|
 | 1 | Build it, or use what exists? | **Build it** ([section 15](#15-what-exists-already)) |
-| 2 | HTTP on `127.0.0.1`, or on a Unix socket? | **`127.0.0.1` with a secret**, as every client can speak that. A socket is safer by itself and can be added |
+| 2 | How is the way over the network protected? | **TLS in the service, with a certificate that the client is given once.** It works with each client and without other programs. A tunnel by SSH or WireGuard is possible too, and needs nothing from the service |
 | 3 | Rust? | **Yes**, one program without a runtime. The one who builds it may have reasons for another |
 | 4 | May sessions change registers and memory? | **Yes.** It is a normal part of finding a mistake, and changes nothing outside the sandbox |
 | 5 | Raw commands of GDB? | **Yes.** Otherwise each missing feature needs a new version |
