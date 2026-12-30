@@ -58,10 +58,10 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | TREE-8 | `a_file_is_dragged_to_a_folder_with_its_tab`, `a_folder_is_moved_with_the_tabs_inside_it`, `drops_that_cannot_be_done_say_why`, `a_drag_that_is_cancelled_does_nothing`, `selecting_text_and_dragging_in_the_tree_stay_apart`, `a_drag_scrolls_a_long_list`, `moving_works_through_links` | 10, 11 |
 | TREE-9 | `the_move_command_asks_for_a_folder`, `moving_works_through_links` | |
 | TREE-10 | `paths_are_copied_from_the_tree`, `commands_in_the_tree_say_what_is_missing` | |
-| MD-1, MD-3 | `a_preview_beside_the_source_follows_edits`, `a_preview_in_a_narrow_window_replaces_the_source`, `a_preview_scrolls_with_the_source_and_by_itself` | |
+| MD-1, MD-3 | `a_preview_beside_the_source_follows_edits`, `a_preview_in_a_narrow_window_replaces_the_source`, `a_preview_scrolls_with_the_source_and_by_itself`, `a_preview_follows_what_is_typed_at_the_end`, `a_preview_follows_again_after_its_page_was_shorter`, `a_narrow_preview_opens_at_the_place_of_the_text` | |
 | MD-6 | `the_edge_of_a_preview_can_be_dragged`, `dragging_the_edge_ends_without_a_release_too`, `the_edge_leaves_its_neighbours_alone`, `commands_move_the_edge_of_a_preview`, `a_preview_in_use_keeps_its_place_when_it_gets_wider` | 18 |
 | MD-7 | `a_handle_reaches_both_ends_and_stays_where_it_is_put`, `a_preview_has_a_scroll_bar`, `the_scroll_bar_of_a_preview_can_be_dragged`, `dragging_the_bar_of_a_preview_ends_without_a_release_too`, `the_bars_the_edge_and_a_selection_stay_apart`, `a_new_layout_does_not_let_go_of_the_bar` | 19 |
-| MD-8 | `a_scrolled_preview_keeps_its_place_when_its_width_changes` | |
+| MD-8 | `a_scrolled_preview_keeps_its_place_when_its_width_changes`, `a_scrolled_preview_keeps_its_place_when_the_edge_scrolls_the_text` | |
 | MD-2, MD-5 | `the_page_looks_as_stored`, `styles`, `commonmark_examples`, `tabs_are_as_wide_as_the_setting_says` | |
 | MD-4 | `links_open_files_beside_the_document`, `web_links_open_in_the_browser_or_show_their_address` | 6 |
 | CONF-1, CONF-2 | `configuration_files_have_templates_however_they_are_named`, `settings_and_keys_apply_when_saved`, `mistakes_are_explained`, `a_settings_file_that_cannot_be_read_gives_a_message` | |

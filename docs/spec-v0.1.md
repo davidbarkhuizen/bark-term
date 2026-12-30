@@ -205,7 +205,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 | MD-5 | Show a placeholder for every unsupported element |
 | MD-6 | Drag the edge between the source and the preview, or move it with `Alt+,` and `Alt+.`. Each side keeps at least 20 columns. The share is the same for all tabs, and is a half again at the next start |
 | MD-7 | A scroll bar on the right of the preview shows which part is visible, unless all of it is. Dragging its handle, or clicking elsewhere on it, scrolls the preview. The text, its cursor and the focus stay as they are ([its specification](spec-preview-scroll-bar.md)) |
-| MD-8 | A preview that the user has scrolled keeps its place until the text scrolls, also when its width changes |
+| MD-8 | A preview that the user has scrolled keeps its place until the user scrolls the text, also when its width changes |
 
 **Supported elements**
 

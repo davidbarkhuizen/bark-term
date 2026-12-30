@@ -122,11 +122,10 @@ Scrolling by the bar changes only the first row of the preview. The text does no
 
 **Changed width (MD-8).** Today a layout of another width forgets the line, so a preview without the focus goes back to the text [V, `preview.rs` 292]. A user who scrolls by the bar and then makes the preview wider would lose the place. The same happens after `F9`, `Alt+.` and `Esc`. The new rule, in `previewed`:
 
-- The user has scrolled the preview if its first row is not the one where following put it: `min(row_of(at), last_top())` in the old rows.
-- If so, or if it has the focus, it keeps its place with `same_place`, and `at` stays.
-- If not, it follows as today.
-
-This needs no new state.
+- `Page::scrolled` says that the user has scrolled the preview since the text last moved. The bar, the wheel and the keys set it, and following clears it.
+- If it is set, or if the preview has the focus, the preview keeps its place with `same_place`.
+- If not, it follows, also when new rows or another height had cut its place off.
+- When a change of the area makes the text scroll, to keep the cursor in sight, a preview that was scrolled stays where it is. The user did not scroll the text.
 
 ## 7. Keys, performance, layouts
 

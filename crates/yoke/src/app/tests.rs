@@ -1905,6 +1905,136 @@ fn a_scrolled_preview_keeps_its_place_when_its_width_changes() {
 }
 
 #[test]
+fn a_preview_follows_what_is_typed_at_the_end() {
+    let mut run = start(&[("a.md", "one\n\ntwo\n\nthree\n\nfour ")], &["a.md"]);
+    run.wide(100);
+    run.press("f8");
+    run.wide(100);
+    run.press("ctrl+end");
+    for n in 0..60 {
+        run.typed(&format!("word{n} "));
+        run.wide(100);
+    }
+    let screen = run.wide(100);
+    assert!(run.app.document().view.top_line() > 0);
+    let shown = |row: &String| row.split('│').nth(1).is_some_and(|r| r.contains("word59"));
+    assert!(screen.iter().any(shown), "{screen:?}");
+    let page = run.app.document().page().unwrap();
+    assert!(!page.scrolled);
+}
+
+#[test]
+fn a_preview_follows_again_after_its_page_was_shorter() {
+    let mut run = twenty();
+    run.press("ctrl+end");
+    run.wide(100);
+    let top = run.top_of_page();
+    assert!(top > 20);
+    // Hides all that comes after it, and then shows it again.
+    let buffer = &mut run.app.documents[0].buffer;
+    let head = buffer.primary().head;
+    buffer.set_selections(vec![Selection::at(0)]);
+    buffer.insert("<!--");
+    buffer.set_selections(vec![Selection::at(head + 4)]);
+    run.wide(100);
+    assert!(run.top_of_page() < 5);
+    let buffer = &mut run.app.documents[0].buffer;
+    buffer.set_selections(vec![Selection { anchor: 0, head: 4 }]);
+    buffer.insert("");
+    buffer.set_selections(vec![Selection::at(head)]);
+    run.wide(100);
+    assert_eq!(run.top_of_page(), top);
+}
+
+#[test]
+fn a_narrow_preview_opens_at_the_place_of_the_text() {
+    let mut run = start(
+        &[(
+            "a.md",
+            &(0..60).map(|n| format!("para {n}\n\n")).collect::<String>(),
+        )],
+        &["a.md"],
+    );
+    for _ in 0..10 {
+        run.mouse_of(70, MouseEventKind::ScrollDown, 5, 5);
+    }
+    assert_eq!(run.app.document().view.top_line(), 30);
+    run.press("f8");
+    assert!(run.wide(70)[1].starts_with("para 15"));
+    // And keeps the place that it was scrolled to, from the first time on.
+    for _ in 0..2 {
+        run.press("up");
+        run.press("up");
+        let top = run.top_of_page();
+        run.press("esc");
+        run.wide(70);
+        run.press("f9");
+        run.wide(70);
+        assert_eq!(run.top_of_page(), top);
+    }
+}
+
+#[test]
+fn a_scrolled_preview_keeps_its_place_when_the_edge_scrolls_the_text() {
+    let words = "word ".repeat(15);
+    let text: String = (0..30).map(|n| format!("start{n} {words}\n\n")).collect();
+    let mut run = start(&[("a.md", &text)], &["a.md"]);
+    run.wide(100);
+    run.press("f8");
+    run.wide(100);
+    for _ in 0..9 {
+        run.press("down");
+    }
+    run.wide(100);
+    let line = run.app.document().view.top_line();
+    run.mouse_of(100, LEFT, 99, 6);
+    let place = |run: &mut Run| {
+        run.wide(100);
+        let page = run.app.document().page().unwrap();
+        (10..20)
+            .rev()
+            .find(|n| page.sheet.row_of(n * 2) <= page.top)
+            .unwrap()
+    };
+    let before = place(&mut run);
+    for _ in 0..7 {
+        run.press("alt+,");
+        assert_eq!(place(&mut run), before);
+    }
+    // The text did scroll, to keep the cursor in sight.
+    assert_ne!(run.app.document().view.top_line(), line);
+    // When the user scrolls it, the preview follows.
+    run.mouse_of(100, MouseEventKind::ScrollDown, 5, 5);
+    run.mouse_of(100, MouseEventKind::ScrollDown, 5, 5);
+    run.wide(100);
+    let line = run.app.document().view.top_line();
+    let page = run.app.document().page().unwrap();
+    assert_eq!(page.top, page.sheet.row_of(line));
+}
+
+#[test]
+fn a_click_after_changing_tabs_does_not_need_a_drawing() {
+    let mut run = twenty();
+    let other = run.path("b.md");
+    run.app.open(other, false);
+    run.until("open", |app| app.documents.len() == 2);
+    run.press("f8");
+    run.wide(100);
+    for _ in 0..5 {
+        run.press("alt+,");
+    }
+    run.wide(100);
+    run.app.show(0);
+    run.event(Event::Mouse(MouseEvent {
+        kind: LEFT,
+        column: 40,
+        row: 3,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert_eq!(run.app.focus, Focus::Preview);
+}
+
+#[test]
 fn links_open_files_beside_the_document() {
     let mut run = start(
         &[
