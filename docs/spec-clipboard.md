@@ -1,6 +1,6 @@
 # Windows line ends, and copying from dialogs
 
-For release 0.1. Proposed on 30 December 2026, and not built yet. [Section 10](#10-decisions) says what the owner decided. "Today" means the code at `4ca1ffe`.
+For release 0.1. Proposed and built on 30 December 2026. [Section 10](#10-decisions) says what the owner decided. "Today" means the code at `4ca1ffe`.
 
 ## 1. Summary
 
@@ -122,6 +122,8 @@ copy-line-ends = "linux"  # or "windows"
 - It is one character for the arrows, the mouse and the selection. A selection has all of it or nothing.
 - It is as wide as today, so nothing moves on the screen.
 - If a tab is where a row breaks, it is copied once.
+- Blanks that a very narrow window leaves out are not copied: at the end of a line, or before a first word that does not fit beside them. This was so for spaces already, and does not apply to code blocks.
+- In Markdown outside code, a tab looks like `␉`, as before, and is copied as a tab.
 - It applies to code blocks and to the user's own messages. The preview of Markdown files uses the same layout, but has no selecting.
 
 **Control characters (LLM-15).** A reply comes from outside. An escape sequence in it could end the paste early in a careless terminal, and the rest would then run as if the user had typed it. Ptyxis replaces these characters itself, but not every program does. So Copy Reply and Copy LLM Dialog change the text first:
@@ -142,7 +144,7 @@ copy-line-ends = "linux"  # or "windows"
 
 ## 7. Copying nothing (EDIT-24)
 
-`Ctrl+C` and `Ctrl+X` on an empty last line, or in an empty message box, say `nothing to copy`. The clipboard keeps what it has, as today. In the messages, `nothing is selected in the messages` stays.
+`Ctrl+C` and `Ctrl+X` on an empty last line, in an empty message box or in an empty prompt say `nothing to copy`. The clipboard keeps what it has, as today. In the messages, `nothing is selected in the messages` stays.
 
 ## 8. Tests
 
@@ -190,7 +192,7 @@ These become checks 13 to 17 of the checks by hand in [checks.md](checks.md).
 | 2 | LLM-14, LLM-15 | The tests pass, and the run on the X server gives tabs and symbols |
 | 3 | README, the main, the settings and the dialog specification, `docs/checks.md` | Each requirement has a row, and the checks by hand are done or listed as not done |
 
-PRs 1 and 2 do not depend on each other. The owner does the checks by hand, as they use the real clipboard.
+PR 1 is #66 and PR 2 is #67. The checks by hand are not done yet: [checks.md](checks.md) lists them. The owner does the checks by hand, as they use the real clipboard.
 
 ## 10. Decisions
 

@@ -44,6 +44,8 @@ Tools came later, and have [a specification of their own](spec-llm-tools.md).
 | LLM-11 | The API key is never shown, logged, or written by yoke |
 | LLM-12 | yoke makes no network request until a dialog needs one |
 | LLM-13 | Any part of the messages can be selected and copied, by mouse or keyboard, and so can the whole dialog |
+| LLM-14 | A tab in the messages of a dialog is copied as a tab |
+| LLM-15 | Text copied from a dialog has no control characters except line ends and tabs |
 
 KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse action has a key.
 
@@ -97,6 +99,7 @@ Terminals do not tell `Shift+Enter` from `Enter`, so it cannot be used. `F4` and
 - *By keyboard,* `F9` goes to the messages. `Left`, `Right` and their word-wise forms show a cursor there, which all movements then move; until then, the arrows scroll. With `Shift` they select. `Ctrl+A` selects all, and `Ctrl+C` copies. `Esc` ends the selection, and the next one goes back to the box. While a reply arrives, `Esc` stops that first.
 - *What is copied* is what is on screen, but lines that were only broken to fit the window are whole again, and bars beside quotes are left out.
 - *Copy All* takes the Markdown of the replies instead, and the rows of tool calls and thinking. What is folded is left out.
+- *Tabs and control characters* are described in [line ends and copying](spec-clipboard.md).
 - A link opens when the button is released, as a selection may begin on it.
 - While something is selected, a growing reply does not scroll. The selection ends if its rows change, as when a row above it is unfolded, or when something goes to the box.
 
@@ -337,7 +340,7 @@ All of it is merged. One pull request at a time, each merged before the next beg
 | 4 | Keeping, opening and clearing dialogs | LLM-7 and LLM-8 | #39 |
 | 5 | Attaching, copying, opening a reply in a tab | LLM-9 and LLM-10 | #41 |
 
-PR 4 was built before PR 3. Later came showing past thinking (#42), keeping single line breaks in replies (#44), and selecting in the messages (#58).
+PR 4 was built before PR 3. Later came showing past thinking (#42), keeping single line breaks in replies (#44), selecting in the messages (#58), and copying tabs and control characters (#67).
 
 ## 12. Decisions
 
