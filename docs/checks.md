@@ -23,7 +23,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | EDIT-3 | `copy_and_paste_with_several_cursors`, `copy_takes_the_line_and_paste_gives_each_cursor_its_piece`, `pasting_nothing_keeps_the_selection`, `copying_nothing_keeps_the_clipboard`, `cutting_shared_lines_keeps_the_right_cursor` | 2 |
 | EDIT-4 | `next_match_selects_the_word_then_adds_matches`, `a_match_is_not_added_to_a_changed_text_or_selection`, `typing_after_select_next_waits_for_the_match`, `cursors_added_past_a_short_line_keep_the_column`, `typing_is_one_undo_step_at_every_cursor` | |
 | EDIT-5, EDIT-13 | `the_marker_makes_way_for_the_current_tab`, `closing_and_quitting_ask_about_each_modified_buffer`, `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs` | |
-| EDIT-6 | `long_lines_wrap_or_scroll_sideways`, `rows_cover_a_wrapped_text_once_in_both_directions` | 3 |
+| EDIT-6 | `long_lines_wrap_or_scroll_sideways`, `a_long_line_stays_when_its_width_changes`, `rows_cover_a_wrapped_text_once_in_both_directions` | 3 |
 | EDIT-7 | `finds_the_indentation`, `new_lines_keep_the_indentation_and_line_ending`, `tab_fills_to_the_next_stop_or_indents_lines`, `tab_stops_are_counted_in_columns` | |
 | EDIT-8 | `edits_give_the_same_result_as_starting_again`, `a_second_edit_does_not_trust_states_from_before_the_first`, `any_text_is_safe_and_spans_fit`, `the_shortest_comments_end_where_they_begin`, and one test for each language | 3 |
 | EDIT-9 | `moves_over_whole_characters_and_line_endings`, `character_boundaries_do_not_split_joined_emoji`, `rows_with_uncertain_widths_are_drawn_again_in_full` | 4 |

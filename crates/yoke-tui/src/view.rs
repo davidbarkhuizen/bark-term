@@ -111,7 +111,8 @@ impl View {
             width: (area.width - gutter).saturating_sub(self.bar.into()),
             ..area
         };
-        let mut top = self.top_row(buffer);
+        let first = self.top_row(buffer);
+        let mut top = first;
         if follow {
             let head = buffer.primary().head;
             let row = self.row_at(buffer, head);
@@ -127,7 +128,11 @@ impl View {
         if self.wrap {
             self.left = 0;
         }
-        self.set_top(buffer, top);
+        // Kept as it is if nothing scrolled. Going back to the start of a row
+        // at every change of the width would add up.
+        if top.start != first.start || top.line != self.top {
+            self.set_top(buffer, top);
+        }
     }
 
     fn set_top(&mut self, buffer: &Buffer, top: Row) {
