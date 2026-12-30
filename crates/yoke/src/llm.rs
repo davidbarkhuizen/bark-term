@@ -42,6 +42,8 @@ pub struct Settings {
     toolboxes: Toolboxes,
     instructions: Instructions,
     external: Proxy,
+    /// New sessions begin in yolo mode.
+    yolo: bool,
 }
 
 /// What a server is doing before a reply begins.
@@ -106,6 +108,7 @@ impl Default for Settings {
             toolboxes: Toolboxes::default(),
             instructions: Instructions::default(),
             external: Proxy::default(),
+            yolo: false,
         }
     }
 }
@@ -123,6 +126,14 @@ impl Settings {
             if section == "server" {
                 let kind = values.as_str().and_then(kind);
                 settings.server = kind.ok_or("server must be \"ollama\" or \"deepseek\"")?;
+                continue;
+            }
+            if section == "approval" {
+                settings.yolo = match values.as_str() {
+                    Some("settings") => false,
+                    Some("yolo") => true,
+                    _ => return Err("approval must be \"settings\" or \"yolo\"".into()),
+                };
                 continue;
             }
             let Value::Table(values) = values else {
@@ -202,6 +213,8 @@ pub struct Start {
     pub instructions: Instructions,
     /// For questions to another model.
     pub external: Proxy,
+    /// The settings turn on yolo mode, which is for all dialogs.
+    pub yolo: bool,
     context: Option<u32>,
 }
 
@@ -236,8 +249,9 @@ pub type Want = (Kind, Option<Wanted>);
 pub struct Wanted {
     pub model: String,
     pub think: Option<String>,
-    pub tools: Tools,
-    pub edits: bool,
+    /// None for what the settings say.
+    pub tools: Option<Tools>,
+    pub edits: Option<bool>,
 }
 
 /// Reads what is needed to ask the server that is wanted, or else the one in
@@ -253,18 +267,19 @@ pub fn start(folder: &Path, want: Option<Want>) -> Result<Start, String> {
     let wanted = wanted.unwrap_or(Wanted {
         model: choice.model,
         think: choice.think,
-        tools: choice.tools,
-        edits: choice.edits,
+        tools: None,
+        edits: None,
     });
     Ok(Start {
         server,
         model: wanted.model,
         think: wanted.think,
-        tools: wanted.tools,
-        edits: wanted.edits,
+        tools: wanted.tools.unwrap_or(choice.tools),
+        edits: wanted.edits.unwrap_or(choice.edits),
         toolboxes: settings.toolboxes,
         instructions: settings.instructions,
         external: settings.external,
+        yolo: settings.yolo,
         context,
     })
 }
@@ -275,6 +290,10 @@ pub const TEMPLATE: &str = "\
 
 # The server: \"deepseek\", or \"ollama\" for your own.
 server = \"deepseek\"
+
+# Who approves what a model does: \"settings\" for what is set below, or \"yolo\"
+# to allow everything without a question, also what is off below.
+# approval = \"yolo\"
 
 [deepseek]
 # The key does not go here, but in deepseek.key beside this file, which only
@@ -330,8 +349,9 @@ address = \"http://127.0.0.1:8081\"
 # instructions = \"Explain each change.\"
 ";
 
-pub fn check(text: &str) -> Result<(), String> {
-    Settings::parse(text).map(drop)
+/// Whether the settings turn on yolo mode, if they can be read.
+pub fn check(text: &str) -> Result<bool, String> {
+    Settings::parse(text).map(|settings| settings.yolo)
 }
 
 pub fn kind_name(kind: Kind) -> &'static str {
@@ -837,9 +857,11 @@ mod tests {
         );
         let settings = Settings::parse("server = 'ollama'").unwrap();
         assert_eq!(settings.server, Kind::Ollama);
+        assert!(!settings.yolo && check("approval = 'yolo'") == Ok(true));
         for (text, expected) in [
             ("[ollama]\nx =", "line 2"),
             ("model = 'x'", "no setting \"model\""),
+            ("approval = 'on'", "approval must be"),
             ("server = 'other'", "server must be"),
             ("[other]", "no section \"other\""),
             ("[deepseek]\naddress = 'http://x'", "no setting \"address\""),

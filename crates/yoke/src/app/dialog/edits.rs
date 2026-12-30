@@ -1,5 +1,5 @@
 //! Changes to files that a model proposes. They are made in tabs, and only if
-//! the user agrees.
+//! the user agrees, or in yolo mode, which also saves them.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,11 +11,11 @@ use yoke_llm::Call;
 use yoke_tui::printable;
 use yoke_workspace::{LoadError, Loaded};
 
-use super::steps::REFUSED;
+use super::steps::{REFUSED, UNTIL_THEN};
 use super::{App, AppMessage, Update};
 use crate::app::workspace::count;
-use crate::approval::About;
-use crate::disk::{Id, load};
+use crate::approval::By;
+use crate::disk::{Id, Job, Made, NotSaved, Save, SaveAll, SavedFile, load};
 use crate::document::Document;
 use crate::prompt::Action;
 use crate::tools::{self, Change, Outcome, Seen, Workspace};
@@ -62,13 +62,21 @@ impl App {
     }
 
     pub(in crate::app) fn answer_about_changes(&mut self, id: Id, agreed: bool) {
+        self.decide_changes(id, agreed.then_some(By::User));
+    }
+
+    /// Refused if nobody has allowed them.
+    pub(super) fn decide_changes(&mut self, id: Id, by: Option<By>) {
         let waiting = |dialog: &&mut super::Dialog| dialog.is_waiting_for_changes();
         if self.dialog(id).filter(waiting).is_none() {
             return;
         }
-        if !agreed {
+        if by.is_none() {
             self.refuse_changes(id, REFUSED);
             return;
+        }
+        for (_, outcome) in self.edits(id) {
+            outcome.by = by;
         }
         let closed = self.changes(id).into_iter();
         let closed = closed.filter(|(_, changes)| matches!(changes[0].seen, Seen::Disk(_)));
@@ -112,6 +120,8 @@ impl App {
             self.work_out_again(id);
             return;
         }
+        let yolo = self.edits(id).any(|(_, o)| o.by == Some(By::Yolo));
+        let (mut made, mut saves) = (Vec::new(), Vec::new());
         for (path, changes) in changes {
             if let Some(Ok((loaded, format))) = files.remove(&path) {
                 self.open_behind(path.clone(), loaded, format, changes[0].place.start);
@@ -121,6 +131,9 @@ impl App {
                 continue;
             };
             document.buffer.end_step();
+            // Unsaved text of the user is theirs to save.
+            let save = yolo && !document.modified() && document.saving.is_none();
+            let before = document.buffer.rope().clone();
             match tools::together(&changes.iter().collect::<Vec<_>>()) {
                 Some(edits) => document.buffer.replace(edits),
                 None => {
@@ -130,8 +143,111 @@ impl App {
                 }
             }
             document.buffer.end_step();
+            let contents = document.buffer.contents();
+            made.push(Made {
+                id: document.id,
+                contents,
+            });
+            if save && document.modified() {
+                document.saving = Some(contents);
+                let save = Save {
+                    id: document.id,
+                    contents,
+                    path,
+                    text: document.buffer.rope().clone(),
+                    bom: document.bom,
+                    expected: document.print,
+                    others: None,
+                    own: None,
+                };
+                saves.push((save, before));
+            }
         }
-        self.send_step(id);
+        if saves.is_empty() {
+            self.send_step(id);
+            return;
+        }
+        let number = self.is_saving(id).unwrap_or_default();
+        let ids: Vec<_> = saves.iter().map(|(save, _)| save.id).collect();
+        let all = SaveAll {
+            dialog: id,
+            number,
+            made,
+            saves,
+        };
+        if self.disk.send(Job::SaveAll(all)).is_err() {
+            for id in ids {
+                if let Some(index) = self.index(id) {
+                    self.documents[index].saving = None;
+                }
+            }
+            self.notice = "NOT saved: the part of yoke that writes files has failed".into();
+            self.send_step(id);
+        }
+    }
+
+    /// Changes were saved, or could not be. Then none of the step is made. The
+    /// dialog may be closed by now.
+    pub(in crate::app) fn saved_all(
+        &mut self,
+        id: Id,
+        number: u64,
+        made: &[Made],
+        result: Result<Vec<SavedFile>, NotSaved>,
+    ) {
+        let late = self.dialog(id).is_none_or(|dialog| dialog.is_late(number));
+        match result {
+            Ok(files) => {
+                let paths: Vec<_> = files.iter().map(|(_, _, path, _)| path.clone()).collect();
+                for (id, contents, path, print) in files {
+                    self.saved(id, contents, path, Ok(print), false);
+                }
+                if late {
+                    return;
+                }
+                for (_, outcome) in self.edits(id) {
+                    if let Some(change) = &outcome.change
+                        && paths.contains(&change.path)
+                    {
+                        outcome.result = tools::made(change, true);
+                    }
+                }
+                self.send_step(id);
+            }
+            Err(why) => {
+                let mut left = false;
+                for Made { id, contents } in made {
+                    let Some(index) = self.index(*id) else {
+                        continue;
+                    };
+                    let document = &mut self.documents[index];
+                    document.saving = None;
+                    document.save_again = false;
+                    document.moved_from = None;
+                    if document.buffer.contents() == *contents {
+                        document.buffer.undo();
+                    } else {
+                        // The user has typed there meanwhile.
+                        left = true;
+                    }
+                    self.check(index);
+                }
+                self.flow = None;
+                let left = if left {
+                    ". Some of it is still in the editor"
+                } else {
+                    ""
+                };
+                let NotSaved {
+                    for_user,
+                    for_model,
+                } = why;
+                self.notice = printable(&format!("NOT saved: {for_user}{left}"));
+                if !late {
+                    self.refuse_changes(id, &format!("could not be saved: {for_model}{left}"));
+                }
+            }
+        }
     }
 
     /// Opens a file in a tab after the others, which stays there.
@@ -174,8 +290,10 @@ impl App {
         for ((_, before), outcome) in self.edits(id).zip(outcomes) {
             *before = outcome;
         }
-        self.notice = "the text has changed: look at the changes again".into();
-        self.wait_for_user(id, About::Changes);
+        self.ask_for_changes(id);
+        if self.dialog(id).is_some_and(|d| d.is_waiting_for_changes()) {
+            self.notice = "the text has changed: look at the changes again".into();
+        }
     }
 
     /// The calls of the last step whose changes wait for the user.
@@ -232,6 +350,9 @@ impl App {
             "the model may propose changes to files, and you agree to each step"
         }
         .into();
+        if self.yolo {
+            self.notice = UNTIL_THEN.into();
+        }
         if start.edits && self.dialog(id).is_some_and(|d| d.is_waiting_for_changes()) {
             self.refuse_changes(id, REFUSED);
         }

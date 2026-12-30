@@ -22,6 +22,7 @@ use self::steps::Running;
 use super::preview::Page;
 use super::workspace::count;
 use super::{App, Focus, Message as AppMessage, Wait, age, shown};
+use crate::approval::By;
 use crate::dialogs::{Attachment, Done, End, Entry, Exchange, Job, Step};
 use crate::disk::Id;
 use crate::document::Document;
@@ -79,6 +80,8 @@ pub struct Dialog {
     /// Its messages could not be written to a file.
     not_kept: bool,
     running: Option<Running>,
+    /// The same for all dialogs.
+    yolo: bool,
     /// Counts the requests and the runs of tools, as their ends can be late.
     runs: u64,
     /// Raised by every change to what is shown.
@@ -524,7 +527,10 @@ fn like_a_key(words: &[&str]) -> String {
 
 /// A call and what came of it, safe to show.
 fn row(call: &Call, outcome: &Outcome) -> String {
-    let label = printable(&outcome.label);
+    let mut label = printable(&outcome.label);
+    if outcome.by == Some(By::Yolo) {
+        label += " [yolo]";
+    }
     if outcome.asks.is_some() {
         return label;
     }
@@ -610,16 +616,18 @@ impl App {
             start: None,
             // One held on the user's own server must not go on elsewhere by itself.
             want: exchanges.last().map(|e| {
+                // What yolo mode allowed says nothing about what the user set.
+                let set = exchanges.iter().rev().find(|e| !e.yolo);
                 let wanted = Wanted {
                     model: e.model.clone(),
                     think: e.think.clone(),
                     // The user agreed to more in another session, and perhaps
                     // for another workspace.
-                    tools: match e.tools {
+                    tools: set.map(|e| match e.tools {
                         Tools::On => Tools::Ask,
                         tools => tools,
-                    },
-                    edits: e.edits,
+                    }),
+                    edits: set.map(|e| e.edits),
                 };
                 (e.kind, Some(wanted))
             }),
@@ -630,6 +638,7 @@ impl App {
             attached: Vec::new(),
             not_kept: self.dialogs.is_none(),
             running: None,
+            yolo: self.yolo,
             runs: 0,
             version: 0,
             worker,
@@ -814,7 +823,8 @@ impl App {
     }
 
     /// Dialogs that have not begun, or cannot go on, use the new settings.
-    pub(super) fn llm_settings_saved(&mut self) {
+    pub(super) fn llm_settings_saved(&mut self, yolo: bool) {
+        self.yolo_is_set(yolo);
         let waiting = self.documents.iter().filter(|document| {
             let dialog = document.dialog.as_ref();
             dialog.is_some_and(|d| d.exchanges.is_empty() || matches!(d.start, Some(Err(_))))
@@ -834,7 +844,13 @@ impl App {
         match update {
             Update::Ready(number, _) | Update::Details(number, _) | Update::Models(number, _)
                 if number != dialog.question => {}
-            Update::Ready(_, start) => dialog.start = Some(start),
+            Update::Ready(_, start) => {
+                let yolo = start.as_ref().ok().map(|start| start.yolo);
+                dialog.start = Some(start);
+                if let Some(yolo) = yolo {
+                    self.yolo_is_set(yolo);
+                }
+            }
             Update::Details(_, details) => {
                 if let Some(Ok(start)) = &mut dialog.start
                     && dialog.new_model
@@ -970,7 +986,8 @@ impl App {
             model: start.model.clone(),
             think: start.think.clone(),
             tools,
-            edits: start.edits,
+            edits: start.edits || dialog.yolo,
+            yolo: dialog.yolo,
             boxes,
             system,
             steps: Vec::new(),
@@ -979,7 +996,7 @@ impl App {
             usage: None,
             end: None,
         };
-        dialog.running = Some(Running::new(start, dialog.context()));
+        dialog.running = Some(Running::new(start, dialog.context(), dialog.yolo));
         let line = exchange.question_line();
         dialog.exchanges.push(exchange);
         dialog.version += 1;

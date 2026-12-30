@@ -2,6 +2,7 @@
 
 mod edits;
 mod external;
+mod yolo;
 
 use serde_json::{Value, json};
 

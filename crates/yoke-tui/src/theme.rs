@@ -23,6 +23,8 @@ pub struct Theme {
     /// Lines that a model wants to take away and to add.
     pub removed: Style,
     pub added: Style,
+    /// What the user must not miss.
+    pub warning: Style,
     /// The kinds of code, in the order of `Kind`.
     kinds: [Style; 11],
 }
@@ -91,6 +93,7 @@ impl Theme {
         code: Style::new().fg(Color::White).bg(Color::DarkGray),
         removed: Style::new().fg(Color::Red),
         added: Style::new().fg(Color::Green),
+        warning: Style::new().fg(Color::Black).bg(Color::Yellow),
         kinds: kinds([
             Color::DarkGray,
             Color::LightMagenta,
@@ -119,6 +122,7 @@ impl Theme {
         code: bg(237),
         removed: bg(52),
         added: bg(22),
+        warning: on(16, 214),
         kinds: palette([244, 180, 252, 117, 117, 176, 117, 152, 150, 252, 222]),
     };
 
@@ -135,6 +139,7 @@ impl Theme {
         code: bg(254),
         removed: bg(224),
         added: bg(194),
+        warning: on(16, 214),
         kinds: palette([243, 130, 235, 25, 25, 90, 25, 24, 28, 235, 94]),
     };
 
@@ -148,7 +153,7 @@ impl Theme {
     }
 
     /// The parts of the screen, by the names that theme files use.
-    pub fn screen(&mut self) -> [(&'static str, &mut Style); 12] {
+    pub fn screen(&mut self) -> [(&'static str, &mut Style); 13] {
         [
             ("text", &mut self.text),
             ("dim", &mut self.dim),
@@ -162,6 +167,7 @@ impl Theme {
             ("code", &mut self.code),
             ("removed", &mut self.removed),
             ("added", &mut self.added),
+            ("warning", &mut self.warning),
         ]
     }
 

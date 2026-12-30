@@ -127,9 +127,20 @@ Drag the bar on the right of the messages to scroll them. At the end, they follo
 
 Each call is a row that shows, when you open it, exactly what the model got. Tools do not reach files that Git ignores, files outside the workspace, or yoke's own settings and dialogs. In a folder without Git nothing is ignored, and yoke says so. They do not know which files are secret: one that Git tracks can be sent. The model stops after 20 steps. In a dialog that used tools, a web link shows its address and asks before it opens.
 
-**Allow or Stop LLM Edits** lets the model also propose changes to those files, if tools are on. It does so for one dialog, and is off at first. You see each change in full, and nothing happens until you agree: `c` makes all changes of the step, `r` refuses them, and `Esc` lets you look first. There is no way to agree in advance.
+**Allow or Stop LLM Edits** lets the model also propose changes to those files, if tools are on. It does so for one dialog, and is off at first. You see each change in full, and nothing happens until you agree: `c` makes all changes of the step, `r` refuses them, and `Esc` lets you look first. To agree in advance, there is [yolo mode](#yolo-mode).
 
 Changes are made in tabs and are **not saved**. `Ctrl+Z` in the tab takes them back, one step for each file. If you stop a reply after a change was made and ask again, a small model may propose the same change once more: refuse it, or a line may be there twice. The path in a row opens the file at the change. Look closely at files that are run later, such as build scripts: a file that the model has read can mislead it. Files that tools cannot reach cannot be changed, and neither can `.gitignore`, which says what the model may see. Nothing can be created, moved, deleted or run.
+
+### Yolo mode
+
+**Turn Yolo Mode On or Off** in the palette lets models do everything without asking you, in every dialog, until you turn it off or close yoke. The top row of each dialog then begins with `YOLO`.
+
+- All tools, changes and toolboxes can be used, also those that your settings have `off`. Your settings apply again when you turn it off.
+- What tools find is sent, and so are questions to brave.ai. **What was sent cannot be taken back.**
+- Changes are saved at once, each file as one step for `Ctrl+Z`. A file with unsaved text of yours is changed but not saved. If one file cannot be saved, nothing of that step is made.
+- What tools cannot reach stays out of reach: files that Git ignores, files outside the workspace, `.git`, `.gitignore` and yoke's own files.
+
+Each row that yolo mode allowed says `[yolo]`. A file that the model reads can mislead it, and nobody looks before it acts. yoke keeps no earlier versions of your files, so **use a Git repository as the workspace, and commit first**. To have it always, put `approval = "yolo"` at the top of the settings for language models.
 
 ### Toolboxes
 
@@ -143,7 +154,7 @@ Tools come in toolboxes. If tools are on or set to `ask`, each box is `off`, on 
 
 `[toolboxes]` in the settings changes that, in general or for single workspaces. A dialog keeps the boxes that it began with, and those that the model opened. The top row names the open ones besides `workspace`. What `time` finds is sent without a question, as nothing of yours is in it.
 
-**`external-llm` sends something to a third party.** So yoke shows you each question whole and asks, also with tools `on`: `w` sends it, `r` refuses, `Esc` lets you look first. Read it before you agree, as a file that the model has read can mislead it into putting something private there. yoke marks long strings without a space, which can be keys. The box is best left off in workspaces with secrets. While it is open, the top row says `external-llm: brave.ai`. What was sent is kept in the dialog, and the answer goes to the model without another question.
+**`external-llm` sends something to a third party.** So yoke shows you each question whole and asks, also with tools `on`, unless yolo mode is on: `w` sends it, `r` refuses, `Esc` lets you look first. Read it before you agree, as a file that the model has read can mislead it into putting something private there. yoke marks long strings without a space, which can be keys. The box is best left off in workspaces with secrets. While it is open, the top row says `external-llm: brave.ai`. What was sent is kept in the dialog, and the answer goes to the model without another question.
 
 It needs [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy), which you start yourself, on the same machine:
 

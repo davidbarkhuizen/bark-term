@@ -16,6 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use yoke_llm::{Call, Kind, Usage};
 
+use crate::approval::By;
 use crate::disk::Id;
 use crate::llm::{self, Tools};
 use crate::tools::{Boxes, Outcome, external, is_edit};
@@ -45,6 +46,9 @@ pub struct Exchange {
     pub tools: Tools,
     /// The model could propose changes.
     pub edits: bool,
+    /// It was asked in yolo mode, so the three above and the toolboxes are not
+    /// what the user has set.
+    pub yolo: bool,
     /// The toolboxes when it was asked.
     pub boxes: Boxes,
     /// The system prompt of the dialog. Only the first question has it, and
@@ -70,18 +74,21 @@ pub struct Step {
     pub sent: bool,
 }
 
+fn call_to_json((call, outcome): &(Call, Outcome)) -> Value {
+    json!({
+        "id": call.id,
+        "name": call.name,
+        "arguments": call.arguments,
+        "result": outcome.result,
+        "failed": outcome.failed,
+        "why": outcome.why,
+        "by": outcome.by.map(By::name),
+    })
+}
+
 impl Step {
     pub fn line(&self) -> String {
-        let calls = self.calls.iter().map(|(call, outcome)| {
-            json!({
-                "id": call.id,
-                "name": call.name,
-                "arguments": call.arguments,
-                "result": outcome.result,
-                "failed": outcome.failed,
-                "why": outcome.why,
-            })
-        });
+        let calls = self.calls.iter().map(call_to_json);
         let line = json!({
             "from": "step",
             "time": time(SystemTime::now()),
@@ -98,20 +105,13 @@ impl Step {
     /// that is heard of this step. An older yoke takes it for the end of a
     /// reply that was stopped, and what comes later in the file replaces that.
     pub fn asked_line(&self, place: usize) -> String {
-        let (call, outcome) = &self.calls[place];
+        let call = &self.calls[place];
         let line = json!({
             "from": "asked",
             "time": time(SystemTime::now()),
             "to": external::PROVIDER,
-            "question": external::question(call),
-            "calls": [{
-                "id": call.id,
-                "name": call.name,
-                "arguments": call.arguments,
-                "result": outcome.result,
-                "failed": outcome.failed,
-                "why": outcome.why,
-            }],
+            "question": external::question(&call.0),
+            "calls": [call_to_json(call)],
             "thinking": "",
             "text": "",
             "end": "stopped",
@@ -131,7 +131,8 @@ impl Step {
             };
             let failed = line["failed"].as_bool()?;
             let result = text(&line["result"])?;
-            let outcome = Outcome::again(&call, result, failed, text(&line["why"]));
+            let mut outcome = Outcome::again(&call, result, failed, text(&line["why"]));
+            outcome.by = line["by"].as_str().and_then(By::parse);
             Some((call, outcome))
         });
         Some(Self {
@@ -194,6 +195,7 @@ impl Exchange {
             "think": self.think,
             "tools": self.tools.name(),
             "edits": self.edits,
+            "yolo": self.yolo,
             "boxes": self.boxes.to_json(),
             "system": self.system,
             "text": self.question,
@@ -238,6 +240,7 @@ impl Exchange {
             think: line["think"].as_str().map(str::to_owned),
             tools: Tools::parse(line["tools"].as_str()?)?,
             edits: line["edits"].as_bool().unwrap_or(false),
+            yolo: line["yolo"].as_bool().unwrap_or(false),
             boxes: Boxes::from_json(&line["boxes"]),
             system: line["system"].as_str().unwrap_or("").to_owned(),
             steps: Vec::new(),
@@ -592,6 +595,7 @@ mod tests {
             think: Some("low".into()),
             tools: Tools::Off,
             edits: false,
+            yolo: false,
             boxes: Boxes::default(),
             system: "be kind".into(),
             steps: Vec::new(),
