@@ -187,7 +187,7 @@ There is no single undo across unopened files in v0.1, and the confirmation says
 | TREE-8 | Drag a file or folder in the project pane onto another folder to move it there |
 | TREE-9 | Move the chosen file or folder from the keyboard, with a **Project Tree: Move** command |
 | TREE-10 | Copy the path of a file or folder, in full or relative to the project folder, from the menu or the palette |
-| TREE-11 | Drag the right edge of the project pane, or move it with `Alt+<` and `Alt+>`. The pane keeps at least 10 columns, and what is beside it at least 20. The width is the same for all tabs and projects, and is the usual one again at the next start ([its specification](spec-project-pane-edge.md)) |
+| TREE-11 | Drag the right edge of the project pane, or move it with the palette. No keys by default. The pane keeps at least 10 columns, and what is beside it at least 20. The width is the same for all tabs and projects, and is the usual one again at the next start ([its specification](spec-project-pane-edge.md)) |
 
 [The project pane specification](spec-project-pane.md) describes the menu and moving in detail.
 
@@ -204,7 +204,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 | MD-3 | Update the preview while typing without slowing the editor; it scrolls with the source |
 | MD-4 | Open web links in the browser and relative file links in the editor; show the address when no browser is available |
 | MD-5 | Show a placeholder for every unsupported element |
-| MD-6 | Drag the edge between the source and the preview, or move it with `Alt+,` and `Alt+.`. Each side keeps at least 20 columns. The share is the same for all tabs, and is a half again at the next start |
+| MD-6 | Drag the edge between the source and the preview, or move it with the palette. No keys by default. Each side keeps at least 20 columns. The share is the same for all tabs, and is a half again at the next start |
 | MD-7 | A scroll bar on the right of the preview shows which part is visible, unless all of it is. Dragging its handle, or clicking elsewhere on it, scrolls the preview. The text, its cursor and the focus stay as they are ([its specification](spec-preview-scroll-bar.md)) |
 | MD-8 | A preview that the user has scrolled keeps its place until the user scrolls the text, also when its width changes |
 
@@ -258,7 +258,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 |---|---|
 | KEY-1 | Every action with a default shortcut has at least one that works in all the test terminals |
 | KEY-2 | Every action is in the command palette, so none depends on a shortcut that a terminal might intercept |
-| KEY-3 | The mouse can place the cursor, select text, scroll, switch tabs, use the tree and move the edges of the tree and the preview; every mouse action has a keyboard equivalent |
+| KEY-3 | The mouse can place the cursor, select text, scroll, switch tabs, use the tree and move the edges of the tree and the preview; every mouse action has a keyboard equivalent, if only in the palette |
 
 Many terminals cannot distinguish `Ctrl+Shift+P` from `Ctrl+P`, treat `Ctrl+H` as Backspace and `Ctrl+M` as Enter, or keep some shortcuts for themselves. This is why some defaults differ from Sublime Text. Finding and replacing use `Ctrl` for the file and `Alt` for the project, because Ptyxis cannot tell `Ctrl+Shift+R` from `Ctrl+R` and keeps `Ctrl+Shift+F` for itself. For example, kitty uses `Ctrl+Shift+Left` and `Ctrl+Shift+Right` for its own tabs, so selecting by word has a second shortcut (EDIT-11).
 

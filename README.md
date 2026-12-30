@@ -77,9 +77,7 @@ It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux,
 | `Alt+C`, `Alt+W`, `Alt+X` | Find with matching case, whole words, or a regular expression |
 | `Alt+F`, `Alt+R` | Find, replace in the whole project |
 | `F6` | Show or hide the project tree |
-| `Alt+<`, `Alt+>` | Make the project tree narrower or wider |
 | `F8` | Show or hide the Markdown preview |
-| `Alt+,`, `Alt+.` | Move the edge of the preview to the left or right |
 | `F9` | Move between the text, the tree, the preview or the messages of a dialog, and the search results |
 | `F4` | New dialog with a language model |
 
@@ -91,7 +89,7 @@ Right-click in the text for a menu with Cut, Copy, Paste and Select All, as far 
 
 In the tree, `Enter` opens a file or folder and `Delete` moves it to the trash. Drag a file or folder to another folder to move it; yoke asks first, as a move cannot be undone. Right-click for a menu to create, rename, move or delete, or to copy the path, either in full or from the project folder on. The same actions are in the palette, under **Project Tree**.
 
-Drag the line on the right of the tree to make it wider or narrower; it gets thicker where you can. `Alt+<` and `Alt+>` do the same, and **Project Tree: Usual Width** in the palette puts it back. If less than 80 columns are left, the preview is no longer beside the text until you make the tree narrower.
+Drag the line on the right of the tree to make it wider or narrower; it gets thicker where you can. **Project Tree: Usual Width** in the palette puts it back. If less than 80 columns are left, the preview is no longer beside the text until you make the tree narrower.
 
 Project search covers the files that Git would track, and uses the unsaved text of open files. When replacing, every change is shown first; `Space` leaves out a match or a file. Files that are open are changed but not saved, so you can undo. Other files are saved at once and cannot be undone.
 
@@ -99,7 +97,7 @@ Project search covers the files that Git would track, and uses the unsaved text 
 
 `F8` shows the preview beside the text, or in place of it if the window is narrow. It follows the text as you type and scroll. Press `F9` to move to it, then `Tab` to choose a link and `Enter` to open it. Web links open in the browser; over SSH, their address is shown instead.
 
-Drag the line between the text and the preview to make one of them wider; it gets thicker where you can. `Alt+,` and `Alt+.` do the same, and **Split Preview in Half** in the palette puts it back in the middle.
+Drag the line between the text and the preview to make one of them wider; it gets thicker where you can. **Split Preview in Half** in the palette puts it back in the middle.
 
 Drag the bar on the right of the preview to scroll it by itself. It follows the text again when the text scrolls.
 

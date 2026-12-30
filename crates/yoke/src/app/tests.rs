@@ -1656,8 +1656,13 @@ fn a_long_line_stays_when_its_width_changes() {
     }
     let before = run.wide(100);
     for _ in 0..5 {
-        for key in ["alt+.", "alt+.", "alt+,", "alt+,"] {
-            run.press(key);
+        for command in [
+            Command::EdgeRight,
+            Command::EdgeRight,
+            Command::EdgeLeft,
+            Command::EdgeLeft,
+        ] {
+            run.app.run_command(command);
             run.wide(100);
         }
         // Another width of the window does the same.
@@ -1672,20 +1677,20 @@ fn a_long_line_stays_when_its_width_changes() {
 #[test]
 fn commands_move_the_edge_of_a_preview() {
     let mut run = with_preview(60);
-    run.press("alt+.");
+    run.app.run_command(Command::EdgeRight);
     assert_eq!(run.edge(100), Some(54));
     run.press("f9");
-    run.press("alt+,");
-    run.press("alt+,");
+    run.app.run_command(Command::EdgeLeft);
+    run.app.run_command(Command::EdgeLeft);
     assert_eq!(run.edge(100), Some(46));
     for _ in 0..20 {
-        run.press("alt+,");
+        run.app.run_command(Command::EdgeLeft);
     }
     assert_eq!(run.edge(100), Some(20));
     run.app.run_command(Command::EdgeMiddle);
     assert_eq!(run.edge(101), Some(50));
     run.wide(70);
-    run.press("alt+.");
+    run.app.run_command(Command::EdgeRight);
     assert_eq!(run.app.notice, "the preview is not beside the text");
     assert_eq!(run.edge(100), Some(50));
 }
@@ -1703,15 +1708,15 @@ fn a_preview_in_use_keeps_its_place_when_it_gets_wider() {
         run.press("down");
     }
     for _ in 0..7 {
-        run.press("alt+,");
+        run.app.run_command(Command::EdgeLeft);
         assert!(run.wide(100)[1].contains("│ start20"));
     }
     // Also in the middle of a long paragraph.
     let before = run.app.document().page().unwrap().top;
     run.press("down");
     run.press("down");
-    for key in ["alt+.", "alt+,"].repeat(20) {
-        run.press(key);
+    for command in [Command::EdgeRight, Command::EdgeLeft].repeat(20) {
+        run.app.run_command(command);
         run.wide(100);
     }
     let after = run.app.document().page().unwrap().top;
@@ -1904,7 +1909,7 @@ fn a_scrolled_preview_keeps_its_place_when_its_width_changes() {
         }
         let top = run.top_of_page();
         assert!(top > 0);
-        run.press("alt+.");
+        run.app.run_command(Command::EdgeRight);
         run.wide(100);
         run.press("esc");
         run.wide(100);
@@ -1921,7 +1926,7 @@ fn a_scrolled_preview_keeps_its_place_when_its_width_changes() {
         run.mouse_of(100, MouseEventKind::ScrollDown, 5, 5);
     }
     for _ in 0..5 {
-        run.press("alt+,");
+        run.app.run_command(Command::EdgeLeft);
         run.wide(100);
         let line = run.app.document().view.top_line();
         let page = run.app.document().page().unwrap();
@@ -2023,7 +2028,7 @@ fn a_scrolled_preview_keeps_its_place_when_the_edge_scrolls_the_text() {
     };
     let before = place(&mut run);
     for _ in 0..7 {
-        run.press("alt+,");
+        run.app.run_command(Command::EdgeLeft);
         assert_eq!(place(&mut run), before);
     }
     // The text did scroll, to keep the cursor in sight.
@@ -2046,7 +2051,7 @@ fn a_click_after_changing_tabs_does_not_need_a_drawing() {
     run.press("f8");
     run.wide(100);
     for _ in 0..5 {
-        run.press("alt+,");
+        run.app.run_command(Command::EdgeLeft);
     }
     run.wide(100);
     run.app.show(0);
@@ -2153,7 +2158,7 @@ fn a_scrolled_preview_keeps_its_place_when_its_rows_wrap_anew() {
     };
     let (row, line) = first(&mut run);
     for _ in 0..5 {
-        run.press("alt+.");
+        run.app.run_command(Command::EdgeRight);
     }
     let after = first(&mut run);
     assert!(after.0 > row + 10, "{row} {after:?}");
@@ -2866,7 +2871,7 @@ fn search_results_and_dialogs_fit_beside_a_wide_tree() {
     assert_eq!(run.app.places.results.x, 100);
     run.app.run_command(Command::CloseResults);
     run.press("f4");
-    run.press("alt+<");
+    run.app.run_command(Command::NarrowTree);
     assert_eq!(run.tree_width(120), 96);
     assert_eq!(run.app.places.preview.unwrap().x, 96);
 }
@@ -2874,19 +2879,19 @@ fn search_results_and_dialogs_fit_beside_a_wide_tree() {
 #[test]
 fn commands_move_the_edge_of_the_tree() {
     let mut run = start(&[], &[]);
-    run.press("alt+>");
+    run.app.run_command(Command::WidenTree);
     assert_eq!(run.app.notice, "no project: open a folder with Open File");
     let mut run = project(&[("a.txt", "a")]);
     assert_eq!(run.tree_width(120), 32);
-    run.press("alt+>");
+    run.app.run_command(Command::WidenTree);
     assert_eq!(run.tree_width(120), 36);
     run.press("esc");
-    run.press("alt+<");
-    run.press("alt+<");
+    run.app.run_command(Command::NarrowTree);
+    run.app.run_command(Command::NarrowTree);
     assert_eq!(run.tree_width(120), 28);
-    for (key, width) in [("alt+<", 10), ("alt+>", 100)] {
+    for (command, width) in [(Command::NarrowTree, 10), (Command::WidenTree, 100)] {
         for _ in 0..30 {
-            run.press(key);
+            run.app.run_command(command);
         }
         assert_eq!(run.tree_width(120), width);
     }
@@ -2894,15 +2899,15 @@ fn commands_move_the_edge_of_the_tree() {
     assert_eq!(run.tree_width(120), 32);
     run.press("f6");
     run.wide(120);
-    run.press("alt+>");
+    run.app.run_command(Command::WidenTree);
     assert_eq!(run.app.notice, "the project tree is hidden");
-    // Keys can arrive together, without a drawing between them.
+    // There may be no drawing between two commands.
     run.press("f6");
-    run.press("alt+>");
+    run.app.run_command(Command::WidenTree);
     assert_eq!(run.app.notice, "");
     assert_eq!(run.tree_width(120), 36);
     run.wide(29);
-    run.press("alt+>");
+    run.app.run_command(Command::WidenTree);
     assert!(run.app.notice.contains("too narrow"));
 }
 

@@ -24,7 +24,7 @@ Three points shape the design:
 
 | ID | Requirement |
 |---|---|
-| TREE-11 | Drag the right edge of the project pane, or move it with `Alt+<` and `Alt+>`. The pane keeps at least 10 columns, and what is beside it at least 20. The width is the same for all tabs and projects, and is the usual one again at the next start |
+| TREE-11 | Drag the right edge of the project pane, or move it with the palette. No keys by default. The pane keeps at least 10 columns, and what is beside it at least 20. The width is the same for all tabs and projects, and is the usual one again at the next start |
 
 TREE-10 is the last number in use [V]. `PROJ-` is for searching a project.
 
@@ -104,14 +104,13 @@ The preview is beside the text only if both together have 80 columns (`BESIDE`).
 
 | Command | In `keys.toml` | Keys |
 |---|---|---|
-| Project Tree: Make Narrower | `narrow-tree` | `Alt+<` |
-| Project Tree: Make Wider | `widen-tree` | `Alt+>` |
+| Project Tree: Make Narrower | `narrow-tree` | none |
+| Project Tree: Make Wider | `widen-tree` | none |
 | Project Tree: Usual Width | `reset-tree-width` | |
 
 - Each step is 4 columns, from the width on screen. They work with any focus, also in LLM dialogs, so they do not belong in `needs_file`.
 - **Without a pane** they say why: `no project: open a folder with Open File`, `the project tree is hidden`, or `the window is too narrow to move the edge of the tree`.
-- **Why these keys.** On many keyboards they are `Shift` with the keys for the preview's edge. No command uses them [V]. The parser and `keys.toml` accept them, and they arrive through tmux 3.6 with its default keys [T]. **Ptyxis is not tested.** `yoke --check` will list them.
-- **Why not `Alt+,` and `Alt+.` when the tree has the focus.** They move the preview's edge from there today. The palette would show **Move Preview Edge Left** for something else, and one could not move the preview's edge from the tree.
+- **Why no keys.** The mouse is enough in practice, and the palette has the commands. `keys.toml` can give them keys.
 
 ## 8. One type for both edges
 
@@ -167,7 +166,7 @@ Drawing stays within the 16 ms of the quality targets. In a very large Markdown 
 | `yoke/src/app/tests.rs` | Section 12 | +170 |
 
 - `Places.tree_edge` is none if the pane is hidden or the window has fewer than 30 columns. Build it only then (`then(||`, not `then_some`): in a window of 1 or 2 columns the pane has no columns, and `x + width - 1` fails. [T: it did]
-- The commands must ask `tree.visible` and `Places.window`, not `Places.tree_edge`. Keys that arrive together are used without a drawing in between: with the pane hidden, `F6` and `Alt+<` said that it still was. [T]
+- The commands must ask `tree.visible` and `Places.window`, not `Places.tree_edge`. Keys that arrive together are used without a drawing in between: with the pane hidden, `F6` and a command to move the edge said that it still was. [T]
 - No existing test needed a change [T]. There is no new dependency.
 
 ## 12. Tests
@@ -181,14 +180,14 @@ Drawing stays within the 16 ms of the quality targets. In a very large Markdown 
 | `the_edge_of_the_tree_leaves_its_neighbours_alone` | A file dragged over the line and dropped on it; a press on the line after a missed release of a file; selections in the text and in the messages across it; a right-click on it; a click in the first column of the text |
 | `the_mouse_holds_one_edge` | After a missed release of each edge, a press on the other moves only that one |
 | `a_wider_tree_can_hide_the_preview_and_bring_it_back` | A window of 120, columns 40, 41 and 40 in one drag, with the focus in the text and in the preview; a window of 100 with a pane of 20. The share of the preview is the same after it |
-| `commands_move_the_edge_of_the_tree` | Steps, limits, the usual width, all three messages, `F6` and `Alt+>` without a drawing between them, and in a dialog |
+| `commands_move_the_edge_of_the_tree` | Steps, limits, the usual width, all three messages, `F6` and a command without a drawing between them, and in a dialog |
 | `a_long_line_stays_when_its_width_changes` | Problem 1, with the edge of the preview and that of the tree |
 
-**By hand, as check 20:** *Open a project, and drag the line on the right of its pane. It gets thicker, and long names appear. Show a preview, and make the pane wide until it goes, and narrow until it is back. In tmux, release over another pane and move back: the line stays. Then use `Alt+<` and `Alt+>`.* In Ptyxis, check 7 (`yoke --check`) covers the keys.
+**By hand, as check 20:** *Open a project, and drag the line on the right of its pane. It gets thicker, and long names appear. Show a preview, and make the pane wide until it goes, and narrow until it is back. In tmux, release over another pane and move back: the line stays.*
 
 ## 13. Changes to the documents
 
-- **README**, Projects: "Drag the line on the right of the tree to make it wider or narrower; it gets thicker where you can. `Alt+<` and `Alt+>` do the same, and **Project Tree: Usual Width** in the palette puts it back." And a row in the table of shortcuts.
+- **README**, Projects: "Drag the line on the right of the tree to make it wider or narrower; it gets thicker where you can. **Project Tree: Usual Width** in the palette puts it back."
 - **spec-v0.1.md**: TREE-11 in section 4.5. KEY-3: "move the edges of the tree and the preview".
 - **checks.md**: a row for TREE-11, the test of problem 1 in the row of EDIT-6, and check 20.
 - **spec-settings.md**, section 5: add the width of the pane to what is not written.
@@ -201,7 +200,7 @@ Drawing stays within the 16 ms of the quality targets. In a very large Markdown 
 | Question | Decision |
 |---|---|
 | Should the width be kept for the next start? | No, as for the preview. If it is missed, a setting for the usual width can come later, which a drag does not write |
-| `Alt+<` and `Alt+>` as default keys? | Yes. If they do not arrive in Ptyxis, the commands stay in the palette without keys |
+| `Alt+<` and `Alt+>` as default keys? | Yes at first, and in 0.1.3. Then dropped, like `Alt+,` and `Alt+.` for the preview: the mouse is enough. The commands stay in the palette, and `keys.toml` can give them keys |
 | May a wider pane hide the preview in the middle of a drag? | Yes. It comes back when the pane gets narrower |
 | Fix the drift of long lines? | Yes, first, as a change of its own |
 | Should dialogs keep their place when their width changes? | Yes, but as a change of its own. It is not new, and needs numbers for the rows of a dialog |

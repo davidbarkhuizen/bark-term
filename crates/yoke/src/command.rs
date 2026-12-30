@@ -326,13 +326,13 @@ pub const COMMANDS: &[Entry] = &[
         C::EdgeLeft,
         "move-preview-edge-left",
         "Move Preview Edge Left",
-        &["alt+,"],
+        &[],
     ),
     entry(
         C::EdgeRight,
         "move-preview-edge-right",
         "Move Preview Edge Right",
-        &["alt+."],
+        &[],
     ),
     entry(
         C::EdgeMiddle,
@@ -398,14 +398,9 @@ pub const COMMANDS: &[Entry] = &[
         C::NarrowTree,
         "narrow-tree",
         "Project Tree: Make Narrower",
-        &["alt+<"],
+        &[],
     ),
-    entry(
-        C::WidenTree,
-        "widen-tree",
-        "Project Tree: Make Wider",
-        &["alt+>"],
-    ),
+    entry(C::WidenTree, "widen-tree", "Project Tree: Make Wider", &[]),
     entry(
         C::UsualTree,
         "reset-tree-width",
