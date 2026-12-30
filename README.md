@@ -155,7 +155,7 @@ address = "http://127.0.0.1:8081"   # this is the default
 
 ### What the model is told
 
-Each dialog begins with one line: "You are working with a user in yoke, an LLM-integrated work environment." Under `[prompt]` in the settings, you can add instructions of your own, for every dialog or for single projects. **Show LLM System Prompt** in the palette opens all of it in a tab, as it is sent.
+Each dialog begins with one line, with the name of its model: "You are an LLM, qwen3.6:35b-a3b, working with a user in Yoke, an LLM-integrated work environment." The name follows if you change the model. Under `[prompt]` in the settings, you can add instructions of your own, for every dialog or for single projects. **Show LLM System Prompt** in the palette opens all of it in a tab, as it is sent.
 
 An older yoke refuses an `llm.toml` with these settings.
 

@@ -22,6 +22,7 @@ use yoke_tui::printable;
 
 use self::projects::{Instructions, Toolboxes};
 use crate::config;
+use crate::system;
 use crate::tools::external::{self, Asking, PROVIDER, Proxy};
 use crate::tools::{self, Allowed, Outcome, Project};
 
@@ -321,7 +322,7 @@ address = \"http://127.0.0.1:8081\"
 # time = \"open\"
 
 # What you want every model to know, or every model in a project. It
-# is told already that it works with a user in yoke.
+# is told already which model it is, and that it works with a user in yoke.
 # [prompt]
 # instructions = \"Use British spelling.\"
 # [[prompt.projects]]
@@ -475,12 +476,12 @@ pub fn private(settings: Option<&Path>, state: Option<&Path>) -> Vec<PathBuf> {
 
 /// Asks each line of the input, as one dialog. This tries a server without the
 /// editor. The model may use what is allowed, in the folder if there is one.
-/// `system` is the system prompt.
+/// `system` replaces the system prompt.
 pub fn ask_each_line(
     server: &str,
     project: Option<&Path>,
     mut allowed: Allowed,
-    system: &str,
+    system: Option<String>,
 ) -> io::Result<()> {
     let kind = kind(server);
     let kind = kind.ok_or_else(|| io::Error::other("the server must be ollama or deepseek"))?;
@@ -502,6 +503,7 @@ pub fn ask_each_line(
             "set the model in llm.toml, to one of: {names}"
         )));
     }
+    let system = system.unwrap_or_else(|| system::prompt(&start.model, ""));
     let remote = if start.server.is_remote() {
         " (remote)"
     } else {

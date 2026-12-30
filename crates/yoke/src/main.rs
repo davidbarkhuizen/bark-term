@@ -73,8 +73,7 @@ fn main() -> ExitCode {
                 .map_err(io::Error::other)
                 .and_then(|(allowed, prompt)| {
                     let system = prompt.map(std::fs::read_to_string).transpose()?;
-                    let system = system.unwrap_or_else(|| system::prompt(""));
-                    llm::ask_each_line(server, folder, allowed, &system)
+                    llm::ask_each_line(server, folder, allowed, system)
                 })
         }
         ["--", ..] => edit(args[1..].iter().map(PathBuf::from).collect()),

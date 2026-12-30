@@ -576,12 +576,42 @@ fn a_model_is_told_where_it_is() {
     let (mut run, asked) = dialog_set("tools = 'ask'");
     run.header("(tools: ask, but no project)");
     run.app.run_command(Command::ShowSystem);
-    let place = "You are working with a user in yoke, an LLM-integrated work environment.";
+    let place = "You are an LLM, small, working with a user in Yoke, an LLM-integrated \
+                 work environment.";
     assert_eq!(run.text(), place);
     run.app.run_command(Command::CloseTab);
     run.send("one");
     let first = run.next(&asked);
     assert_eq!(first.system, place);
+}
+
+#[test]
+fn a_model_that_takes_over_is_told_its_own_name() {
+    let (mut run, asked) = dialog_set("[prompt]\ninstructions = 'Be brief.'");
+    let mut told = Vec::new();
+    for (question, model) in [("one", "small"), ("two", "big"), ("three", "big")] {
+        run.app.use_model(model.into());
+        run.send(question);
+        let mut next = run.next(&asked);
+        let expected = format!("You are an LLM, {model}, working with a user");
+        assert!(next.system.starts_with(&expected), "{}", next.system);
+        assert!(next.system.ends_with("\nBe brief."));
+        told.push(next.system.clone());
+        next.reply("yes");
+        next.end();
+        run.until("reply", |app| !front(app).is_replying());
+    }
+    // It is in the file whenever it changes.
+    let lines = run.kept().into_iter();
+    let kept: Vec<_> = lines
+        .filter(|line| line["from"] == "user")
+        .map(|line| line["system"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(kept, [&told[0], &told[1], ""]);
+    // What the next one would be told is shown.
+    run.app.use_model("small".into());
+    run.app.run_command(Command::ShowSystem);
+    assert_eq!(run.text(), told[0]);
 }
 
 #[test]

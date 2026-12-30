@@ -253,7 +253,7 @@ fn a_model_can_read_a_project() {
         body["messages"][0]["content"].as_str().unwrap().to_owned()
     };
     let (_, _, sent) = ask_with("hello\n", &[]);
-    assert!(system(&sent[0]).starts_with("You are working with a user in yoke"));
+    assert!(system(&sent[0]).starts_with("You are an LLM, small, working with a user in Yoke"));
     let own = folder.path().join("own.txt");
     fs::write(&own, "be kind").unwrap();
     let (_, _, sent) = ask_with("hello\n", &["--prompt", own.to_str().unwrap()]);

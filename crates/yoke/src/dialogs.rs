@@ -46,7 +46,8 @@ pub struct Exchange {
     pub edits: bool,
     /// The toolboxes when it was asked.
     pub boxes: Boxes,
-    /// The system prompt of the dialog. Only the first question has it.
+    /// The system prompt of the dialog. Only the first question has it, and
+    /// those that went to another model than the one before.
     pub system: String,
     /// What came before the reply, if the model used tools.
     pub steps: Vec<Step>,
