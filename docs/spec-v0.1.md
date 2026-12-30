@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built, [checked](checks.md), and released on 30 December 2026 |
+| Status | Built, [checked](checks.md), and released on 30 December 2026. 0.1.1 has small fixes |
 | Date | 2026-12-27 |
 | Owner | David Barkhuizen |
 | Licence | MIT |
