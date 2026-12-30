@@ -194,24 +194,24 @@ impl View {
         }
     }
 
+    /// The last column, or nothing without one.
+    pub fn scroll_bar(&self) -> Rect {
+        let width = self.area.width.min(1);
+        Rect {
+            x: self.area.right() - width,
+            width,
+            ..self.area
+        }
+    }
+
     /// The handle of the scroll bar, or none if all the text is visible.
     pub fn handle(&self, buffer: &Buffer) -> Option<Rect> {
-        if self.area.is_empty() {
-            return None;
-        }
-        let (start, height) = self.extent(buffer).handle(self.area.height)?;
-        Some(Rect {
-            x: self.area.right() - 1,
-            y: self.area.y + start,
-            width: 1,
-            height,
-        })
+        self.extent(buffer).handle(self.scroll_bar())
     }
 
     /// Scrolls so that the handle starts at a row of the screen.
     pub fn move_handle(&mut self, buffer: &Buffer, y: u16) {
-        let start = y.saturating_sub(self.area.y);
-        let Some(above) = self.extent(buffer).above_at(self.area.height, start) else {
+        let Some(above) = self.extent(buffer).above_at(self.scroll_bar(), y) else {
             return;
         };
         let line = (above as usize).min(buffer.rope().len_lines() - 1);

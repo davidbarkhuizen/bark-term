@@ -128,19 +128,13 @@ impl Page {
 
     /// The handle of the scroll bar, or none if all rows are visible.
     pub fn handle(&self) -> Option<Rect> {
-        let bar = self.bar?;
-        let (start, height) = self.extent().handle(bar.height)?;
-        Some(Rect {
-            y: bar.y + start,
-            height,
-            ..bar
-        })
+        self.extent().handle(self.bar?)
     }
 
     /// Scrolls so that the handle starts at a row of the screen.
     pub fn move_handle(&mut self, y: u16) {
-        let start = y.saturating_sub(self.area.y);
-        if let Some(above) = self.extent().above_at(self.area.height, start) {
+        let above = self.bar.and_then(|bar| self.extent().above_at(bar, y));
+        if let Some(above) = above {
             self.top = above.round() as usize;
             self.scrolled = true;
         }

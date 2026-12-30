@@ -1514,26 +1514,20 @@ impl App {
 
     /// The bar and its handle, if it is on screen and not all is visible.
     fn scroll_bar(&mut self, bar: Bar) -> Option<(Rect, Rect)> {
-        let shown = match bar {
-            Bar::Text => self.places.handle.is_some(),
-            Bar::Preview => self.places.preview.is_some(),
-        };
+        let (text, preview) = (self.places.handle, self.places.preview);
         let document = self.document();
-        let handle = match bar {
-            _ if !shown => None,
-            Bar::Text => document.view.handle(&document.buffer),
-            Bar::Preview => document.page()?.handle(),
-        }?;
-        let area = match bar {
-            Bar::Text => document.view.area(),
-            Bar::Preview => document.page()?.area,
-        };
-        let column = Rect {
-            y: area.y,
-            height: area.height,
-            ..handle
-        };
-        Some((column, handle))
+        match bar {
+            Bar::Text => {
+                text?;
+                let handle = document.view.handle(&document.buffer)?;
+                Some((document.view.scroll_bar(), handle))
+            }
+            Bar::Preview => {
+                preview?;
+                let page = document.page()?;
+                Some((page.bar?, page.handle()?))
+            }
+        }
     }
 
     fn move_handle(&mut self, bar: Bar, y: u16) {
