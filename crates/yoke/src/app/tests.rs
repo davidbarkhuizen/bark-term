@@ -141,6 +141,9 @@ impl Run {
     }
 }
 
+/// What comes before the tabs.
+const MARKER: &str = concat!("yoke ", env!("CARGO_PKG_VERSION"), " ");
+
 /// What is on a screen, without the blanks at the end of each row.
 fn rows(screen: &yoke_tui::ratatui::buffer::Buffer) -> Vec<String> {
     let area = screen.area;
@@ -172,7 +175,8 @@ fn opens_edits_and_saves() {
     assert_eq!(run.text(), "two\n");
     run.typed("x");
     let screen = run.screen();
-    assert!(screen[0].starts_with("yoke >  a.txt  b.txt*"), "{screen:?}");
+    let tabs = format!("{MARKER} a.txt  b.txt*");
+    assert!(screen[0].starts_with(&tabs), "{screen:?}");
     assert_eq!(screen[1], " 1 xtwo");
     assert!(screen[11].starts_with(" b.txt *  1:2"), "{screen:?}");
     run.save();
@@ -735,7 +739,11 @@ fn the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs() {
     // The marker before the tabs is not one of them.
     run.event(mouse(MouseEventKind::Down(left), 1, 0));
     assert_eq!(run.app.current, 1);
-    run.event(mouse(MouseEventKind::Down(left), 8, 0));
+    run.event(mouse(
+        MouseEventKind::Down(left),
+        MARKER.len() as u16 + 1,
+        0,
+    ));
     assert_eq!(run.app.document().name(), "a");
     run.screen();
     run.event(mouse(MouseEventKind::ScrollDown, 5, 5));
@@ -821,7 +829,7 @@ fn pressing_the_handle_of_the_text_scrolls_nothing() {
 fn hostile_names_are_shown_safely() {
     let mut run = start(&[], &["a\x1b]0;x\x07"]);
     assert!(
-        run.screen()[0].starts_with("yoke >  a␛]0;x␇"),
+        run.screen()[0].starts_with(&format!("{MARKER} a␛]0;x␇")),
         "{:?}",
         run.screen()[0]
     );
@@ -3721,8 +3729,12 @@ fn the_marker_makes_way_for_the_current_tab() {
             .map(|x| screen[(x, 0)].symbol())
             .collect::<String>()
     };
-    assert_eq!(tabs(14), "yoke >  a.txt ");
-    assert_eq!(tabs(13), " a.txt       ");
+    // As wide as both, and one column less.
+    let both = format!("{MARKER} a.txt ");
+    let width = both.len();
+    assert_eq!(tabs(width as u16), both);
+    let alone = format!("{:1$}", " a.txt", width - 1);
+    assert_eq!(tabs(width as u16 - 1), alone);
 }
 
 #[test]
