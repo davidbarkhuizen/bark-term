@@ -95,7 +95,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | LLM-15 | `copied_text_has_no_control_characters`, `copies_from_a_dialog_have_tabs_and_no_control_characters` | Check 14 |
 | LLM-16 | `the_messages_have_a_scroll_bar`, `the_bar_and_a_selection_in_the_messages_stay_apart`, `the_bar_leaves_and_finds_the_end_of_a_growing_reply` | |
 | LLM-17 | `the_messages_keep_their_place_when_their_width_changes`, `rows_are_found_again_in_another_width` | |
-| LLM-18, LLM-19, LLM-21 | `a_model_is_told_where_it_is`, `the_model_is_told_what_the_user_wants` | Tab 16 |
+| LLM-18, LLM-19, LLM-21 | `a_model_is_told_where_it_is`, `a_model_that_takes_over_is_told_its_own_name`, `only_the_name_of_the_model_changes`, `the_model_is_told_what_the_user_wants` | Tab 16 |
 | LLM-20 | `instructions_are_joined`, `the_model_is_told_what_the_user_wants` | Tab 16 |
 | LLM-22 | By design: there is one text, and nothing asks which server it is for | |
 | TOOL-1 | `files_are_listed_read_and_searched`, `a_model_can_read_a_project` | Tab 9 |

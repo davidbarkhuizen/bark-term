@@ -253,6 +253,25 @@ impl Dialog {
         messages
     }
 
+    /// The system prompt that was sent last, and the model that got it.
+    fn system_sent(&self) -> Option<(&str, &str)> {
+        let mut told = self.exchanges.iter().rev().filter(|e| !e.system.is_empty());
+        told.next().map(|e| (e.system.as_str(), e.model.as_str()))
+    }
+
+    /// The system prompt for the next question. It stays as it was, except for
+    /// the name of the model.
+    fn system(&self, start: &Start, project: Option<&Path>) -> String {
+        match self.system_sent() {
+            Some((sent, model)) => system::renamed(sent, model, &start.model),
+            None if self.exchanges.is_empty() => {
+                system::prompt(&start.model, &start.instructions.text(project))
+            }
+            // From before there was one.
+            None => String::new(),
+        }
+    }
+
     fn parts(&self) -> Vec<Part> {
         let dim = |text: &str| vec![part(Show::Dim, text)];
         let mut parts = Vec::new();
@@ -934,10 +953,11 @@ impl App {
         };
         let boxes = dialog.boxes(project.as_deref());
         let tools = dialog.tools(boxes);
-        let system = if dialog.exchanges.is_empty() {
-            system::prompt(&start.instructions.text(project.as_deref()))
-        } else {
+        let same = dialog.exchanges.last().map(|e| &e.model) == Some(&start.model);
+        let system = if same {
             String::new()
+        } else {
+            dialog.system(&start, project.as_deref())
         };
         let begins = !dialog.exchanges.iter().any(|e| e.tools != Tools::Off);
         if dialog.exchanges.is_empty() {
@@ -1061,10 +1081,7 @@ impl App {
         let start = self.llm_start()?;
         let project = self.tree.as_ref().map(|tree| tree.root.clone());
         let dialog = self.document().dialog.as_ref()?;
-        let system = match dialog.exchanges.first() {
-            Some(first) => first.system.clone(),
-            None => system::prompt(&start.instructions.text(project.as_deref())),
-        };
+        let system = dialog.system(&start, project.as_deref());
         if system.is_empty() {
             self.notice = "this dialog is from before there was a system prompt".into();
             return None;

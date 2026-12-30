@@ -264,7 +264,7 @@ impl App {
         let messages = dialog.messages();
         let offered = dialog.exchanges.last();
         let offered = offered.map(|e| (e.tools, e.edits, e.boxes_now()));
-        let system = dialog.exchanges.first().map(|e| e.system.clone());
+        let system = dialog.system_sent().map(|(system, _)| system.to_owned());
         let Some(running) = &mut dialog.running else {
             return;
         };

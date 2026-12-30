@@ -1,18 +1,18 @@
 # The system prompt for LLM dialogs
 
-Built, for v0.1. One line, chosen by the owner on 30 December 2026 after trials with several texts:
+Built, for v0.1. One line, chosen by the owner on 30 December 2026 after trials with several texts. The name of the model, as the server has it, was added on the same day, without a trial:
 
-> You are working with a user in yoke, an LLM-integrated work environment.
+> You are an LLM, qwen3.6:35b-a3b, working with a user in Yoke, an LLM-integrated work environment.
 
 Then the user's own instructions, if there are any.
 
 | ID | Requirement |
 |---|---|
-| LLM-18 | Every dialog begins with a system prompt that says where the model is |
-| LLM-19 | It does not change during a dialog, also when the dialog is opened again |
+| LLM-18 | Every dialog begins with a system prompt that says which model it is, and where |
+| LLM-19 | It does not change during a dialog, also when the dialog is opened again. Only the name of the model follows when the user changes that: the server has to read the dialog again then anyway |
 | LLM-20 | The user can add instructions, in general and for single projects. A project cannot add any by itself |
 | LLM-21 | The user can see exactly what is sent |
-| LLM-22 | It is the same for every server |
+| LLM-22 | It is the same for every server, except for that name |
 
 What a model must know to use a tool is in the description of that tool. Dates and times come from [tools](spec-llm-first-boxes.md#4-time).
 
@@ -70,6 +70,6 @@ The general ones come first, then those of the project. `folder` works as for [t
 
 ## Seeing and trying it
 
-**Show LLM System Prompt** opens it in a tab: as it was sent or, before the first question, as it would be. It is kept with the first question in the dialog's file.
+**Show LLM System Prompt** opens it in a tab: as it was sent or, before the first question, as it would be. It is kept with the first question in the dialog's file, and again with each one that goes to another model.
 
 `yoke --ask SERVER --prompt FILE` replaces it by the text of a file.
