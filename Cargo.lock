@@ -2888,6 +2888,8 @@ dependencies = [
  "signal-hook 0.4.6",
  "unicode-segmentation",
  "unicode-width",
+ "wl-clipboard-rs",
+ "x11rb",
  "yoke-core",
  "yoke-syntax",
 ]

@@ -16,6 +16,9 @@ ratatui = "0.30.2"
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+# These two are what arboard uses.
+wl-clipboard-rs = "0.9.5"
+x11rb = "0.13.2"
 yoke-core = { path = "../yoke-core" }
 yoke-syntax = { path = "../yoke-syntax" }
 rustix = { workspace = true, features = ["event", "stdio"] }

@@ -205,3 +205,12 @@ The owner decided 2 and 5 on 30 December 2026. The others are proposals to which
 | 3 | Control characters in copied replies: symbols, or remove them? | **Symbols.** It is what the screen shows and what a selection copies, and the user sees that something was there |
 | 4 | Also change the characters for the direction of text? | **Yes**, the nine in section 6. Arabic and Hebrew are readable without them. The marks U+200E and U+200F stay |
 | 5 | All of it in 0.1? | **Yes** |
+
+## Pasting into browsers on GNOME
+
+Found on 30 December 2026, with 0.1.4: text that was copied in yoke could not be pasted into Brave.
+
+- **Cause.** GNOME has no Wayland interface for programs in a terminal to set the clipboard, so yoke uses X11, and GNOME passes that on. `arboard` 3.7.0 offers text as `UTF8_STRING`, `text/plain;charset=utf-8` and `text/plain;charset=UTF-8`, but answers only the first. Programs that ask for another one get nothing. GNOME Shell then logs `Format text/plain;charset=UTF-8 not supported`.
+- **Known there** as [issue 260](https://github.com/1Password/arboard/issues/260). Its fix, pull request 261, is not released.
+- **Change.** yoke offers the text itself by X11, and answers every format that it offers (`crates/yoke-tui/src/clipboard/x11.rs`). `arboard` still reads the clipboard, and writes it on desktops with the Wayland interface. If a release has the fix, this file can go.
+- **Tested** by `every_format_that_is_offered_is_answered`, on an X server of its own (`Xvfb`), and by script in a private GNOME 50 session: from yoke in Ptyxis to Brave 1.101 with Wayland and with X11, also after yoke had ended. With 0.1.4, the same script pasted nothing with Wayland.

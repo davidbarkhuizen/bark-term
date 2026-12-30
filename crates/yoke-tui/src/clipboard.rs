@@ -1,5 +1,7 @@
 //! The desktop clipboard can be slow to answer, so it has its own thread.
 
+mod x11;
+
 use std::env;
 use std::io::{self, Read, stdout};
 use std::process::{Command, Stdio};
@@ -9,7 +11,10 @@ use std::time::{Duration, Instant};
 
 use crossterm::clipboard::CopyToClipboard;
 use crossterm::execute;
+use wl_clipboard_rs::utils::is_primary_selection_supported;
 use yoke_core::{join, with_line_ends};
+
+use self::x11::Offer;
 
 /// More than this could hold up a slow connection for a long time.
 const LARGEST_FOR_TERMINAL: usize = 1 << 20;
@@ -138,7 +143,7 @@ impl Clipboard {
 }
 
 fn serve(requests: &Receiver<Request>, reply: impl Fn(ClipboardReply)) {
-    let mut desktop = None;
+    let mut desktop = Desktop::default();
     while let Ok(request) = requests.recv() {
         reply(match request {
             Request::Copy(text) if is_remote() => {
@@ -148,15 +153,13 @@ fn serve(requests: &Receiver<Request>, reply: impl Fn(ClipboardReply)) {
                     ClipboardReply::SendToTerminal(text)
                 }
             }
-            Request::Copy(text) => {
-                ClipboardReply::Copied(match connect(&mut desktop).and_then(|d| d.set_text(text)) {
-                    Ok(()) => "copied".into(),
-                    Err(e) => format!("copied inside yoke only: {e}"),
-                })
-            }
+            Request::Copy(text) => ClipboardReply::Copied(match desktop.set(text) {
+                Ok(()) => "copied".into(),
+                Err(e) => format!("copied inside yoke only: {e}"),
+            }),
             Request::Paste if is_remote() => ClipboardReply::Desktop(None),
             Request::Paste => {
-                ClipboardReply::Desktop(connect(&mut desktop).and_then(|d| d.get_text()).ok())
+                ClipboardReply::Desktop(desktop.other().and_then(|d| d.get_text()).ok())
             }
             Request::Original(pasted) => {
                 ClipboardReply::Original(original(&|| Command::new("tmux"), &pasted, TMUX_WAIT))
@@ -218,13 +221,39 @@ fn output(mut command: Command, end: Instant) -> Option<Vec<u8>> {
     read.ok()?.ok().filter(|_| succeeded)
 }
 
-fn connect(
-    desktop: &mut Option<arboard::Clipboard>,
-) -> Result<&mut arboard::Clipboard, arboard::Error> {
-    if desktop.is_none() {
-        *desktop = Some(arboard::Clipboard::new()?);
+/// The clipboard of the desktop. Connections are made when they are needed.
+#[derive(Default)]
+struct Desktop {
+    /// Reads everywhere, and writes where Wayland has an interface for it.
+    other: Option<arboard::Clipboard>,
+    x11: Option<Offer>,
+    /// Whether to write by X11, once that is known.
+    by_x11: Option<bool>,
+}
+
+impl Desktop {
+    fn other(&mut self) -> Result<&mut arboard::Clipboard, arboard::Error> {
+        if self.other.is_none() {
+            self.other = Some(arboard::Clipboard::new()?);
+        }
+        Ok(self.other.as_mut().expect("just set"))
     }
-    Ok(desktop.as_mut().expect("just set"))
+
+    fn set(&mut self, text: String) -> Result<(), String> {
+        let by_x11 = *self.by_x11.get_or_insert_with(|| {
+            // Any answer means that the interface is there. GNOME has none.
+            env::var_os("WAYLAND_DISPLAY").is_none() || is_primary_selection_supported().is_err()
+        });
+        if !by_x11 {
+            let set = self.other().and_then(|other| other.set_text(text));
+            return set.map_err(|error| error.to_string());
+        }
+        // The X server may have been started again.
+        if self.x11.as_ref().is_none_or(|offer| !offer.works()) {
+            self.x11 = Some(Offer::new(None)?);
+        }
+        self.x11.as_mut().expect("just set").set(text)
+    }
 }
 
 /// Sends a copy with the OSC 52 sequence, which the terminal never confirms.
