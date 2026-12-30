@@ -95,7 +95,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | LLM-15 | `copied_text_has_no_control_characters`, `copies_from_a_dialog_have_tabs_and_no_control_characters` | Check 14 |
 | LLM-16 | `the_messages_have_a_scroll_bar`, `the_bar_and_a_selection_in_the_messages_stay_apart`, `the_bar_leaves_and_finds_the_end_of_a_growing_reply` | |
 | LLM-17 | `the_messages_keep_their_place_when_their_width_changes`, `rows_are_found_again_in_another_width` | |
-| LLM-18, LLM-19, LLM-21 | `the_prompt_says_where_and_when`, `the_model_is_told_where_and_when_and_what_the_user_wants` | Tab 16 |
+| LLM-18, LLM-19, LLM-21 | `the_prompt_says_where_and_when`, `the_model_is_told_the_time_only_without_a_clock`, `the_model_is_told_where_and_when_and_what_the_user_wants` | Tab 16 |
 | LLM-20 | `instructions_are_joined`, `the_model_is_told_where_and_when_and_what_the_user_wants` | Tab 16 |
 | LLM-22 | By design: there is one text, and nothing asks which server it is for | |
 | TOOL-1 | `files_are_listed_read_and_searched`, `a_model_can_read_a_project` | Tab 9 |
@@ -315,6 +315,14 @@ On 30 December 2026, the 20 tasks were done again with yoke 0.1.5 and the same l
 On 30 December 2026, both checks passed again with both servers, with the debug build of `da1c537`. Undoing was tried then too, with DeepSeek and changes in two files: one `Ctrl+Z` in each tab gave the old file back.
 
 Check 15 was done once with each server on each day. On 30 December, neither model proposed the finished change again. In a separate script with the same question, the local model proposed the finished change again in 2 of 3 tries.
+
+**Toolboxes and the system prompt in the tab.** By script on 30 December 2026, with a debug build, real keys in tmux and a small made-up project:
+
+| Check 16 | Ollama | DeepSeek |
+|---|---|---|
+| Without a project | **Failed**: `time` was not opened, and the number of days was made up. The question asked for one line: [see the measurements](spec-llm-system-prompt.md#with-and-without-the-start-time) | Passed |
+| In a project | Passed. Only the file's result was asked about | Passed, the same |
+| The user's instruction, and Show LLM System Prompt | Passed | Passed |
 
 Found on the way: single line breaks in replies were shown as spaces. They are now kept.
 

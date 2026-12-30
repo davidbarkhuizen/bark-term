@@ -572,6 +572,29 @@ fn the_model_is_told_where_and_when_and_what_the_user_wants() {
 }
 
 #[test]
+fn the_model_is_told_the_time_only_without_a_clock() {
+    let time = "This dialog began at ";
+    for (set, told) in [
+        ("tools = 'off'", true),
+        ("tools = 'ask'", false),
+        ("tools = 'ask'\n[toolboxes]\ntime = 'open'", false),
+        ("tools = 'ask'\n[toolboxes]\ntime = 'off'", true),
+    ] {
+        let (mut run, asked) = in_project(dialog_set(set));
+        run.send("one");
+        let first = run.next(&asked);
+        assert_eq!(first.system.contains(time), told, "{set}");
+        drop(first);
+        run.until("failed", |app| !front(app).is_replying());
+    }
+    // Shown beforehand in the same way.
+    let (mut run, _asked) = dialog_set("tools = 'ask'");
+    run.header("(tools: ask, but no project)");
+    run.app.run_command(Command::ShowSystem);
+    assert!(!run.text().contains(time), "{}", run.text());
+}
+
+#[test]
 fn without_any_toolbox_there_are_no_tools() {
     let boxes = "tools = 'ask'\n[toolboxes]\ntime = 'off'\nproject = 'off'";
     let (mut run, asked) = in_project(dialog_set(boxes));

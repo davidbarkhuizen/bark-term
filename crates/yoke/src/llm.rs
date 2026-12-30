@@ -298,7 +298,7 @@ time = \"offer\"
 # time = \"open\"
 
 # What you want every model to know, or every model in a project. The model is
-# also told when the dialog began, and your time zone.
+# also told your time zone and, if it has no clock, when the dialog began.
 # [prompt]
 # instructions = \"Use British spelling.\"
 # [[prompt.projects]]

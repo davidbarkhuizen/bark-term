@@ -142,7 +142,7 @@ Tools come in toolboxes. If tools are on or set to `ask`, each box is `off`, on 
 
 ### What the model is told
 
-Each dialog begins with one line: that the model works with a user in yoke, when the dialog began, and your time zone. So the server learns roughly where you are, also DeepSeek's. Under `[prompt]` in the settings, you can add instructions of your own, for every dialog or for single projects. **Show LLM System Prompt** in the palette opens all of it in a tab, as it is sent.
+Each dialog begins with one line: that the model works with a user in yoke, and your time zone. If it cannot use `time`, the line also says when the dialog began. So the server learns roughly where you are, also DeepSeek's. Under `[prompt]` in the settings, you can add instructions of your own, for every dialog or for single projects. **Show LLM System Prompt** in the palette opens all of it in a tab, as it is sent.
 
 An older yoke refuses an `llm.toml` with these settings.
 

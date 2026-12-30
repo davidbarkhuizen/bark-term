@@ -27,7 +27,6 @@ use crate::disk::Id;
 use crate::document::Document;
 use crate::llm::{self, Start, Tools, Want, Wanted};
 use crate::prompt::{Action, Item, List, Prompt};
-use crate::system;
 use crate::tools::{self, Outcome, visible};
 
 /// The most characters of the first message in the title.
@@ -908,7 +907,7 @@ impl App {
         let boxes = dialog.boxes(project.as_deref());
         let tools = dialog.tools(boxes);
         let system = if dialog.exchanges.is_empty() {
-            system::prompt(&start.instructions.text(project.as_deref()))
+            dialog.system(&start, project.as_deref())
         } else {
             String::new()
         };
@@ -1035,7 +1034,7 @@ impl App {
         let project = self.tree.as_ref().map(|tree| tree.root.clone());
         let dialog = self.document().dialog.as_ref()?;
         let Some(first) = dialog.exchanges.first() else {
-            return Some(system::prompt(&start.instructions.text(project.as_deref())));
+            return Some(dialog.system(&start, project.as_deref()));
         };
         if first.system.is_empty() {
             self.notice = "this dialog is from before there was a system prompt".into();
