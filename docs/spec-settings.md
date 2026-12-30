@@ -86,7 +86,7 @@ This means that turning soft wrap off to look at one wide table turns it off in 
 | The file is open in a tab with unsaved changes | The file is left alone, so that the two do not conflict: `soft wrap on, but not kept: settings.toml has unsaved changes` |
 | The file changes between reading and writing it | It is read and changed again, up to three times. After that: `soft wrap on, but not kept: changed on disk`. As only one value is written, two editors do not undo each other's changes to different settings, unless both write within the instant between the last check and the rename |
 
-What does **not** write to the file: showing or hiding the project pane, the preview, and the switches in the find bar. These are not settings.
+What does **not** write to the file: showing or hiding the project pane, its width, the preview and its edge, and the switches in the find bar. These are not settings.
 
 One wrong name or value in the file makes the whole file invalid, as today. Applying the rest would hide mistakes.
 

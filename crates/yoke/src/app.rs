@@ -1,6 +1,7 @@
 //! The running editor: turns input and finished background work into changes.
 
 mod dialog;
+mod edges;
 mod find;
 mod menu;
 mod messages;
@@ -41,8 +42,9 @@ use crate::draw::{Places, Scene, draw};
 use crate::prompt::{Action, FindBar, Item, List, PathField, Prompt, parse_line};
 use crate::{llm, themes};
 pub use dialog::Dialog;
+pub use edges::{Edges, Side, tree_moves};
 use find::{Edits, Find, Key as FindKey};
-pub use preview::{Edge, Page, Preview};
+pub use preview::{Page, Preview};
 pub use project::{Results, Row};
 use settings::ConfigFile;
 pub use tree::Tree;
@@ -210,8 +212,8 @@ pub struct App {
     /// The mouse selects in the messages of a dialog.
     selecting: bool,
     held_bar: Option<HeldBar>,
-    /// Between a text and its preview.
-    edge: Edge,
+    /// Of the tree, and between a text and its preview.
+    edges: Edges,
     redraw: bool,
     enlarge: Enlarge,
     last_id: u64,
@@ -321,7 +323,7 @@ impl App {
             dragging: false,
             selecting: false,
             held_bar: None,
-            edge: Edge::default(),
+            edges: Edges::default(),
             redraw: false,
             enlarge: Enlarge::No,
             last_id: 0,
@@ -399,7 +401,7 @@ impl App {
                 focus: self.focus,
                 tree: self.tree.as_mut().filter(|tree| tree.visible),
                 results: self.results.as_mut(),
-                edge: &self.edge,
+                edges: &self.edges,
                 documents: &mut self.documents,
                 current: self.current,
                 prompt: self.prompt.as_mut(),
@@ -1598,9 +1600,9 @@ impl App {
         }
     }
 
-    /// Ends dragging the edge of the preview or a scroll bar.
+    /// Ends dragging an edge or a scroll bar.
     fn let_go(&mut self) {
-        self.edge.let_go();
+        self.edges.let_go();
         self.held_bar = None;
     }
 
@@ -1874,9 +1876,12 @@ impl App {
             Command::CloseResults => self.close_results(),
             Command::NextPanel => self.next_panel(),
             Command::TogglePreview => self.toggle_preview(),
-            Command::EdgeLeft => self.move_edge(Some(false)),
-            Command::EdgeRight => self.move_edge(Some(true)),
-            Command::EdgeMiddle => self.move_edge(None),
+            Command::EdgeLeft => self.move_preview_edge(Some(false)),
+            Command::EdgeRight => self.move_preview_edge(Some(true)),
+            Command::EdgeMiddle => self.move_preview_edge(None),
+            Command::NarrowTree => self.move_tree_edge(Some(false)),
+            Command::WidenTree => self.move_tree_edge(Some(true)),
+            Command::UsualTree => self.move_tree_edge(None),
             Command::ToggleTree => self.toggle_tree(),
             Command::RefreshTree => self.refresh_tree(),
             Command::TreeNewFile | Command::TreeNewFolder | Command::TreeRename => {

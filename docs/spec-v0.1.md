@@ -187,6 +187,7 @@ There is no single undo across unopened files in v0.1, and the confirmation says
 | TREE-8 | Drag a file or folder in the project pane onto another folder to move it there |
 | TREE-9 | Move the chosen file or folder from the keyboard, with a **Project Tree: Move** command |
 | TREE-10 | Copy the path of a file or folder, in full or relative to the project folder, from the menu or the palette |
+| TREE-11 | Drag the right edge of the project pane, or move it with `Alt+<` and `Alt+>`. The pane keeps at least 10 columns, and what is beside it at least 20. The width is the same for all tabs and projects, and is the usual one again at the next start ([its specification](spec-project-pane-edge.md)) |
 
 [The project pane specification](spec-project-pane.md) describes the menu and moving in detail.
 
@@ -257,7 +258,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 |---|---|
 | KEY-1 | Every action with a default shortcut has at least one that works in all the test terminals |
 | KEY-2 | Every action is in the command palette, so none depends on a shortcut that a terminal might intercept |
-| KEY-3 | The mouse can place the cursor, select text, scroll, switch tabs, use the tree and move the edge of the preview; every mouse action has a keyboard equivalent |
+| KEY-3 | The mouse can place the cursor, select text, scroll, switch tabs, use the tree and move the edges of the tree and the preview; every mouse action has a keyboard equivalent |
 
 Many terminals cannot distinguish `Ctrl+Shift+P` from `Ctrl+P`, treat `Ctrl+H` as Backspace and `Ctrl+M` as Enter, or keep some shortcuts for themselves. This is why some defaults differ from Sublime Text. Finding and replacing use `Ctrl` for the file and `Alt` for the project, because Ptyxis cannot tell `Ctrl+Shift+R` from `Ctrl+R` and keeps `Ctrl+Shift+F` for itself. For example, kitty uses `Ctrl+Shift+Left` and `Ctrl+Shift+Right` for its own tabs, so selecting by word has a second shortcut (EDIT-11).
 
