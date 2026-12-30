@@ -114,7 +114,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 | EDIT-2 | Undo and redo, grouped into sensible steps, kept after saving; both restore the cursors and selections (`Ctrl+Z`, `Ctrl+Y`) |
 | EDIT-3 | Cut, copy and paste through the system clipboard (`Ctrl+X`, `Ctrl+C`, `Ctrl+V`); with nothing selected, cut and copy take the whole line; a paste is one undo step |
 | EDIT-4 | Multiple cursors: `Ctrl+D` selects the word at the cursor, then adds the next match; `Alt+Up` and `Alt+Down` add one above or below. Typing, deleting, moving, selecting and the clipboard act at every cursor; each such edit is one undo step; cursors that meet are merged; `Esc` returns to one cursor. Copy joins the selections with newlines. If the text was copied from the same number of cursors, paste gives each cursor its own piece; otherwise every cursor gets all of it |
-| EDIT-5 | Tabs for open files, with a marker for modified ones. `yoke > ` comes before them, unless that leaves no room for the current one |
+| EDIT-5 | Tabs for open files, with a marker for modified ones. `yoke` and its version come before them, unless that leaves no room for the current one |
 | EDIT-6 | Line numbers, current-line highlight, soft wrap that can be turned on or off |
 | EDIT-7 | Automatic indentation; tabs or spaces, detected per file |
 | EDIT-8 | Syntax highlighting that never blocks typing |
