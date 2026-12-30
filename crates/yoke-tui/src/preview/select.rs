@@ -29,8 +29,16 @@ impl Row {
         let mut end = 0;
         self.pieces.iter().flat_map(move |piece| {
             let mut column = end;
-            end += piece.text.width();
-            let cells = piece.text.graphemes(true).map(move |text| {
+            let width = piece.text.width();
+            end += width;
+            // A tab is one character, however wide it is.
+            let tab = piece.tab.then_some(Cell {
+                column,
+                columns: width,
+                text: "\t",
+            });
+            let others = if piece.tab { "" } else { &piece.text };
+            let others = others.graphemes(true).map(move |text| {
                 let cell = Cell {
                     column,
                     columns: text.width(),
@@ -39,7 +47,7 @@ impl Row {
                 column += cell.columns;
                 cell
             });
-            cells.filter(|_| !piece.drawn)
+            tab.into_iter().chain(others).filter(|_| !piece.drawn)
         })
     }
 

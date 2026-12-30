@@ -177,7 +177,7 @@ fn selected_text_is_whole_again() {
         text: text.into(),
         look: Default::default(),
     };
-    let rows = wrap(&vec![line("abc   ")], 3, theme.text, theme);
+    let rows = wrap(&vec![line("abc   ")], 3, theme.text, theme, TAB);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0][0].glue, None);
 }
@@ -247,4 +247,42 @@ fn only_what_is_selected_is_marked() {
             "............"
         ]
     );
+}
+
+#[test]
+fn a_tab_in_code_is_one_character() {
+    let sheet = sheet("```\nall:\n\tcc\t-o a\n```\n", 40);
+    assert_eq!(lines(&sheet)[1].trim_end(), "    cc  -o a");
+    assert_eq!(all(&sheet), "all:\n\tcc\t-o a");
+    let at = |column| Place { row: 1, column };
+    // The mouse finds its start anywhere on it, and the arrows cross it.
+    for (column, expected) in [(0, 0), (3, 0), (4, 4), (6, 6), (7, 6), (8, 8)] {
+        assert_eq!(sheet.place(1, column), at(expected));
+    }
+    assert_eq!(sheet.step(at(0), Motion::Right), at(4));
+    assert_eq!(sheet.step(at(4), Motion::Left), at(0));
+    assert_eq!(sheet.step(at(8), Motion::Left), at(6));
+    assert_eq!(sheet.step(at(0), Motion::WordRight), at(6));
+    assert_eq!(sheet.text(at(0), at(4)), "\t");
+    assert_eq!(sheet.text(at(5), at(8)), "c\t");
+    // All of it is marked.
+    let theme = &Theme::TERMINAL;
+    let area = Rect::new(0, 0, 12, 2);
+    let mut screen = Screen::empty(area);
+    sheet.draw_selection(&mut screen, area, 0, (at(0), at(4)), theme);
+    let marked = |x| screen[(x, 1)].bg == theme.selection.bg.unwrap();
+    assert_eq!((0..12).filter(|&x| marked(x)).count(), 4);
+}
+
+#[test]
+fn a_tab_where_a_row_breaks_is_copied_once() {
+    let code = "ab\tcd\t\tefg\th";
+    for width in 1..30 {
+        let sheet = sheet(&format!("```\n{code}\n```\n"), width);
+        assert_eq!(all(&sheet), code, "{width}");
+    }
+    // Elsewhere in Markdown it is a symbol, but still a tab.
+    let sheet = sheet("one\ttwo `a\tb`", 40);
+    assert_eq!(lines(&sheet), ["one␉two a␉b"]);
+    assert_eq!(all(&sheet), "one\ttwo a\tb");
 }

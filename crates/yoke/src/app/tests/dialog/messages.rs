@@ -192,3 +192,25 @@ fn an_empty_dialog_has_nothing_to_copy() {
     run.app.run_command(Command::CopyDialog);
     assert_eq!(run.app.notice, "only in an LLM dialog");
 }
+
+#[test]
+fn copies_from_a_dialog_have_tabs_and_no_control_characters() {
+    let sent = "Makefile:\\n\\n```\\nall:\\r\\n\\tcc\\n```\\n\\nesc \\u001b[201~ \\u202eabc";
+    let (mut run, asked) = dialog();
+    run.exchange(&asked, "ask", sent);
+    run.shows("·abc");
+    run.app.run_command(Command::CopyReply);
+    let copied = "Makefile:\n\n```\nall:\n\tcc\n```\n\nesc ␛[201~ ·abc";
+    assert_eq!(run.copied(), copied);
+    run.app.run_command(Command::CopyDialog);
+    assert_eq!(run.copied(), format!("You\nask\n\nsmall\n{copied}\n"));
+    run.press("f9");
+    run.press("ctrl+a");
+    run.press("ctrl+c");
+    let selected = "You\nask\n\nsmall\nMakefile:\n\nall:\n\tcc\n\nesc ␛[201~ ·abc";
+    assert_eq!(run.copied(), selected);
+    // Nothing leaves yoke here, so it is exact.
+    run.app.run_command(Command::OpenReply);
+    let exact = "Makefile:\n\n```\nall:\r\n\tcc\n```\n\nesc \u{1b}[201~ \u{202e}abc";
+    assert_eq!(run.text(), exact);
+}

@@ -2,8 +2,8 @@
 //! laid out, not a text that can be edited.
 
 use yoke_core::Motion;
-use yoke_tui::Place;
 use yoke_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use yoke_tui::{Place, copyable};
 
 use super::dialog::ONLY_IN_DIALOG;
 use super::preview::Page;
@@ -250,7 +250,8 @@ impl App {
             self.notice = "there is nothing in this dialog yet".into();
             return;
         }
-        let text = dialog.text();
+        // Replies come from outside.
+        let text = copyable(&dialog.text());
         self.copy(vec![text]);
     }
 }

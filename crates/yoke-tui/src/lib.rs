@@ -18,5 +18,5 @@ pub use input::{Event, Input, start as start_input};
 pub use preview::{Look, PageRequest, Place, Sheet, start_preview};
 pub use terminal::Session;
 pub use theme::{THEMES, Theme};
-pub use view::{View, printable};
+pub use view::{View, copyable, printable};
 pub use {crossterm, ratatui};
