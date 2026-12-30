@@ -1,6 +1,6 @@
 # From project to workspace
 
-Proposed on 30 December 2026, for v0.1. Not built. "Today" means the code at `0caf12b`.
+Proposed on 30 December 2026, for v0.2. Built. "Today" means the code at `0caf12b`.
 
 ## 1. Summary
 
@@ -12,15 +12,15 @@ yoke calls the folder that is open a *project*. That suggests more than there is
 - It need not be a Git repository. If it is in one, **everything that yoke does with Git stays**: search, replace and the model's tools leave out what `.gitignore` and Git's other rules exclude, and `.git` itself. Outside a repository nothing is ignored, and yoke says so, as today.
 - A window has one workspace, or none, as today.
 
-**This changes names, and nothing that yoke does.**
+**This changes names, and nothing else that yoke does.** But the old names are not read any more, which is [a breaking change](#4-a-breaking-change).
 
 ## 2. Requirements
 
 | ID | Requirement |
 |---|---|
 | WORK-1 | yoke says *workspace* wherever it says *project* today: on the screen, in commands, in settings, to the model and in the documentation |
-| WORK-2 | Settings with the old names go on working |
-| WORK-3 | Dialogs that were kept under the old names can be listed, opened and continued as before |
+| WORK-2 | Old names in the settings are not read any more, and get the error for an unknown name ([section 4](#4-a-breaking-change)) |
+| WORK-3 | Dialogs from yoke 0.1 are refused with a message that says why, and are not listed. Their files stay where they are |
 | WORK-4 | Git's rules apply exactly as before: what Git ignores is not searched, not replaced in, and not reachable for a model |
 
 ## 3. What is renamed
