@@ -8,6 +8,7 @@ use toml::de::DeTable;
 use toml::{Table, Value};
 use yoke_core::{Indent, Rope};
 use yoke_project::{Fingerprint, Loaded, NOT_UTF8, SaveError, Store, absolute_var};
+use yoke_tui::LineEnds;
 
 use crate::command::{COMMANDS, Keymap};
 use crate::themes;
@@ -19,6 +20,8 @@ pub struct Settings {
     pub soft_wrap: bool,
     pub tab_width: usize,
     pub indent: Indent,
+    /// What other programs get when text is copied.
+    pub copy_line_ends: LineEnds,
 }
 
 impl Default for Settings {
@@ -28,6 +31,7 @@ impl Default for Settings {
             soft_wrap: true,
             tab_width: 4,
             indent: Indent::Spaces(4),
+            copy_line_ends: LineEnds::default(),
         }
     }
 }
@@ -40,12 +44,14 @@ impl Settings {
             soft_wrap,
             tab_width,
             indent,
+            copy_line_ends,
         } = self;
         let theme = Value::from(theme.as_str());
         let indent = match indent {
             Indent::Tabs => "\"tabs\"".into(),
             Indent::Spaces(width) => width.to_string(),
         };
+        let copy_line_ends = line_ends(*copy_line_ends);
         format!(
             "\
 # Settings for yoke. Changes apply when this file is saved.
@@ -62,6 +68,11 @@ tab-width = {tab_width}
 
 # Indentation for files that do not show their own: \"tabs\", or a number of spaces.
 indent = {indent}
+
+# Line ends of copied text: \"linux\", or \"windows\" for programs that need them.
+# When tmux pastes those in another program, line ends may be doubled. Files are
+# not changed by this.
+copy-line-ends = {copy_line_ends}
 "
         )
     }
@@ -74,6 +85,7 @@ indent = {indent}
             soft_wrap,
             tab_width,
             indent,
+            copy_line_ends,
         } = now;
         if theme != before.theme {
             self.theme = theme;
@@ -87,6 +99,17 @@ indent = {indent}
         if indent != before.indent {
             self.indent = indent;
         }
+        if copy_line_ends != before.copy_line_ends {
+            self.copy_line_ends = copy_line_ends;
+        }
+    }
+}
+
+/// The value of `copy-line-ends`, as in the file.
+pub fn line_ends(ends: LineEnds) -> &'static str {
+    match ends {
+        LineEnds::Linux => "\"linux\"",
+        LineEnds::Windows => "\"windows\"",
     }
 }
 
@@ -244,6 +267,13 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
                     Indent::Spaces(width)
                 };
             }
+            "copy-line-ends" => {
+                settings.copy_line_ends = match value.as_str() {
+                    Some("linux") => LineEnds::Linux,
+                    Some("windows") => LineEnds::Windows,
+                    _ => return Err(bad("\"linux\" or \"windows\"")),
+                };
+            }
             _ => return Err(format!("there is no setting \"{name}\"")),
         }
     }
@@ -297,6 +327,7 @@ mod tests {
                 soft_wrap: false,
                 tab_width: 8,
                 indent: Indent::Tabs,
+                copy_line_ends: LineEnds::Windows,
             },
         ] {
             assert_eq!(parse_settings(&settings.file()), Ok(settings));
@@ -351,6 +382,8 @@ mod tests {
             ("tab-width = 0", "tab-width must be"),
             ("indent = 'x'", "indent must be"),
             ("soft-wrap = 1", "true or false"),
+            ("copy-line-ends = 'mac'", "\"linux\" or \"windows\""),
+            ("copy-line-ends = 1", "copy-line-ends must be"),
             ("colour = 1", "no setting \"colour\""),
         ] {
             let error = parse_settings(text).unwrap_err();

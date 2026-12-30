@@ -137,7 +137,7 @@ impl App {
         };
         match command {
             Command::Copy => match page.selected() {
-                Some(text) => self.clipboard.copy(vec![text]),
+                Some(text) => self.copy(vec![text]),
                 None => self.notice = "nothing is selected in the messages".into(),
             },
             Command::SelectAll => {
@@ -251,6 +251,6 @@ impl App {
             return;
         }
         let text = dialog.text();
-        self.clipboard.copy(vec![text]);
+        self.copy(vec![text]);
     }
 }

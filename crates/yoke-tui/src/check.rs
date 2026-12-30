@@ -8,7 +8,7 @@ use crossterm::{cursor, execute, style::Print, terminal};
 use ratatui::text::{Line, Text};
 use unicode_width::UnicodeWidthStr;
 
-use crate::clipboard::{Clipboard, ClipboardReply, is_remote, send_to_terminal};
+use crate::clipboard::{Clipboard, ClipboardReply, LineEnds, is_remote, send_to_terminal};
 use crate::input::{self, Event, Input};
 use crate::terminal::Session;
 
@@ -57,7 +57,7 @@ pub fn check(shortcuts: &[KeyEvent]) -> io::Result<()> {
         let mut clipboard = Clipboard::start(move |reply| {
             let _ = sender.send(reply);
         });
-        clipboard.copy(vec!["yoke clipboard check".into()]);
+        clipboard.copy(vec!["yoke clipboard check".into()], LineEnds::default());
         let copied = match replies.recv_timeout(Duration::from_secs(5)) {
             Ok(ClipboardReply::Copied(result)) => result,
             Ok(ClipboardReply::SendToTerminal(text)) => match send_to_terminal(&text) {

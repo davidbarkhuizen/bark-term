@@ -27,7 +27,7 @@ use yoke_tui::crossterm::event::{
 };
 use yoke_tui::ratatui::Frame;
 use yoke_tui::{
-    Clipboard, ClipboardReply, Event, Field, Input, Session, Sheet, Theme, printable,
+    Clipboard, ClipboardReply, Event, Field, Input, LineEnds, Session, Sheet, Theme, printable,
     send_to_terminal,
 };
 
@@ -108,6 +108,8 @@ enum Enlarge {
 /// Something that must arrive before more input is used.
 enum Wait {
     Paste(Instant),
+    /// The terminal has pasted this, and tmux may know better what it was.
+    Original(Instant, String),
     /// A right-click there waits to know whether there is something to paste.
     Menu(Instant, (u16, u16)),
     Open(u64),
@@ -398,7 +400,9 @@ impl App {
 
     fn deadline(&self) -> Option<Instant> {
         let paste = match self.wait {
-            Some(Wait::Paste(until) | Wait::Menu(until, _)) => Some(until),
+            Some(Wait::Paste(until) | Wait::Menu(until, _) | Wait::Original(until, _)) => {
+                Some(until)
+            }
             _ => None,
         };
         let documents = self.documents.iter();
@@ -425,6 +429,9 @@ impl App {
             && until <= now
         {
             self.paste(None);
+        }
+        if matches!(self.wait, Some(Wait::Original(until, _)) if until <= now) {
+            self.paste_original(None);
         }
         if let Some(Wait::Menu(until, at)) = self.wait
             && until <= now
@@ -637,6 +644,13 @@ impl App {
                             self.open_text_menu(at, menu::Answer::Text(text));
                         }
                         _ => {}
+                    }
+                }
+                ClipboardReply::Original(text) => {
+                    self.clipboard_asked -= 1;
+                    let last = self.clipboard_asked == 0;
+                    if last && matches!(self.wait, Some(Wait::Original(..))) {
+                        self.paste_original(text);
                     }
                 }
             },
@@ -1389,7 +1403,7 @@ impl App {
                     self.key(key);
                 }
             }
-            Event::Paste(text) => self.insert_pieces(&[text]),
+            Event::Paste(text) => self.pasted(text),
             Event::Mouse(mouse) => self.mouse(mouse),
         }
         let leaves = self.focus != Focus::Preview;
@@ -1694,7 +1708,7 @@ impl App {
             Command::Attach => self.attach(),
             Command::CopyReply => {
                 if let Some(reply) = self.last_reply() {
-                    self.clipboard.copy(vec![reply]);
+                    self.copy(vec![reply]);
                 }
             }
             Command::CopyDialog => self.copy_dialog(),
@@ -1805,6 +1819,15 @@ impl App {
                 let notice = format!("soft wrap {}", if wrap { "on" } else { "off" });
                 self.change_setting("soft-wrap", wrap.to_string(), notice);
             }
+            Command::ToggleLineEnds => {
+                let (ends, name) = match self.settings.copy_line_ends {
+                    LineEnds::Linux => (LineEnds::Windows, "Windows"),
+                    LineEnds::Windows => (LineEnds::Linux, "Linux"),
+                };
+                self.settings.copy_line_ends = ends;
+                let notice = format!("copies now have {name} line ends");
+                self.change_setting("copy-line-ends", config::line_ends(ends).into(), notice);
+            }
             Command::Redraw => {
                 #[cfg(debug_assertions)]
                 assert!(env::var_os("YOKE_TEST_PANIC").is_none(), "test panic");
@@ -1853,11 +1876,11 @@ impl App {
             Command::Redo if !document.buffer.redo() => self.notice = "nothing to redo".into(),
             Command::Copy => {
                 let pieces = document.buffer.copy();
-                self.clipboard.copy(pieces);
+                self.copy(pieces);
             }
             Command::Cut => {
                 let pieces = document.buffer.cut();
-                self.clipboard.copy(pieces);
+                self.copy(pieces);
             }
             Command::Paste => self.start_paste(),
             Command::SelectAll => {
@@ -1875,6 +1898,13 @@ impl App {
             Command::DeleteLeft => document.buffer.delete(Motion::Left),
             Command::DeleteRight => document.buffer.delete(Motion::Right),
             _ => {}
+        }
+    }
+
+    /// Copies for this and other programs, or says that there is nothing.
+    fn copy(&mut self, pieces: Vec<String>) {
+        if !self.clipboard.copy(pieces, self.settings.copy_line_ends) {
+            self.notice = "nothing to copy".into();
         }
     }
 
@@ -1901,6 +1931,28 @@ impl App {
             self.notice = "nothing to paste".into();
         } else {
             self.insert_pieces(&pieces);
+        }
+        self.release();
+    }
+
+    /// Text that the terminal has pasted. A prompt takes only its first line.
+    fn pasted(&mut self, text: String) {
+        let in_text = self.prompt.is_none() && {
+            self.leave_messages();
+            self.focus == Focus::Editor && !self.document().lossy
+        };
+        if in_text && self.clipboard.ask_for_original(&text) {
+            self.clipboard_asked += 1;
+            self.wait = Some(Wait::Original(Instant::now() + PASTE_WAIT, text));
+        } else {
+            self.insert_pieces(&[text]);
+        }
+    }
+
+    /// Pastes what tmux says it was, or else what has arrived.
+    fn paste_original(&mut self, original: Option<String>) {
+        if let Some(Wait::Original(_, arrived)) = self.wait.take() {
+            self.insert_pieces(&[original.unwrap_or(arrived)]);
         }
         self.release();
     }
@@ -2038,6 +2090,7 @@ impl App {
         }
         let Some(field) = field(prompt) else { return };
         let before = field.buffer.version();
+        let mut copied = None;
         match command {
             Some(Command::Move(Movement::Step(motion))) => field.buffer.move_all(motion, false),
             Some(Command::Select(Movement::Step(motion))) => field.buffer.move_all(motion, true),
@@ -2051,12 +2104,10 @@ impl App {
                 field.buffer.redo();
             }
             Some(Command::Copy) => {
-                let pieces = field.buffer.copy();
-                self.clipboard.copy(pieces);
+                copied = Some(field.buffer.copy());
             }
             Some(Command::Cut) => {
-                let pieces = field.buffer.cut();
-                self.clipboard.copy(pieces);
+                copied = Some(field.buffer.cut());
             }
             Some(Command::Paste) => {
                 self.start_paste();
@@ -2069,10 +2120,13 @@ impl App {
             }
             Some(_) => {}
         }
-        if field.buffer.version() == before {
-            return;
+        let changed = field.buffer.version() != before;
+        if let Some(pieces) = copied {
+            self.copy(pieces);
         }
-        self.field_changed();
+        if changed {
+            self.field_changed();
+        }
     }
 
     /// The text of the prompt is different now.

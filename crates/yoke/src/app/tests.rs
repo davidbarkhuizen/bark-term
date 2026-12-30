@@ -575,6 +575,64 @@ fn copying_nothing_keeps_the_clipboard() {
         run.press(key);
     }
     assert_eq!(run.text(), "one\none\n");
+    for key in ["ctrl+c", "ctrl+x"] {
+        run.press("ctrl+end");
+        assert_eq!(run.app.notice, "");
+        run.press(key);
+        assert_eq!(run.app.notice, "nothing to copy");
+        assert_eq!(run.app.clipboard.paste(None), ["one\n"]);
+    }
+    // The same in a prompt.
+    run.press("ctrl+g");
+    run.press("ctrl+c");
+    assert_eq!(run.app.notice, "nothing to copy");
+    assert_eq!(run.app.clipboard.paste(None), ["one\n"]);
+}
+
+#[test]
+fn a_paste_that_tmux_knows_better_waits_for_it() {
+    let mut run = start(&[("a.txt", "1\r\n2\r\n"), ("b.txt", "")], &["a.txt"]);
+    let ask = |run: &mut Run, arrived: &str| {
+        run.app.clipboard_asked += 1;
+        run.app.wait = Some(Wait::Original(Instant::now() + PASTE_WAIT, arrived.into()));
+    };
+    let answer = |run: &mut Run, original: Option<&str>| {
+        let reply = ClipboardReply::Original(original.map(str::to_owned));
+        run.app.handle(Message::Clipboard(reply));
+    };
+    run.press("alt+down");
+    ask(&mut run, "a\r\r");
+    // Typing and another paste come after it.
+    run.typed("x");
+    run.event(Event::Paste("y\rz".into()));
+    assert_eq!(run.text(), "1\r\n2\r\n");
+    answer(&mut run, Some("a\r\n"));
+    let pasted = "a\r\nxy\r\nz1\r\na\r\nxy\r\nz2\r\n";
+    assert_eq!(run.text(), pasted);
+    for _ in 0..3 {
+        run.press("ctrl+z");
+    }
+    assert_eq!(run.text(), "1\r\n2\r\n");
+    run.press("esc");
+    run.press("ctrl+home");
+
+    // One that it does not know goes in as it arrived.
+    ask(&mut run, "a\r\r");
+    answer(&mut run, None);
+    assert_eq!(run.text(), "a\r\n\r\n1\r\n2\r\n");
+    run.press("ctrl+z");
+    assert_eq!(run.text(), "1\r\n2\r\n");
+
+    // So does one without an answer in time, and the late answer is ignored.
+    ask(&mut run, "b\r\r");
+    assert!(run.app.deadline().is_some());
+    run.app.tick(Instant::now() + PASTE_WAIT);
+    assert_eq!(run.text(), "b\r\n\r\n1\r\n2\r\n");
+    ask(&mut run, "c\r\r");
+    answer(&mut run, Some("b\r\n"));
+    assert_eq!(run.text(), "b\r\n\r\n1\r\n2\r\n");
+    answer(&mut run, Some("c\r\n"));
+    assert_eq!(run.text(), "b\r\n\r\nc\r\n1\r\n2\r\n");
 }
 
 #[test]
@@ -2295,6 +2353,27 @@ fn a_command_changes_one_setting_in_the_file() {
     run.until("reload", |app| app.documents[0].buffer.rope() == text);
     assert_eq!(run.app.notice, "soft wrap off");
     assert!(!run.app.document().modified());
+}
+
+#[test]
+fn a_command_changes_the_line_ends_of_copies() {
+    let mut run = with_settings("theme = 'dark'\n");
+    assert_eq!(run.app.settings.copy_line_ends, LineEnds::Linux);
+    for (ends, name, value) in [
+        (LineEnds::Windows, "Windows", "windows"),
+        (LineEnds::Linux, "Linux", "linux"),
+    ] {
+        run.app.run_command(Command::ToggleLineEnds);
+        run.written();
+        assert_eq!(run.app.settings.copy_line_ends, ends);
+        assert_eq!(run.app.notice, format!("copies now have {name} line ends"));
+        let text = format!("theme = 'dark'\ncopy-line-ends = \"{value}\"\n");
+        assert_eq!(run.file(SETTINGS), text);
+    }
+    // A change in the file applies too.
+    fs::write(run.path(SETTINGS), "copy-line-ends = 'windows'\n").unwrap();
+    run.read_settings();
+    assert_eq!(run.app.settings.copy_line_ends, LineEnds::Windows);
 }
 
 #[test]

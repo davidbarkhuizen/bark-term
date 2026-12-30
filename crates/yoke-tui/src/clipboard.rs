@@ -1,11 +1,11 @@
 //! The desktop clipboard can be slow to answer, so it has its own thread.
 
 use std::env;
-use std::io::{self, stdout};
+use std::io::{self, Read, stdout};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::clipboard::CopyToClipboard;
 use crossterm::execute;
@@ -14,16 +14,47 @@ use yoke_core::join;
 /// More than this could hold up a slow connection for a long time.
 const LARGEST_FOR_TERMINAL: usize = 1 << 20;
 
+/// How long tmux may take to say what was pasted.
+const TMUX_WAIT: Duration = Duration::from_secs(1);
+
+/// The line ends of text that is copied for other programs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineEnds {
+    #[default]
+    Linux,
+    Windows,
+}
+
+impl LineEnds {
+    /// The text with only this kind. A lone CR is not a line end.
+    fn of(self, text: &str) -> String {
+        let text = text.replace("\r\n", "\n");
+        match self {
+            Self::Linux => text,
+            Self::Windows => text.replace('\n', "\r\n"),
+        }
+    }
+}
+
+/// Whether two texts are the same, whatever their kinds of line end.
+fn same_text(one: &str, other: &str) -> bool {
+    let lines = |text| str::split(text, '\n').map(|line| line.trim_end_matches('\r'));
+    lines(one).eq(lines(other))
+}
+
 /// The editor's own clipboard, shared with the desktop where possible.
 pub struct Clipboard {
     pieces: Vec<String>,
     requests: Sender<Request>,
     finished: Receiver<()>,
+    in_tmux: bool,
 }
 
 enum Request {
     Copy(String),
     Paste,
+    /// Text that tmux may have pasted.
+    Original(String),
 }
 
 pub enum ClipboardReply {
@@ -33,6 +64,9 @@ pub enum ClipboardReply {
     SendToTerminal(String),
     /// What the desktop has, if it could be read.
     Desktop(Option<String>),
+    /// What tmux has pasted, before it changed the line ends. None if the paste
+    /// was not one of its buffers.
+    Original(Option<String>),
 }
 
 impl Clipboard {
@@ -47,6 +81,7 @@ impl Clipboard {
             pieces: Vec::new(),
             requests,
             finished,
+            in_tmux: env::var_os("TMUX").is_some(),
         }
     }
 
@@ -58,16 +93,20 @@ impl Clipboard {
             pieces: Vec::new(),
             requests,
             finished,
+            in_tmux: false,
         }
     }
 
-    /// Copying nothing keeps what is there.
-    pub fn copy(&mut self, pieces: Vec<String>) {
+    /// Other programs get the text with these line ends. Copying nothing keeps
+    /// what is there, and returns false.
+    pub fn copy(&mut self, pieces: Vec<String>, ends: LineEnds) -> bool {
         if pieces.iter().all(String::is_empty) {
-            return;
+            return false;
         }
-        let _ = self.requests.send(Request::Copy(join(&pieces, "\n")));
+        let text = ends.of(&join(&pieces, "\n"));
+        let _ = self.requests.send(Request::Copy(text));
         self.pieces = pieces;
+        true
     }
 
     /// Asks for a `Desktop` reply. Returns false if none will come.
@@ -75,11 +114,22 @@ impl Clipboard {
         self.requests.send(Request::Paste).is_ok()
     }
 
+    /// Asks for an `Original` reply about text that the terminal has pasted.
+    /// Returns false if none will come.
+    ///
+    /// tmux replaces each LF with CR, so CRLF arrives as two of them, just as
+    /// an empty line does. Only tmux knows which it was.
+    pub fn ask_for_original(&self, pasted: &str) -> bool {
+        self.in_tmux
+            && may_be_doubled(pasted)
+            && self.requests.send(Request::Original(pasted.into())).is_ok()
+    }
+
     /// What to paste, one piece per cursor if it was copied that way.
     pub fn paste(&self, desktop: Option<String>) -> Vec<String> {
         match desktop {
             // Another program has copied something since.
-            Some(text) if text != join(&self.pieces, "\n") => vec![text],
+            Some(text) if !same_text(&text, &join(&self.pieces, "\n")) => vec![text],
             _ => self.pieces.clone(),
         }
     }
@@ -112,8 +162,64 @@ fn serve(requests: &Receiver<Request>, reply: impl Fn(ClipboardReply)) {
             Request::Paste => {
                 ClipboardReply::Desktop(connect(&mut desktop).and_then(|d| d.get_text()).ok())
             }
+            Request::Original(pasted) => {
+                ClipboardReply::Original(original(&|| Command::new("tmux"), &pasted, TMUX_WAIT))
+            }
         });
     }
+}
+
+fn may_be_doubled(pasted: &str) -> bool {
+    pasted.contains("\r\r") && !pasted.contains('\n')
+}
+
+/// The newest of tmux's buffers that it would paste as this text. The buffers
+/// may hold passwords, so nothing else is done with them.
+fn original(tmux: &dyn Fn() -> Command, pasted: &str, limit: Duration) -> Option<String> {
+    let end = Instant::now() + limit;
+    let ask = |args: &[&str]| {
+        let mut command = tmux();
+        command.args(args);
+        output(command, end)
+    };
+    let list = ask(&["list-buffers", "-F", "#{buffer_size} #{buffer_name}"])?;
+    // tmux lists the newest first.
+    for line in String::from_utf8_lossy(&list).lines() {
+        let Some((size, name)) = line.split_once(' ') else {
+            continue;
+        };
+        if size.parse() != Ok(pasted.len()) {
+            continue;
+        }
+        // It may have been deleted since.
+        let text = ask(&["show-buffer", "-b", name]);
+        if let Some(text) = text.and_then(|text| String::from_utf8(text).ok())
+            && text.replace('\n', "\r") == pasted
+        {
+            return Some(text);
+        }
+    }
+    None
+}
+
+/// What a program writes, if it succeeds in time.
+fn output(mut command: Command, end: Instant) -> Option<Vec<u8>> {
+    let left = end.checked_duration_since(Instant::now())?;
+    command.stdin(Stdio::null()).stderr(Stdio::null());
+    let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (sender, receiver) = channel();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = stdout.read_to_end(&mut bytes);
+        let _ = sender.send(read.map(|_| bytes));
+    });
+    let read = receiver.recv_timeout(left);
+    if read.is_err() {
+        let _ = child.kill();
+    }
+    let succeeded = child.wait().is_ok_and(|status| status.success());
+    read.ok()?.ok().filter(|_| succeeded)
 }
 
 fn connect(
@@ -145,4 +251,125 @@ pub fn is_remote() -> bool {
         }
     }
     env::var_os("SSH_CONNECTION").is_some() || env::var_os("SSH_TTY").is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LONG: Duration = Duration::from_secs(10);
+
+    /// Asks a shell script in place of tmux. `$3` is the buffer to show.
+    fn ask(list: &str, show: &str, pasted: &str) -> Option<String> {
+        let script = format!("case $1 in list-buffers) {list};; show-buffer) {show};; esac");
+        let tmux = || {
+            let mut command = Command::new("sh");
+            command.args(["-c", &script, "tmux"]);
+            command
+        };
+        original(&tmux, pasted, LONG)
+    }
+
+    #[test]
+    fn tmux_knows_what_it_has_pasted() {
+        let crlf = "printf 'a\\r\\n\\r\\nb'";
+        let found = Some("a\r\n\r\nb".to_owned());
+        assert_eq!(ask("echo '6 buffer0'", crlf, "a\r\r\r\rb"), found);
+        // Empty lines stay what they are.
+        let lf = "printf 'a\\n\\nb'";
+        let found = Some("a\n\nb".to_owned());
+        assert_eq!(ask("echo '4 a name'", lf, "a\r\rb"), found);
+        // The size is in bytes.
+        let text = "printf 'ä€\\r\\n'";
+        let found = Some("ä€\r\n".to_owned());
+        assert_eq!(ask("echo '7 b'", text, "ä€\r\r"), found);
+    }
+
+    #[test]
+    fn the_newest_buffer_that_fits_is_taken() {
+        let list = "printf '9 long\\n4 other\\n4 gone\\n4 crlf\\n4 lf\\n'";
+        let show = "case $3 in \
+            other) printf 'wxyz';; \
+            crlf) printf 'a\\r\\nb';; \
+            lf) printf 'a\\n\\nb';; \
+            long) printf 'a\\n\\nb';; \
+            *) exit 1;; esac";
+        assert_eq!(ask(list, show, "a\r\rb"), Some("a\r\nb".into()));
+        // A size that is wrong is never looked at.
+        assert_eq!(ask("echo '9 long'", show, "a\r\rb"), None);
+        assert_eq!(ask("echo '4 other'", show, "a\r\rb"), None);
+    }
+
+    #[test]
+    fn a_tmux_that_fails_or_hangs_is_given_up() {
+        for list in ["exit 1", "echo '4 lf'; exit 1", "echo nonsense", ":"] {
+            assert_eq!(ask(list, "printf 'a\\n\\nb'", "a\r\rb"), None, "{list}");
+        }
+        let missing = || Command::new("/nowhere/tmux");
+        assert_eq!(original(&missing, "a\r\rb", LONG), None);
+        let hangs = || {
+            let mut command = Command::new("sh");
+            command.args(["-c", "exec sleep 60"]);
+            command
+        };
+        let start = Instant::now();
+        assert_eq!(original(&hangs, "a\r\rb", Duration::from_millis(50)), None);
+        assert!(start.elapsed() < LONG);
+    }
+
+    #[test]
+    fn tmux_is_asked_only_if_line_ends_may_be_doubled() {
+        for (pasted, expected) in [
+            ("a\r\rb", true),
+            ("a\rb\r", false),
+            ("a\r\n\r\nb", false),
+            ("a\r\rb\n", false),
+            ("", false),
+        ] {
+            assert_eq!(may_be_doubled(pasted), expected, "{pasted:?}");
+        }
+        let (requests, receiver) = channel();
+        let mut clipboard = Clipboard::internal();
+        clipboard.requests = requests;
+        assert!(!clipboard.ask_for_original("a\r\rb"));
+        clipboard.in_tmux = true;
+        assert!(!clipboard.ask_for_original("a\rb"));
+        assert!(clipboard.ask_for_original("a\r\rb"));
+        let asked: Vec<_> = receiver.try_iter().collect();
+        assert!(matches!(&asked[..], [Request::Original(text)] if text == "a\r\rb"));
+    }
+
+    #[test]
+    fn other_programs_get_one_kind_of_line_end() {
+        let (requests, receiver) = channel();
+        let mut clipboard = Clipboard::internal();
+        clipboard.requests = requests;
+        let pieces = |all: &[&str]| all.iter().map(|&p| p.to_owned()).collect::<Vec<_>>();
+        for copied in [
+            pieces(&["a\n\nb", "c\n"]),
+            pieces(&["a\r\n\r\nb", "c\r\n"]),
+            pieces(&["a\n\r\nb", "c\r\n"]),
+        ] {
+            for (ends, expected) in [
+                (LineEnds::Linux, "a\n\nb\nc\n"),
+                (LineEnds::Windows, "a\r\n\r\nb\r\nc\r\n"),
+            ] {
+                assert!(clipboard.copy(copied.clone(), ends));
+                let Ok(Request::Copy(sent)) = receiver.try_recv() else {
+                    panic!("nothing was sent");
+                };
+                assert_eq!(sent, expected);
+                // The pieces are known again, whatever the desktop did to them.
+                for ends in [LineEnds::Linux, LineEnds::Windows] {
+                    let desktop = Some(ends.of(&sent));
+                    assert_eq!(clipboard.paste(desktop), copied);
+                }
+            }
+        }
+        // A lone CR is part of a line.
+        assert_eq!(LineEnds::Windows.of("a\rb\n"), "a\rb\r\n");
+        assert_eq!(clipboard.paste(Some("a\nb\nc\n".into())), ["a\nb\nc\n"]);
+        assert!(!clipboard.copy(pieces(&["", ""]), LineEnds::Linux));
+        assert!(receiver.try_recv().is_err());
+    }
 }
