@@ -43,6 +43,8 @@ tab-width = 4
 indent = 4
 ```
 
+Later came `copy-line-ends = "linux"`, with a command of its own: see [line ends and copying](spec-clipboard.md).
+
 **Creating it**
 
 - It happens when the editor starts, not for `--help`, `--version`, `--check` or `--search`.

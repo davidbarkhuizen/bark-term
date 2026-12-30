@@ -129,8 +129,11 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 | EDIT-19 | A right-click in the text opens a menu of actions for the text: Cut, Copy, Paste and Select All, as far as they apply |
 | EDIT-20 | Paste is in that menu if there is text to paste, from the desktop's clipboard or copied in yoke |
 | EDIT-21 | A scroll bar on the right of the text shows which part is visible, unless all of it is; dragging its handle or clicking elsewhere on it scrolls, and leaves the cursor where it is. With soft wrap its size is approximate |
+| EDIT-22 | A paste has as many line ends as the text that was copied, also with tmux's paste command where yoke can ask that tmux |
+| EDIT-23 | Text that is copied for other programs has Linux line ends (LF) or Windows line ends (CRLF), as the user chooses. Linux is the default. Pasting it in yoke gives the line ends of the file it goes to |
+| EDIT-24 | Copying or cutting when there is nothing to copy says so, and keeps the clipboard |
 
-[The editor menu specification](spec-editor-menu.md) has the details.
+[The editor menu specification](spec-editor-menu.md) and [that of line ends and copying](spec-clipboard.md) have the details.
 
 **Clipboard.** Copying always sets the editor's internal clipboard. In a local session it also sets the desktop clipboard, and the copied text stays available after the editor exits where the desktop supports it. Over SSH it sends the text with the OSC 52 terminal sequence. Terminals do not confirm this, and Ptyxis and tmux's default settings ignore it, so the status bar says "copy sent to terminal" without claiming success. The documentation explains the tmux setting. To paste from the desktop over SSH, use the terminal's own paste command.
 

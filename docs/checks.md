@@ -1,6 +1,6 @@
 # Checks
 
-How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](spec-llm-dialog.md) and in [that of their tools](spec-llm-tools.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
+How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](spec-llm-dialog.md), in [that of their tools](spec-llm-tools.md) and in [that of line ends and copying](spec-clipboard.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
 
 ## Requirements
 
@@ -38,6 +38,9 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | EDIT-19 | `a_right_click_in_the_text_offers_what_applies`, `the_text_menu_leaves_out_what_is_not_allowed`, `a_right_click_elsewhere_changes_to_the_other_menu` | 12 |
 | EDIT-20 | `the_text_menu_waits_a_moment_for_the_clipboard` | 12 |
 | EDIT-21 | `the_scroll_bar_shows_the_place_and_can_be_dragged` | |
+| EDIT-22 | `tmux_knows_what_it_has_pasted`, `the_newest_buffer_that_fits_is_taken`, `a_tmux_that_fails_or_hangs_is_given_up`, `tmux_is_asked_only_if_line_ends_may_be_doubled`, `a_paste_that_tmux_knows_better_waits_for_it`, `a_paste_in_tmux_gets_the_line_ends_that_were_copied` | 15 |
+| EDIT-23 | `other_programs_get_one_kind_of_line_end`, `copies_have_the_line_ends_of_the_setting`, `a_command_changes_the_line_ends_of_copies`, `mistakes_are_explained` | 16 |
+| EDIT-24 | `copying_nothing_keeps_the_clipboard` | |
 | FIND-1, FIND-2, FIND-3 | `finds_while_typing_and_steps_through`, `a_search_does_not_move_the_cursor_of_another_tab`, `matches_do_not_span_lines`, `the_start_and_end_of_the_text_are_not_those_of_a_block`, `a_line_pasted_into_a_prompt_loses_its_ending` | |
 | FIND-4, FIND-5 | `replaces_one_or_all_with_groups`, `a_great_many_replacements_are_one_quick_step` | |
 | FIND-6 | `patterns_are_checked_and_shown` | |
@@ -84,6 +87,8 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | LLM-11 | `errors_are_explained_and_never_show_the_key`, `the_key_must_be_private`, `nothing_goes_to_another_address` | |
 | LLM-12 | `nothing_uses_the_network_before_a_dialog` | |
 | LLM-13 | `the_mouse_selects_in_the_messages`, `the_keyboard_selects_in_the_messages`, `a_link_opens_when_the_button_is_released`, `a_selection_stays_while_a_reply_grows`, `an_empty_dialog_has_nothing_to_copy`, `selected_text_is_whole_again`, `places_are_between_characters`, `only_what_is_selected_is_marked` | Tab 13 |
+| LLM-14 | `tabs_look_like_spaces_and_are_copied_as_tabs`, `a_tab_in_code_is_one_character`, `a_tab_where_a_row_breaks_is_copied_once`, `copies_from_a_dialog_have_tabs_and_no_control_characters` | Check 13 |
+| LLM-15 | `copied_text_has_no_control_characters`, `copies_from_a_dialog_have_tabs_and_no_control_characters` | Check 14 |
 | TOOL-1 | `files_are_listed_read_and_searched`, `a_model_can_read_a_project` | Tab 9 |
 | TOOL-2 | `tools_can_be_changed_for_a_dialog`, `another_server_has_a_setting_of_its_own`, `the_settings_for_models_are_read_and_mistakes_explained` | |
 | TOOL-3 | `nothing_that_a_tool_found_is_sent_before_the_user_agrees`, `the_user_can_refuse_or_always_agree`, `a_dialog_behind_another_tab_does_not_interrupt` | Tab 9, 10 |
@@ -136,6 +141,11 @@ Do these in Ptyxis, and again in tmux.
 10. Drag a file in the project pane to another folder, and press `m`. The file is in that folder, and its tab still works.
 11. In tmux with two panes, begin to drag a file, release over the other pane, and move back. Nothing moves, and nothing is asked.
 12. Right-click in the text with text, then with an image, on the desktop's clipboard. Paste is in the menu only for text. Over SSH, it is there only for text copied in yoke, and `Shift` with a right-click opens the terminal's own menu.
+13. Select part of a reply that has a tab with the mouse, press `Ctrl+C`, and paste it into a desktop program. The tab is there.
+14. Run **Copy LLM Dialog**, quit yoke, and paste. The whole dialog is there.
+15. Copy text with Windows line ends in another program. Paste it into yoke with `Ctrl+V`, with the terminal's own paste command, and with tmux's. There are no extra empty lines.
+16. Choose Windows line ends, copy, and run `wl-paste | od -c`. Each line ends with `\r\n`. Change back, and copy again. Each line ends with `\n`.
+17. Over SSH, copy from a dialog in a terminal that accepts OSC 52. The text arrives. In Ptyxis nothing is copied, as the README says.
 
 ### Results on 29 December 2026
 
@@ -155,9 +165,15 @@ Made at `b02d8ec` with Ptyxis (VTE 0.84). "Passed" was seen by a person; "by scr
 | 10 Dragging a file | Passed | Passed | |
 | 11 A drag that ends in another pane | | Passed | |
 | 12 Menu in the text | Passed | Passed, with text only | By script; `Shift` with a right-click, and pasting with `Ctrl+Shift+V`: passed |
+| 13 to 17 Line ends and copying from dialogs | Not done | See below | Not done |
 | The connection is lost with unsaved text (SSH-3) | | | By script: the editor ends, the file is unchanged, and the text is offered and restored |
 
 The scripts for tmux ran in a private tmux that was not shown in Ptyxis. The two widths that differ in Ptyxis are those of joined emoji and ❤️, as in [the M0 results](m0-results.md).
+
+On 30 December 2026, with the code of #67, scripts tried parts of checks 13, 15 and 16 without the real desktop:
+
+- **Pasting with a private tmux 3.6:** text with LF, with CRLF, and with CRLF and `-r` went into a file with LF. All had the right line ends, and so did text copied in yoke from a CRLF file.
+- **Copying from a dialog on a private X server:** a second yoke pasted a selection with a tab, a reply and a whole dialog. The tab was a tab, and control characters were symbols.
 
 ## Checks of language models
 

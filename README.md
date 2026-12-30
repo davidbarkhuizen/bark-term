@@ -114,7 +114,7 @@ Changes are made in tabs and are **not saved**. `Ctrl+Z` in the tab takes them b
 
 To copy a part of the messages, drag over it and press `Ctrl+C`, or right-click for a menu with **Copy** and **Copy All**. By keyboard, press `F9`, move with `Left` and `Right`, and select with `Shift` and the arrows. **Copy All**, or **Copy LLM Dialog** in the palette, takes the whole dialog without what is folded.
 
-**Copy Reply** copies the last reply as Markdown, and **Open Reply in a Tab** opens it as text.
+**Copy Reply** copies the last reply as Markdown, and **Open Reply in a Tab** opens it as text, exactly as it came. In what you copy from a dialog, control characters are replaced by the symbols that you see, as they could do harm in a terminal.
 
 Dialogs are kept as you go, in `~/.local/state/yoke/dialogs/`, readable only by you. They include what tools read from your files. **Open LLM Dialog** in the palette lists them, those of the current project first. A dialog goes on with the server and model that it had, but tools that were `on` ask again. **Clear LLM Dialog Logs** deletes them all, after asking, except those that are open.
 
@@ -148,7 +148,7 @@ The key for DeepSeek comes from the variable `DEEPSEEK_API_KEY`, or from the fil
 
 Run **Open Settings** or **Open Key Bindings** from the palette. Changes apply when you save the file. They are `settings.toml` and `keys.toml`, in `~/.config/yoke/`.
 
-`settings.toml` is created at the first start and lists every setting: the theme, soft wrap, the width of a tab and the indentation. **Turn Soft Wrap On or Off** and **Change Theme** change the file too, and nothing else in it. A change to the file, by you or by another program, reaches every running yoke at once.
+`settings.toml` is created at the first start and lists every setting: the theme, soft wrap, the width of a tab, the indentation, and the line ends of copied text. **Turn Soft Wrap On or Off**, **Change Theme** and **Copy with Linux or Windows Line Ends** change the file too, and nothing else in it. A change to the file, by you or by another program, reaches every running yoke at once.
 
 ### Key bindings
 
@@ -180,6 +180,18 @@ keyword = { fg = 176, bold = true }
 ## Unsaved text
 
 Unsaved text is copied to `~/.local/state/yoke/` within about a second of the last edit, readable only by you. If the editor is killed or a connection drops, yoke offers the copy when you open the file again. Text that never had a file is under **Recover Unsaved Text** in the palette.
+
+## Line ends of copied text
+
+What you copy in yoke has Linux line ends in other programs, whatever the file has. **Copy with Linux or Windows Line Ends**, in the palette, changes to the other kind, and so does this in `settings.toml`:
+
+```toml
+copy-line-ends = "windows"  # or "linux"
+```
+
+Files keep their own line ends, and pasted text gets those of the file that it goes to.
+
+With Windows line ends, tmux's own paste command can double them in other programs. In yoke they are right, unless tmux runs on your own computer and yoke on another over SSH.
 
 ## Copying over SSH
 
