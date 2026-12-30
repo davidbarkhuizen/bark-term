@@ -90,6 +90,72 @@ fn long_reply() -> (Run, Receiver<Asked>) {
     (run, asked)
 }
 
+impl Run {
+    /// The first row of the messages, once they are laid out for a window of
+    /// this width.
+    fn first_row(&mut self, window: u16) -> String {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let screen = self.wide(window);
+            let page = self.app.document().page().unwrap();
+            if page.sheet.width == page.area.width {
+                return without_bar(&screen[2]).to_owned();
+            }
+            assert!(Instant::now() < end);
+            self.app.ask_for_dialog();
+            if let Ok(message) = self.messages.recv_timeout(Duration::from_millis(5)) {
+                self.app.handle(message);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_messages_keep_their_place_when_their_width_changes() {
+    let words = "word ".repeat(30);
+    let lines: Vec<_> = (0..40).map(|i| format!("start{i} {words}\\n")).collect();
+    let (mut run, asked) = dialog();
+    run.typed("ask");
+    run.press("enter");
+    let mut reply = next(&asked);
+    reply.reply(&lines.join("\\n"));
+    run.shows("start39");
+    // The end stays in sight.
+    for window in [40, 120, 70] {
+        run.first_row(window);
+        assert!(run.app.document().page().unwrap().is_at_end(), "{window}");
+    }
+    let page = run.app.document().page().unwrap();
+    page.scroll(isize::MIN);
+    run.app.document().dialog.as_mut().unwrap().scrolled();
+    while !run.first_row(70).starts_with("start20") {
+        run.app.document().page().unwrap().scroll(1);
+    }
+    let top = run.top();
+    for window in [69, 50, 30, 45, 120, 200, 71, 70] {
+        let first = run.first_row(window);
+        assert!(first.starts_with("start20"), "{window}: {first}");
+    }
+    assert_eq!(run.top(), top);
+    // Also in the middle of a line, and often.
+    run.app.document().page().unwrap().scroll(1);
+    for window in (40..90).chain((40..90).rev()).chain([70]) {
+        run.first_row(window);
+    }
+    assert!(
+        (top + 1..=top + 2).contains(&run.top()),
+        "{top} {}",
+        run.top()
+    );
+    // Also while the reply grows.
+    let top = run.first_row(70);
+    for window in [50, 90, 70] {
+        reply.reply("more\\n\\n");
+        run.first_row(window);
+    }
+    assert_eq!(run.first_row(70), top);
+}
+
 #[test]
 fn the_messages_have_a_scroll_bar() {
     let (mut run, _asked) = long_reply();

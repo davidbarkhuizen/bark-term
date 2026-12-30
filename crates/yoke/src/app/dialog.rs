@@ -811,7 +811,7 @@ impl App {
                 }
             }
             Update::Sheet(sheet) => {
-                dialog.page.show(sheet);
+                dialog.page.show(sheet, true);
                 dialog.follow();
             }
             Update::Notice(notice) => {

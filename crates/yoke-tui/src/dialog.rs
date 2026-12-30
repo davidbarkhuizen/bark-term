@@ -101,6 +101,9 @@ fn lay_out(part: &Part, request: &DialogRequest) -> Sheet {
                 theme.text.add_modifier(Modifier::BOLD),
                 request,
             );
+            for row in &mut sheet.rows {
+                row.line += 1;
+            }
             sheet.rows.insert(0, Row::default());
             sheet
         }
@@ -142,9 +145,9 @@ fn linked(text: &str, style: Style, address: String, request: &DialogRequest) ->
 fn plain(text: &str, style: Style, request: &DialogRequest) -> Sheet {
     let mut sheet = Sheet::default();
     let tab = " ".repeat(request.tab);
-    for line in text.lines() {
+    for (line, text) in text.lines().enumerate() {
         let span = Span {
-            text: line.into(),
+            text: text.into(),
             look: Default::default(),
         };
         let width = request.width.into();
@@ -152,7 +155,7 @@ fn plain(text: &str, style: Style, request: &DialogRequest) -> Sheet {
         if rows.is_empty() {
             rows.push(Vec::new());
         }
-        let rows = rows.into_iter().map(|pieces| Row { line: 0, pieces });
+        let rows = rows.into_iter().map(|pieces| Row { line, pieces });
         sheet.rows.extend(rows);
     }
     sheet
@@ -164,15 +167,20 @@ fn joined(parts: &[(Part, Sheet)], request: &DialogRequest) -> Sheet {
         width: request.width,
         ..Sheet::default()
     };
+    // The lines are counted through all parts, so that a row can be found again
+    // in another width.
+    let mut lines = 0;
     for (_, sheet) in parts {
         let links = all.links.len();
         all.links.extend_from_slice(&sheet.links);
         all.rows.extend(sheet.rows.iter().cloned().map(|mut row| {
+            row.line += lines;
             for piece in &mut row.pieces {
                 piece.link = piece.link.map(|link| link + links);
             }
             row
         }));
+        lines = all.rows.last().map_or(0, |row| row.line + 1);
     }
     // The first name needs no empty row before it.
     if !all.rows.is_empty() {
@@ -212,6 +220,47 @@ mod tests {
             let sheet = plain(source, request.theme.text, &request);
             let copied = sheet.text(sheet.place(0, 0), sheet.end());
             assert_eq!(copied, source, "{width}");
+        }
+    }
+
+    #[test]
+    fn rows_are_found_again_in_another_width() {
+        let part = |show, text: &str| Part {
+            show,
+            text: text.into(),
+        };
+        let long = "word ".repeat(30);
+        let reply = format!("# {long}\n\n{long}\n{long}\n\n- a\n- {long}\n\n```\na\nb\n```");
+        let parts = [
+            part(Show::Name, "You"),
+            part(Show::Plain, &format!("{long}\n\n{long}\nend")),
+            part(Show::Name, "small"),
+            part(Show::Fold(1), "a step"),
+            part(Show::Markdown, &reply),
+            part(Show::Name, "You"),
+            part(Show::Plain, "last"),
+        ];
+        let sheet = |width| {
+            let request = DialogRequest {
+                version: 1,
+                width,
+                tab: 4,
+                theme: Theme::TERMINAL,
+                parts: parts.to_vec(),
+            };
+            let laid_out = |part: &Part| (part.clone(), lay_out(part, &request));
+            joined(&parts.iter().map(laid_out).collect::<Vec<_>>(), &request)
+        };
+        let wide = sheet(400);
+        let lines: Vec<_> = wide.rows.iter().map(|row| row.line).collect();
+        assert!(lines.is_sorted(), "{lines:?}");
+        for width in [12, 20, 33, 80] {
+            let narrow = sheet(width);
+            for (row, line) in lines.iter().enumerate() {
+                let place = narrow.same_place(&wide, row);
+                assert_eq!(narrow.rows[place].line, *line, "{width} {row}");
+                assert_eq!(wide.rows[wide.same_place(&narrow, place)].line, *line);
+            }
         }
     }
 

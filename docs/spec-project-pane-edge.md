@@ -203,4 +203,4 @@ Drawing stays within the 16 ms of the quality targets. In a very large Markdown 
 | `Alt+<` and `Alt+>` as default keys? | Yes at first, and in 0.1.3. Then dropped, like `Alt+,` and `Alt+.` for the preview: the mouse is enough. The commands stay in the palette, and `keys.toml` can give them keys |
 | May a wider pane hide the preview in the middle of a drag? | Yes. It comes back when the pane gets narrower |
 | Fix the drift of long lines? | Yes, first, as a change of its own |
-| Should dialogs keep their place when their width changes? | Yes, but as a change of its own. It is not new, and needs numbers for the rows of a dialog |
+| Should dialogs keep their place when their width changes? | Yes, but as a change of its own. It is not new, and needs numbers for the rows of a dialog. Built after 0.1.4 (LLM-17) |
