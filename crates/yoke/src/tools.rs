@@ -21,7 +21,6 @@ use yoke_project::{LoadError, OpenText, Search, SearchEvent, files, is_writable,
 
 pub use self::boxes::{Allowed, Boxes, State, Toolbox, is_opening};
 pub use self::edit::{Change, Seen, together, visible};
-pub use self::time::{now, zone_name as time_zone};
 
 /// How often a model may use tools for one question.
 pub const STEPS: usize = 20;

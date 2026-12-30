@@ -547,13 +547,12 @@ fn only_what_is_from_files_is_asked_about() {
 }
 
 #[test]
-fn the_model_is_told_where_and_when_and_what_the_user_wants() {
+fn the_model_is_told_what_the_user_wants() {
     let (mut run, asked) = dialog_set("[prompt]\ninstructions = 'Be brief.'");
     run.send("one");
     let mut first = run.next(&asked);
     let told = first.system.clone();
-    assert!(told.starts_with("You are working with a user in yoke"));
-    assert!(told.ends_with("Instructions of the user:\nBe brief."));
+    assert!(told.ends_with("environment.\n\nInstructions of the user:\nBe brief."));
     first.reply("yes");
     first.end();
     run.header("7 tokens");
@@ -572,26 +571,16 @@ fn the_model_is_told_where_and_when_and_what_the_user_wants() {
 }
 
 #[test]
-fn the_model_is_told_the_time_only_without_a_clock() {
-    let time = "This dialog began at ";
-    for (set, told) in [
-        ("tools = 'off'", true),
-        ("tools = 'ask'", false),
-        ("tools = 'ask'\n[toolboxes]\ntime = 'open'", false),
-        ("tools = 'ask'\n[toolboxes]\ntime = 'off'", true),
-    ] {
-        let (mut run, asked) = in_project(dialog_set(set));
-        run.send("one");
-        let first = run.next(&asked);
-        assert_eq!(first.system.contains(time), told, "{set}");
-        drop(first);
-        run.until("failed", |app| !front(app).is_replying());
-    }
-    // Shown beforehand in the same way.
-    let (mut run, _asked) = dialog_set("tools = 'ask'");
+fn a_model_is_told_where_it_is() {
+    let (mut run, asked) = dialog_set("tools = 'ask'");
     run.header("(tools: ask, but no project)");
     run.app.run_command(Command::ShowSystem);
-    assert!(!run.text().contains(time), "{}", run.text());
+    let place = "You are working with a user in yoke, an LLM-integrated work environment.";
+    assert_eq!(run.text(), place);
+    run.app.run_command(Command::CloseTab);
+    run.send("one");
+    let first = run.next(&asked);
+    assert_eq!(first.system, place);
 }
 
 #[test]

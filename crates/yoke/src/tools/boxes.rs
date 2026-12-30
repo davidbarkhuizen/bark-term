@@ -96,11 +96,6 @@ impl Boxes {
         self.0[toolbox as usize] = state;
     }
 
-    /// Whether the model can find out what time it is.
-    pub fn have_clock(&self) -> bool {
-        self.state(Toolbox::Time) != State::Off
-    }
-
     /// Those that the model has opened in these calls are open.
     pub fn open_as_in<'a>(&mut self, calls: impl IntoIterator<Item = &'a (Call, Outcome)>) {
         let opened = calls

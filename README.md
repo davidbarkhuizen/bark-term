@@ -142,7 +142,7 @@ Tools come in toolboxes. If tools are on or set to `ask`, each box is `off`, on 
 
 ### What the model is told
 
-Each dialog begins with one line: that the model works with a user in yoke, and your time zone. If it cannot use `time`, the line also says when the dialog began. So the server learns roughly where you are, also DeepSeek's. Under `[prompt]` in the settings, you can add instructions of your own, for every dialog or for single projects. **Show LLM System Prompt** in the palette opens all of it in a tab, as it is sent.
+Each dialog begins with one line: "You are working with a user in yoke, an LLM-integrated work environment." Under `[prompt]` in the settings, you can add instructions of your own, for every dialog or for single projects. **Show LLM System Prompt** in the palette opens all of it in a tab, as it is sent.
 
 An older yoke refuses an `llm.toml` with these settings.
 
@@ -180,7 +180,7 @@ The key for DeepSeek comes from the variable `DEEPSEEK_API_KEY`, or from the fil
 
 `yoke --ask ollama` or `--ask deepseek` asks each line that you type, without the interface. With a folder after it, the model may list, read and search the files there, except those that Git ignores. What it finds is sent to the server without asking.
 
-`--boxes NAME,...` opens [toolboxes](#toolboxes), and `--offer NAME,...` lets the model open them. `--show-prompt` shows what the model is told first, `--no-prompt` leaves it out, and `--prompt FILE` takes another text.
+`--boxes NAME,...` opens [toolboxes](#toolboxes), and `--offer NAME,...` lets the model open them. `--prompt FILE` replaces the system prompt by the text of a file.
 
 ## Settings
 

@@ -297,8 +297,8 @@ time = \"offer\"
 # folder = \"~/code/example\"
 # time = \"open\"
 
-# What you want every model to know, or every model in a project. The model is
-# also told your time zone and, if it has no clock, when the dialog began.
+# What you want every model to know, or every model in a project. It
+# is told already that it works with a user in yoke.
 # [prompt]
 # instructions = \"Use British spelling.\"
 # [[prompt.projects]]

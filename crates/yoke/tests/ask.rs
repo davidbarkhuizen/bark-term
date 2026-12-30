@@ -235,22 +235,21 @@ fn a_model_can_read_a_project() {
     assert!(errors.contains(shown), "{errors}");
     assert!(sent[0].contains("edit_file") && sent[1].contains("changed a.txt at line 1"));
 
-    // A toolbox that the model opened stays open, and the prompt is the same.
+    // A toolbox that the model opened stays open.
     let (_, errors, sent) = ask_with("which day\nnext\n", &["--offer", "time"]);
     assert!(errors.contains("[open_toolbox time: "), "{errors}");
     assert!(sent[0].contains("open_toolbox") && !sent[0].contains("time_span"));
+    assert_eq!(sent.len(), 3);
+    for later in &sent[1..] {
+        assert!(later.contains(r#""name":"time_span""#), "{later}");
+    }
     let system = |body: &str| {
         let body: serde_json::Value = serde_json::from_str(body).unwrap();
         assert_eq!(body["messages"][0]["role"], "system");
         body["messages"][0]["content"].as_str().unwrap().to_owned()
     };
-    assert_eq!(sent.len(), 3);
-    for later in &sent[1..] {
-        assert!(later.contains(r#""name":"time_span""#), "{later}");
-        assert_eq!(system(later), system(&sent[0]));
-    }
-    let (_, _, sent) = ask_with("hello\n", &["--no-prompt"]);
-    assert!(!sent[0].contains(r#""role":"system""#));
+    let (_, _, sent) = ask_with("hello\n", &[]);
+    assert!(system(&sent[0]).starts_with("You are working with a user in yoke"));
     let own = folder.path().join("own.txt");
     fs::write(&own, "be kind").unwrap();
     let (_, _, sent) = ask_with("hello\n", &["--prompt", own.to_str().unwrap()]);

@@ -15,7 +15,6 @@ use crate::dialogs::{End, Exchange, Step};
 use crate::disk::Id;
 use crate::llm::{Start, Tools};
 use crate::prompt::{Action, Item, List, Prompt, ToolAnswer};
-use crate::system;
 use crate::tools::{self, Allowed, Boxes, Outcome, State, Toolbox};
 
 pub(super) const REFUSED: &str = "the user refused";
@@ -173,13 +172,6 @@ impl Dialog {
             Some(Ok(start)) if boxes != Boxes::NONE && able != Some(false) => start.tools,
             _ => Tools::Off,
         }
-    }
-
-    /// The system prompt, if the dialog begins now.
-    pub(super) fn system(&self, start: &Start, project: Option<&Path>) -> String {
-        let boxes = self.boxes(project);
-        let clock = self.tools(boxes) != Tools::Off && boxes.have_clock();
-        system::prompt(&start.instructions.text(project), clock)
     }
 
     /// What the header says about tools, or nothing if they are off.

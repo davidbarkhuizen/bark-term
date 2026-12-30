@@ -41,9 +41,7 @@ An LLM-integrated work environment for the terminal.
                                changes are shown and not saved
        --boxes NAME,...        open these toolboxes: project, time
        --offer NAME,...        let the model open these itself
-       --prompt FILE           use the text of a file as the system prompt
-       --no-prompt             leave out the system prompt
-       --show-prompt           show the system prompt, and ask nothing
+       --prompt FILE           replace the system prompt by the text of a file
   yoke --version
 
 Use -- before a file name that starts with a dash.";
@@ -72,17 +70,8 @@ fn main() -> ExitCode {
             allowed(folder.is_some(), options)
                 .map_err(io::Error::other)
                 .and_then(|(allowed, prompt)| {
-                    let system = match prompt {
-                        Prompt::Own | Prompt::Show => {
-                            system::prompt("", allowed.boxes.have_clock())
-                        }
-                        Prompt::None => String::new(),
-                        Prompt::File(path) => std::fs::read_to_string(path)?,
-                    };
-                    if prompt == Prompt::Show {
-                        println!("{system}");
-                        return Ok(());
-                    }
+                    let system = prompt.map(std::fs::read_to_string).transpose()?;
+                    let system = system.unwrap_or_else(|| system::prompt(""));
                     llm::ask_each_line(server, folder, allowed, &system)
                 })
         }
@@ -102,23 +91,13 @@ fn main() -> ExitCode {
     }
 }
 
-/// The system prompt for `--ask`.
-#[derive(PartialEq, Eq)]
-enum Prompt<'a> {
-    Own,
-    File(&'a str),
-    None,
-    /// It is shown, and nothing is asked.
-    Show,
-}
-
-/// What a model may use with `--ask`, and what it is told.
-fn allowed<'a>(folder: bool, options: &[&'a str]) -> Result<(Allowed, Prompt<'a>), String> {
+/// What a model may use with `--ask`, and the file with the system prompt.
+fn allowed<'a>(folder: bool, options: &[&'a str]) -> Result<(Allowed, Option<&'a str>), String> {
     let mut allowed = Allowed::default();
     if folder {
         allowed.set(Toolbox::Project, State::Open);
     }
-    let mut prompt = Prompt::Own;
+    let mut prompt = None;
     let mut options = options.iter();
     while let Some(option) = options.next() {
         let state = match *option {
@@ -127,16 +106,8 @@ fn allowed<'a>(folder: bool, options: &[&'a str]) -> Result<(Allowed, Prompt<'a>
                 continue;
             }
             "--edits" => return Err("--edits needs a folder".into()),
-            "--no-prompt" => {
-                prompt = Prompt::None;
-                continue;
-            }
-            "--show-prompt" => {
-                prompt = Prompt::Show;
-                continue;
-            }
             "--prompt" => {
-                prompt = Prompt::File(options.next().ok_or("--prompt needs a file")?);
+                prompt = Some(*options.next().ok_or("--prompt needs a file")?);
                 continue;
             }
             "--boxes" => State::Open,
