@@ -2035,6 +2035,35 @@ fn a_click_after_changing_tabs_does_not_need_a_drawing() {
 }
 
 #[test]
+fn nothing_of_the_text_shows_through_a_preview_in_its_place() {
+    for theme in yoke_tui::THEMES {
+        let mut run = start(&[("a.md", "some *text* here\n\nmore\n")], &["a.md"]);
+        run.app.theme = theme.1;
+        run.press("ctrl+a");
+        run.wide(60);
+        run.press("f8");
+        run.wide(60);
+        let mut draw = || {
+            let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+            terminal.draw(|frame| run.app.draw(frame)).unwrap();
+            let cells = terminal.backend().buffer().clone();
+            run.press("esc");
+            run.press("esc");
+            run.press("right");
+            run.press("f9");
+            cells
+        };
+        // With all of the text selected, and then with nothing.
+        let (selected, plain) = (draw(), draw());
+        for y in 1..11 {
+            for x in 0..60 {
+                assert_eq!(selected[(x, y)], plain[(x, y)], "{x} {y}");
+            }
+        }
+    }
+}
+
+#[test]
 fn links_open_files_beside_the_document() {
     let mut run = start(
         &[

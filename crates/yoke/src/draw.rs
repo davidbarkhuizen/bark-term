@@ -147,14 +147,16 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
     document
         .view
         .follow(&document.buffer, text, document.follow);
-    let mut cursor = document.view.draw(
-        screen,
-        &document.buffer,
-        &document.colours,
-        scene.found,
-        theme,
-    );
+    let mut cursor = None;
+    // Styles of a covered text would show through.
     if source.is_some() {
+        cursor = document.view.draw(
+            screen,
+            &document.buffer,
+            &document.colours,
+            scene.found,
+            theme,
+        );
         places.handle = document.view.handle(&document.buffer);
         screen.set_style(places.handle.unwrap_or_default(), theme.bar);
     }
@@ -248,10 +250,7 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
 /// The line makes the handle visible without colours too.
 fn draw_bar(screen: &mut Screen, page: &Page, theme: &Theme) {
     let Some(bar) = page.bar else { return };
-    // The text may have been drawn here.
-    for y in bar.top()..bar.bottom() {
-        screen.set_string(bar.x, y, " ", theme.text);
-    }
+    screen.set_style(bar, theme.text);
     let handle = page.handle().unwrap_or_default();
     for y in handle.top()..handle.bottom() {
         screen.set_string(handle.x, y, "│", theme.bar);
