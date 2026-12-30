@@ -20,7 +20,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | FILE-14 | `save_all_saves_every_modified_buffer`, `closing_and_quitting_ask_about_each_modified_buffer` | |
 | EDIT-1 | `opens_edits_and_saves`, `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs` | |
 | EDIT-2 | `random_edits_undo_to_the_original`, `words_and_runs_of_deleting_are_undo_steps` | |
-| EDIT-3 | `copy_and_paste_with_several_cursors`, `copy_takes_the_line_and_paste_gives_each_cursor_its_piece`, `pasting_nothing_keeps_the_selection`, `copying_nothing_keeps_the_clipboard`, `cutting_shared_lines_keeps_the_right_cursor` | 2 |
+| EDIT-3 | `copy_and_paste_with_several_cursors`, `copy_takes_the_line_and_paste_gives_each_cursor_its_piece`, `pasting_nothing_keeps_the_selection`, `copying_nothing_keeps_the_clipboard`, `cutting_shared_lines_keeps_the_right_cursor`, `every_format_that_is_offered_is_answered` | 2 |
 | EDIT-4 | `next_match_selects_the_word_then_adds_matches`, `a_match_is_not_added_to_a_changed_text_or_selection`, `typing_after_select_next_waits_for_the_match`, `cursors_added_past_a_short_line_keep_the_column`, `typing_is_one_undo_step_at_every_cursor` | |
 | EDIT-5, EDIT-13 | `the_marker_makes_way_for_the_current_tab`, `closing_and_quitting_ask_about_each_modified_buffer`, `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs` | |
 | EDIT-6 | `long_lines_wrap_or_scroll_sideways`, `a_long_line_stays_when_its_width_changes`, `rows_cover_a_wrapped_text_once_in_both_directions` | 3 |
@@ -135,7 +135,7 @@ Measured with `tools/measure.py` on 29 December 2026, with the release build of 
 Do these in Ptyxis, and again in tmux.
 
 1. Run `EDITOR=yoke git commit` in a repository, write a message, save and quit. The commit has the message.
-2. Copy text, quit, and paste it into another program. Copy in another program, and paste into yoke.
+2. Copy text, quit, and paste it into another program, and into a browser. Copy in another program, and paste into yoke.
 3. Open a source file with each `theme` setting. The text is easy to read, and the current line and selection stand out (the `terminal` theme marks only the line number).
 4. Open a file with emoji and Chinese text and move through it. The cursor stays on the characters. Then run **Redraw Screen** from the palette. Nothing changes.
 5. Open a project, create a file in it from another terminal, and run **Project Tree: Refresh**. The file is listed once.

@@ -361,6 +361,7 @@ Versions are those in `Cargo.lock` on 2026-12-29. Dialogs with language models n
 | File watching | `notify` | 9.0.1 | |
 | System trash | `trash` | 5.4.2 | For TREE-4 |
 | Desktop clipboard | `arboard` | 3.7.0 | Local sessions only, with the `wayland-data-control` feature; OSC 52 is written directly |
+| Copying by X11, also on GNOME | `x11rb`, `wl-clipboard-rs` | 0.13.2, 0.9.5 | `arboard` uses them too, but refuses formats that it offers: see [that specification](spec-clipboard.md) |
 | System calls | `rustix` | 1.1.7 | Renaming without replacing, for TREE-4; file attributes, for FILE-6; waiting for terminal input |
 | Temporary files | `tempfile` | 3.27.0 | |
 | Settings files | `toml` | 1.2.3 | |
