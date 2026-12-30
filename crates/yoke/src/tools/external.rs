@@ -51,7 +51,7 @@ pub fn tools() -> Vec<Tool> {
         QUERY,
         "Put a question to another language model, online, which can search the web. Use it for \
          facts that may have changed or that you are not sure of. It knows nothing of this dialog \
-         or the project, so ask a complete question. Never put code, names, paths or secrets of \
+         or the workspace, so ask a complete question. Never put code, names, paths or secrets of \
          the user in it. The user sees each question first and may refuse it. Takes about 20 \
          seconds. The answer can be wrong.",
         json!({ "question": { "type": "string", "description": question } }),

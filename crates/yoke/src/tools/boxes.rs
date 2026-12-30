@@ -4,19 +4,19 @@
 use serde_json::{Value, json};
 use yoke_llm::{Call, Tool};
 
-use super::{Failure, Outcome, external, project_tools, time, tool};
+use super::{Failure, Outcome, external, time, tool, workspace_tools};
 
 const OPEN: &str = "open_toolbox";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Toolbox {
-    Project,
+    Workspace,
     Time,
     ExternalLlm,
 }
 
 /// In the order in which a model sees them.
-const ALL: [Toolbox; 3] = [Toolbox::Project, Toolbox::Time, Toolbox::ExternalLlm];
+const ALL: [Toolbox; 3] = [Toolbox::Workspace, Toolbox::Time, Toolbox::ExternalLlm];
 
 impl Toolbox {
     pub fn named(name: &str) -> Option<Self> {
@@ -25,7 +25,7 @@ impl Toolbox {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Project => "project",
+            Self::Workspace => "workspace",
             Self::Time => "time",
             Self::ExternalLlm => "external-llm",
         }
@@ -42,7 +42,7 @@ impl Toolbox {
     /// What it is for, as the model sees it.
     fn purpose(self) -> &'static str {
         match self {
-            Self::Project => "List, read, search and change the files of the user's project",
+            Self::Workspace => "List, read, search and change the files of the user's workspace",
             Self::Time => "The current date and time, and sums with dates",
             Self::ExternalLlm => {
                 "Ask another language model, online. It can search the web itself, and answers in \
@@ -53,7 +53,7 @@ impl Toolbox {
 
     fn tools(self, edits: bool) -> Vec<Tool> {
         match self {
-            Self::Project => project_tools(edits),
+            Self::Workspace => workspace_tools(edits),
             Self::Time => time::tools(),
             Self::ExternalLlm => external::tools(),
         }
@@ -94,7 +94,7 @@ impl Default for Boxes {
     /// Unless the user has said something else.
     fn default() -> Self {
         let mut boxes = Self::NONE;
-        boxes.set(Toolbox::Project, State::Open);
+        boxes.set(Toolbox::Workspace, State::Open);
         boxes.set(Toolbox::Time, State::Offer);
         boxes
     }
@@ -156,7 +156,7 @@ fn named_in(call: &Call) -> Option<Toolbox> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Allowed {
     pub boxes: Boxes,
-    /// The model may propose changes, if the box for the project is open.
+    /// The model may propose changes, if the box for the workspace is open.
     pub edits: bool,
 }
 
@@ -171,13 +171,13 @@ impl Default for Allowed {
 }
 
 impl Allowed {
-    /// The files of the project, and nothing else.
-    pub fn project(edits: bool) -> Self {
+    /// The files of the workspace, and nothing else.
+    pub fn workspace(edits: bool) -> Self {
         let mut allowed = Self {
             edits,
             boxes: Boxes::NONE,
         };
-        allowed.set(Toolbox::Project, State::Open);
+        allowed.set(Toolbox::Workspace, State::Open);
         allowed
     }
 
@@ -197,7 +197,7 @@ impl Allowed {
     /// Whether the model has heard of toolboxes. If it has opened the last one,
     /// it may still ask for one again.
     pub(super) fn has_boxes(&self) -> bool {
-        *self != Self::project(self.edits)
+        *self != Self::workspace(self.edits)
     }
 
     fn with(&self, state: State) -> impl Iterator<Item = Toolbox> {

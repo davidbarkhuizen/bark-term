@@ -10,7 +10,7 @@ Then the user's own instructions, if there are any.
 |---|---|
 | LLM-18 | Every dialog begins with a system prompt that says which model it is, and where |
 | LLM-19 | It does not change during a dialog, also when the dialog is opened again. Only the name of the model follows when the user changes that: the server has to read the dialog again then anyway |
-| LLM-20 | The user can add instructions, in general and for single projects. A project cannot add any by itself |
+| LLM-20 | The user can add instructions, in general and for single workspaces. A workspace cannot add any by itself |
 | LLM-21 | The user can see exactly what is sent |
 | LLM-22 | It is the same for every server, except for that name |
 
@@ -18,7 +18,7 @@ What a model must know to use a tool is in the description of that tool. Dates a
 
 ## Why so short
 
-The first trial was with texts that said what the model is, how to work, and to prefer tools for facts that change over time. Measured on 30 December 2026 with `qwen3.6:35b-a3b-nodraft`, 10 questions once for each text, on the time, a project, general knowledge, and things that cannot be known:
+The first trial was with texts that said what the model is, how to work, and to prefer tools for facts that change over time. Measured on 30 December 2026 with `qwen3.6:35b-a3b-nodraft`, 10 questions once for each text, on the time, a workspace, general knowledge, and things that cannot be known:
 
 | | Right | Time |
 |---|---|---|
@@ -61,12 +61,12 @@ In `llm.toml`:
 [prompt]
 instructions = "Use British spelling."
 
-[[prompt.projects]]
+[[prompt.workspaces]]
 folder = "~/code/bootloader"
 instructions = "Intel syntax."
 ```
 
-The general ones come first, then those of the project. `folder` works as for [toolboxes](spec-llm-toolboxes.md#settings). At most 8,000 characters together.
+The general ones come first, then those of the workspace. `folder` works as for [toolboxes](spec-llm-toolboxes.md#settings). At most 8,000 characters together.
 
 ## Seeing and trying it
 

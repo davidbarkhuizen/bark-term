@@ -1,4 +1,4 @@
-//! Searching and replacing in all files of a project.
+//! Searching and replacing in all files of a workspace.
 
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;

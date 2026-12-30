@@ -8,16 +8,16 @@ use std::thread;
 
 use yoke_core::{Format, Selection};
 use yoke_llm::Call;
-use yoke_project::{LoadError, Loaded};
 use yoke_tui::printable;
+use yoke_workspace::{LoadError, Loaded};
 
 use super::steps::{About, REFUSED};
 use super::{App, AppMessage, Update};
-use crate::app::project::count;
+use crate::app::workspace::count;
 use crate::disk::{Id, load};
 use crate::document::Document;
 use crate::prompt::Action;
-use crate::tools::{self, Change, Outcome, Project, Seen};
+use crate::tools::{self, Change, Outcome, Seen, Workspace};
 
 const MEANWHILE: &str = "the file has changed meanwhile. Read it again";
 
@@ -152,11 +152,11 @@ impl App {
             return;
         };
         let sender = self.sender.clone();
-        let project = self.project_for_edits();
+        let workspace = self.workspace_for_edits();
         let calls: Vec<Call> = self.edits(id).map(|(call, _)| call.clone()).collect();
         thread::spawn(move || {
-            let outcomes = match project() {
-                Some(project) => project.run(&calls, &AtomicBool::new(false)),
+            let outcomes = match workspace() {
+                Some(workspace) => workspace.run(&calls, &AtomicBool::new(false)),
                 None => Vec::new(),
             };
             let update = Update::Again(number, outcomes);
@@ -194,8 +194,10 @@ impl App {
         self.send_step(id);
     }
 
-    /// Reads the project as it is now, on another thread.
-    pub(super) fn project_for_edits(&self) -> impl FnOnce() -> Option<Project> + Send + 'static {
+    /// Reads the workspace as it is now, on another thread.
+    pub(super) fn workspace_for_edits(
+        &self,
+    ) -> impl FnOnce() -> Option<Workspace> + Send + 'static {
         let root = self.tree.as_ref().map(|tree| tree.root.clone());
         let (open, private) = (self.open_texts(), self.private.clone());
         let copies = self.copies.iter();
@@ -203,8 +205,8 @@ impl App {
             .filter_map(|copy| copy.details.path.clone())
             .collect();
         move || {
-            let project = Project::new(&root?, &private, open).ok()?;
-            Some(project.with_edits(unsaved))
+            let workspace = Workspace::new(&root?, &private, open).ok()?;
+            Some(workspace.with_edits(unsaved))
         }
     }
 

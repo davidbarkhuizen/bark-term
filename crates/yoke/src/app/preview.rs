@@ -15,7 +15,7 @@ use yoke_tui::{Extent, PageRequest, Sheet, Theme, folded, is_remote, printable, 
 
 use super::edges::BESIDE;
 use super::messages::Mark;
-use super::project::Destination;
+use super::workspace::Destination;
 use super::{App, Focus, Message};
 use crate::command::{self, Command, Movement};
 use crate::disk::Id;
@@ -297,7 +297,7 @@ impl App {
         }
         let (folder, why) = if self.document().dialog.is_some() {
             let root = self.tree.as_ref().map(|tree| tree.root.clone());
-            (root, "open a project to follow links to its files")
+            (root, "open a workspace to follow links to its files")
         } else {
             let path = self.document().path.as_ref();
             let folder = path.and_then(|path| Some(path.parent()?.to_owned()));

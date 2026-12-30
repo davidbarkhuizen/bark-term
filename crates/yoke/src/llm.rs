@@ -1,6 +1,6 @@
 //! The settings and the key for language models, and `--ask`.
 
-mod projects;
+mod workspaces;
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, BufReader, IsTerminal, Write, stdin, stdout};
@@ -17,14 +17,14 @@ use toml::{Table, Value};
 use yoke_core::Rope;
 use yoke_llm::{Call, Ending, Event, Key, Kind, Message, Phase, Request, Server, Stop, Usage};
 use yoke_llm::{Details, ask, details, models};
-use yoke_project::{OpenText, Store};
 use yoke_tui::printable;
+use yoke_workspace::{OpenText, Store};
 
-use self::projects::{Instructions, Toolboxes};
+use self::workspaces::{Instructions, Toolboxes};
 use crate::config;
 use crate::system;
 use crate::tools::external::{self, Asking, PROVIDER, Proxy};
-use crate::tools::{self, Allowed, Outcome, Project};
+use crate::tools::{self, Allowed, Outcome, Workspace};
 
 const KEY_VARIABLE: &str = "DEEPSEEK_API_KEY";
 const KEY_FILE: &str = "deepseek.key";
@@ -282,7 +282,7 @@ server = \"deepseek\"
 model = \"deepseek-flash\"
 # off, low, high or max
 think = \"high\"
-# Whether the model may list, read and search the files of the open project.
+# Whether the model may list, read and search the files of the open workspace.
 # What it finds is sent to DeepSeek. off, ask (before each step) or on
 tools = \"off\"
 # Whether it may also propose changes to them. Each is shown first, and made
@@ -304,8 +304,8 @@ edits = \"off\"
 # The tools come in toolboxes: off, offer (the model opens it when it needs it)
 # or open.
 [toolboxes]
-# List, read and search the files of the open project
-project = \"open\"
+# List, read and search the files of the open workspace
+workspace = \"open\"
 # The clock, and sums with dates
 time = \"offer\"
 # Ask another model, brave.ai, which can search the web. It needs
@@ -316,16 +316,16 @@ external-llm = \"off\"
 [external-llm]
 address = \"http://127.0.0.1:8081\"
 
-# Other states for a project, or for all below a folder
-# [[toolboxes.projects]]
+# Other states for a workspace, or for all below a folder
+# [[toolboxes.workspaces]]
 # folder = \"~/code/example\"
 # time = \"open\"
 
-# What you want every model to know, or every model in a project. It
+# What you want every model to know, or every model in a workspace. It
 # is told already which model it is, and that it works with a user in yoke.
 # [prompt]
 # instructions = \"Use British spelling.\"
-# [[prompt.projects]]
+# [[prompt.workspaces]]
 # folder = \"~/code/example\"
 # instructions = \"Explain each change.\"
 ";
@@ -479,7 +479,7 @@ pub fn private(settings: Option<&Path>, state: Option<&Path>) -> Vec<PathBuf> {
 /// `system` replaces the system prompt.
 pub fn ask_each_line(
     server: &str,
-    project: Option<&Path>,
+    workspace: Option<&Path>,
     mut allowed: Allowed,
     system: Option<String>,
 ) -> io::Result<()> {
@@ -488,8 +488,10 @@ pub fn ask_each_line(
     let folder = config::folder().ok_or_else(|| io::Error::other("HOME is not set"))?;
     let failed = |error: String| io::Error::other(printable(&error));
     let own = private(Some(&folder), Store::place().as_deref());
-    let project = match project {
-        Some(path) if !path.is_dir() => return Err(failed("the project must be a folder".into())),
+    let workspace = match workspace {
+        Some(path) if !path.is_dir() => {
+            return Err(failed("the workspace must be a folder".into()));
+        }
         Some(path) => Some(path.canonicalize()?),
         None => None,
     };
@@ -739,8 +741,8 @@ pub fn ask_each_line(
                     let cancel = Arc::new(AtomicBool::new(false));
                     doing = Some(Doing::Running(Arc::clone(&cancel)));
                     let (send, calls) = (send.clone(), calls.clone());
-                    let project = match &project {
-                        Some(path) => Some(Project::new(path, &own, open(&changed))?),
+                    let workspace = match &workspace {
+                        Some(path) => Some(Workspace::new(path, &own, open(&changed))?),
                         None => None,
                     };
                     let mut allowed = allowed;
@@ -748,7 +750,7 @@ pub fn ask_each_line(
                         let outcomes = if last {
                             tools::refuse_all(&calls, tools::NO_MORE)
                         } else {
-                            tools::run(project.as_ref(), &mut allowed, &calls, &cancel)
+                            tools::run(workspace.as_ref(), &mut allowed, &calls, &cancel)
                         };
                         let _ = send.send(Next::Results(number, outcomes, allowed));
                     });

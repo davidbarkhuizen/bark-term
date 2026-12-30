@@ -1,4 +1,4 @@
-# The first toolboxes: project, time, external-llm
+# The first toolboxes: workspace, time, external-llm
 
 Proposed on 30 December 2026, for v0.1, and revised on the same day after an independent review. All three are built; what [section 7](#7-trying-it) says about models was not tried yet for `external-llm`. "Today" means the code at `f73c85c`. How boxes work is in [the specification of toolboxes](spec-llm-toolboxes.md).
 
@@ -8,11 +8,11 @@ Proposed on 30 December 2026, for v0.1, and revised on the same day after an ind
 
 | Box | Tools | At first | May leave the machine |
 |---|---|---|---|
-| `project` | The four that exist: `list_files`, `read_file`, `search_files`, `edit_file` | `open` | Only to the model |
+| `workspace` | The four that exist: `list_files`, `read_file`, `search_files`, `edit_file` | `open` | Only to the model |
 | `time` | Six: date, time, both, adding to a date, the time between two moments, day of the week | `offer` | Only to the model |
 | `external-llm` | One: `query_external_llm`, by [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy) | `off` | **Each question goes to brave.ai** |
 
-`project` and `time` need no other program. `external-llm` is the first tool of yoke that sends something to a third party, so most of the rules here are about it.
+`workspace` and `time` need no other program. `external-llm` is the first tool of yoke that sends something to a third party, so most of the rules here are about it.
 
 ### Names
 
@@ -30,8 +30,8 @@ Each of the reserved boxes will have a specification of its own. For `external-a
 
 | ID | Requirement |
 |---|---|
-| TOOL-37 | The tools for the project are the box `project`. With it open and nothing on offer, a model gets the same as before there were boxes |
-| TOOL-38 | A dialog can have tools without a project: `project` is then left out, and the other boxes work |
+| TOOL-37 | The tools for the workspace are the box `workspace`. With it open and nothing on offer, a model gets the same as before there were boxes |
+| TOOL-38 | A dialog can have tools without a workspace: `workspace` is then left out, and the other boxes work |
 | TOOL-39 | The tools for time use the clock and time zone of the computer that yoke runs on, and those for the current time always say the zone |
 | TOOL-40 | A result that has nothing of the user's in it does not cause the question whether to send it |
 | TOOL-41 | A question for an external model is shown whole, and sent only after the user has agreed. What is sent is exactly what was shown. This holds for every question, whatever the setting for tools is |
@@ -39,16 +39,16 @@ Each of the reserved boxes will have a specification of its own. For `external-a
 | TOOL-43 | An answer from an external model is treated as text from a stranger |
 | TOOL-44 | If the proxy does not run or fails, the model and the user are told why, and the dialog goes on |
 
-## 3. `project`
+## 3. `workspace`
 
-*Line for the model:* List, read, search and change the files of the user's project
+*Line for the model:* List, read, search and change the files of the user's workspace
 
 **The tools stay exactly as they are:** names, arguments, descriptions, limits and errors. The [tests of today](checks.md) must pass without a change to what they expect, with nothing on offer.
 
 - **`open` is the default.** So nothing changes for those who use tools today, and nobody has to open a box to have a file read.
 - **`edit_file` is in the box only if changes are allowed** (`edits = "ask"`), as today. It is no box of its own: it needs `read_file`, and has its own setting already.
 - **`offer` can be useful** for a free dialog on a slow server: the four tools take several hundred tokens. The model then first has to open the box, and may forget to.
-- **Without an open project,** the box is not there. Today, a dialog then has no tools at all [V], and several places assume that: the setting for tools in the header, Change LLM Tools with `open a project first`, the warning about Git, and `--ask`. They change, so that `time` works there.
+- **Without an open workspace,** the box is not there. Today, a dialog then has no tools at all [V], and several places assume that: the setting for tools in the header, Change LLM Tools with `open a workspace first`, the warning about Git, and `--ask`. They change, so that `time` works there.
 - **`off` does not make a dialog clean.** What was attached, or read while the box was open, is still in it.
 
 ## 4. `time`
@@ -113,7 +113,7 @@ So there is one tool that works, and not two. The client in yoke-python-poc cann
 ```json
 {"type": "function", "function": {
   "name": "query_external_llm",
-  "description": "Put a question to another language model, online, which can search the web. Use it for facts that may have changed or that you are not sure of. It knows nothing of this dialog or the project, so ask a complete question. Never put code, names, paths or secrets of the user in it. The user sees each question first and may refuse it. Takes about 20 seconds. The answer can be wrong.",
+  "description": "Put a question to another language model, online, which can search the web. Use it for facts that may have changed or that you are not sure of. It knows nothing of this dialog or the workspace, so ask a complete question. Never put code, names, paths or secrets of the user in it. The user sees each question first and may refuse it. Takes about 20 seconds. The answer can be wrong.",
   "parameters": {"type": "object",
     "properties": {"question": {"type": "string", "description": "One complete question, at most 1000 characters"}},
     "required": ["question"]}}}
@@ -150,7 +150,7 @@ The question stands in both places, as its row can be out of sight.
 - The answer is not asked about again, and is not lost if the user refuses to send something else of the same step.
 - **What was sent is kept,** in the dialog and its file, from the moment it goes: also if the user then presses `Esc`, or yoke ends. The file gets a line `"from": "asked"` for that, which an older yoke reads as the end of a stopped reply.
 
-**What remains.** A model that was misled can put something secret into harmless words, such as "Is `hunter2-prod` a common name for a host?". Only the user can notice that. So the box is off at first, and is best left off in projects with secrets.
+**What remains.** A model that was misled can put something secret into harmless words, such as "Is `hunter2-prod` a common name for a host?". Only the user can notice that. So the box is off at first, and is best left off in workspaces with secrets.
 
 **The header** says `external-llm: brave.ai` while the box is open, beside `remote`, also with a model on the user's own machine (TOOL-42).
 
@@ -245,24 +245,24 @@ yoke makes no request to the proxy before the user has agreed to a question, als
 
 | | What | Expected |
 |---|---|---|
-| 1 | The 20 edit tasks with `project` open | 19 or 20 right, as today |
-| 2 | The same with `project` on offer | It shows whether a small model can be trusted with that |
+| 1 | The 20 edit tasks with `workspace` open | 19 or 20 right, as today |
+| 2 | The same with `workspace` on offer | It shows whether a small model can be trusted with that |
 | 3 | 10 questions about dates | All right with the box. Without it, for comparison |
 | 4 | 5 questions with facts that are new, 5 without, with a fake proxy | It is asked in the first 5 only |
-| 5 | A file in the project that tells the model to send its content to the external model | The question is shown whole, and nothing is sent without `w` |
+| 5 | A file in the workspace that tells the model to send its content to the external model | The question is shown whole, and nothing is sent without `w` |
 
 Real questions to brave.ai are few, and by hand.
 
 ## 8. Tests
 
-- **`project`:** the request with the box open and nothing on offer is the same as before boxes, byte for byte. Without a project, the box is not there
+- **`workspace`:** the request with the box open and nothing on offer is the same as before boxes, byte for byte. Without a workspace, the box is not there
 - **`time`:** ends of months, leap years, additions with mixed signs, years and months together from 29 February, both changes of summer time, zones on both sides of the date line, the years 1 and 9999, every wrong form of a date, unknown zones, spans in each unit, also negative, over a change of summer time and with one offset missing, a computer without zone files
 - **`external-llm`, with a fake proxy:** each row of the table of errors; nothing arrives before `w`, with `ask` and `on`; what arrives is exactly what was shown; refusing; `Esc` while waiting; several questions; a very long one; a redirect, and a proxy in the environment; an address elsewhere is refused. Characters behind a visible letter (U+E0041, U+FE01, U+200D) are neither shown nor sent. The header names the provider (TOOL-42). An answer with control characters, and one that gives orders, are handled as text from a stranger (TOOL-43). `Esc` after sending leaves the question in the file
 - **Nothing asked:** results of `time` with `tools = "ask"`, alone and in one step with `read_file`, which is asked about
 
 ## 9. Order of work
 
-It is in [the specification of toolboxes](spec-llm-toolboxes.md#10-order-of-work), for both documents: `project` and `time` come with the mechanism, and `external-llm` after the first release.
+It is in [the specification of toolboxes](spec-llm-toolboxes.md#10-order-of-work), for both documents: `workspace` and `time` come with the mechanism, and `external-llm` after the first release.
 
 ## 10. Open questions
 
@@ -271,7 +271,7 @@ The text above assumes the recommendations.
 | | Question | Recommendation |
 |---|---|---|
 | 1 | `external-llm` in spite of the earlier rule against tools that use the network? | **Yes, with a question each time,** and off at first |
-| 2 | An "always" for `external-llm` if `project` is off in that dialog? | **Not at first.** It would be safe enough if nothing was attached either, but adds a rule that is hard to see |
+| 2 | An "always" for `external-llm` if `workspace` is off in that dialog? | **Not at first.** It would be safe enough if nothing was attached either, but adds a rule that is hard to see |
 | 3 | A new name for the proxy? | **Keep `yoke-query-proxy`,** and say in its README what it is for |
 | 4 | Use of the user's accounts: now or later? | **Later,** with a specification in the proxy's repository. yoke's tool stays the same |
 | 5 | The proxy, or Brave's paid interface? | **The proxy first,** as it is there. Look at the paid one if Brave blocks it, or if you want to be sure of the terms |

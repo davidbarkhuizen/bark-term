@@ -3,9 +3,9 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::process::Command;
 
-struct Project(tempfile::TempDir);
+struct Workspace(tempfile::TempDir);
 
-impl Project {
+impl Workspace {
     fn new(files: &[(&str, &[u8])]) -> Self {
         let folder = tempfile::tempdir().unwrap();
         for (name, text) in files {
@@ -31,13 +31,13 @@ struct Found {
 }
 
 fn search(
-    project: &Project,
+    workspace: &Workspace,
     query: &Query,
     template: Option<&str>,
     open: HashMap<PathBuf, OpenText>,
 ) -> Found {
     let events = Mutex::new(Vec::new());
-    let folder = project.path("");
+    let folder = workspace.path("");
     Search {
         folder: &folder,
         query,
@@ -60,8 +60,8 @@ fn search(
     found
 }
 
-fn names(project: &Project, found: &Found) -> Vec<String> {
-    let root = project.path("");
+fn names(workspace: &Workspace, found: &Found) -> Vec<String> {
+    let root = workspace.path("");
     let name = |f: &FileMatches| f.path.strip_prefix(&root).unwrap().display().to_string();
     found.files.iter().map(name).collect()
 }
@@ -72,7 +72,7 @@ fn query(pattern: &str) -> Query {
 
 #[test]
 fn searches_what_git_would_track() {
-    let project = Project::new(&[
+    let workspace = Workspace::new(&[
         ("a.txt", b"needle"),
         (".hidden/b.txt", b"needle"),
         ("ignored.log", b"needle"),
@@ -83,20 +83,20 @@ fn searches_what_git_would_track() {
         (".gitignore", b"*.log\n"),
         (".ignore", b"*.txt\n"),
     ]);
-    symlink("a.txt", project.path("link.txt")).unwrap();
-    symlink(".", project.path("loop")).unwrap();
+    symlink("a.txt", workspace.path("link.txt")).unwrap();
+    symlink(".", workspace.path("loop")).unwrap();
     let git = Command::new("git")
         .arg("init")
         .arg("-q")
-        .arg(project.path(""))
+        .arg(workspace.path(""))
         .status();
     if !git.is_ok_and(|status| status.success()) {
         return;
     }
-    fs::write(project.path(".git/x"), "needle").unwrap();
-    let found = search(&project, &query("needle"), None, HashMap::new());
+    fs::write(workspace.path(".git/x"), "needle").unwrap();
+    let found = search(&workspace, &query("needle"), None, HashMap::new());
     assert_eq!(
-        names(&project, &found),
+        names(&workspace, &found),
         [".hidden/b.txt", "a.txt", "latin", "sub/c.txt"]
     );
     assert_eq!(found.incomplete.len(), 1);
@@ -111,7 +111,7 @@ fn searches_what_git_would_track() {
 
 #[test]
 fn open_buffers_are_searched_instead_of_their_files() {
-    let project = Project::new(&[("a", b"on disk"), ("b", b"\xef\xbb\xbfword\n")]);
+    let workspace = Workspace::new(&[("a", b"on disk"), ("b", b"\xef\xbb\xbfword\n")]);
     let open = |text: &str| OpenText {
         text: Rope::from_str(text),
         id: 7,
@@ -120,11 +120,11 @@ fn open_buffers_are_searched_instead_of_their_files() {
     };
     let long = format!("é{}\n\tword é\n", "x".repeat(5_000));
     let buffers = HashMap::from([
-        (project.path("a"), open(&long)),
-        (project.path("new"), open("word")),
+        (workspace.path("a"), open(&long)),
+        (workspace.path("new"), open("word")),
     ]);
-    let found = search(&project, &query("^\\s*word|disk"), None, buffers);
-    assert_eq!(names(&project, &found), ["a", "b", "new"]);
+    let found = search(&workspace, &query("^\\s*word|disk"), None, buffers);
+    assert_eq!(names(&workspace, &found), ["a", "b", "new"]);
     assert_eq!(found.files[0].open, Some((7, 3)));
     let first = &found.files[0].matches[0];
     assert_eq!((first.line, first.range.clone()), (1, 0..5));
@@ -136,8 +136,8 @@ fn open_buffers_are_searched_instead_of_their_files() {
 #[test]
 fn excerpts_show_the_match() {
     let long = "é".repeat(1_000) + "needle" + &"日本".repeat(1_000);
-    let project = Project::new(&[("a", b"   fn needle()\r\n"), ("b", long.as_bytes())]);
-    let found = search(&project, &query("needle"), Some("pin"), HashMap::new());
+    let workspace = Workspace::new(&[("a", b"   fn needle()\r\n"), ("b", long.as_bytes())]);
+    let found = search(&workspace, &query("needle"), Some("pin"), HashMap::new());
     for file in &found.files {
         let m = &file.matches[0];
         assert_eq!(&m.excerpt[m.shown.clone()], "needle");
@@ -158,7 +158,7 @@ fn plan(found: Found) -> Vec<Replace> {
 
 #[test]
 fn replaces_safely_and_reports() {
-    let project = Project::new(&[
+    let workspace = Workspace::new(&[
         ("a", b"\xef\xbb\xbfone two\r\ntwo one\nx"),
         ("changed", b"one two"),
         ("latin", b"one two \xe9"),
@@ -167,17 +167,17 @@ fn replaces_safely_and_reports() {
         ("unrelated", b"three"),
     ]);
     let query = query(r"(one|two) (\w+)");
-    let mut files = plan(search(&project, &query, Some(""), HashMap::new()));
+    let mut files = plan(search(&workspace, &query, Some(""), HashMap::new()));
     assert_eq!(files.len(), 5);
     files[0].excluded.insert(1);
-    fs::write(project.path("changed"), "one two!").unwrap();
-    fs::set_permissions(project.path("locked"), fs::Permissions::from_mode(0o444)).unwrap();
-    fs::remove_file(project.path("gone")).unwrap();
+    fs::write(workspace.path("changed"), "one two!").unwrap();
+    fs::set_permissions(workspace.path("locked"), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::remove_file(workspace.path("gone")).unwrap();
     let report = replace_files(files, &query, "$2 $1", None);
-    assert_eq!(project.read("a"), "\u{feff}two one\r\ntwo one\nx");
-    assert_eq!(project.read("changed"), "one two!");
-    assert_eq!(fs::read(project.path("latin")).unwrap(), b"one two \xe9");
-    assert!(!project.path("gone").exists());
+    assert_eq!(workspace.read("a"), "\u{feff}two one\r\ntwo one\nx");
+    assert_eq!(workspace.read("changed"), "one two!");
+    assert_eq!(fs::read(workspace.path("latin")).unwrap(), b"one two \xe9");
+    assert!(!workspace.path("gone").exists());
     let reason = |name: &str| {
         let all = report.skipped.iter().chain(&report.failed);
         all.into_iter()
@@ -189,16 +189,16 @@ fn replaces_safely_and_reports() {
     assert_eq!(reason("latin"), Some("not valid UTF-8"));
     if !rustix::process::geteuid().is_root() {
         assert_eq!(reason("locked"), Some("read-only"));
-        assert_eq!(report.changed, [(project.path("a"), 1)]);
+        assert_eq!(report.changed, [(workspace.path("a"), 1)]);
     }
 }
 
 #[test]
 fn a_cancelled_search_reports_nothing() {
-    let project = Project::new(&[("a", b"needle")]);
+    let workspace = Workspace::new(&[("a", b"needle")]);
     let count = AtomicUsize::new(0);
     Search {
-        folder: &project.path(""),
+        folder: &workspace.path(""),
         query: &query("needle"),
         template: None,
         open: HashMap::new(),

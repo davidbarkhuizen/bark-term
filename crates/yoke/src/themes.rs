@@ -84,7 +84,7 @@ pub fn find(folder: Option<&Path>, name: &str) -> Found {
     };
     let file = folder.join(format!("{name}.toml"));
     // It may be a link, and changes are reported for the file itself.
-    let file = yoke_project::resolve(&file).unwrap_or(file);
+    let file = yoke_workspace::resolve(&file).unwrap_or(file);
     let theme = match read(&file) {
         Ok(Some(text)) => parse(&text).map(Box::new),
         Ok(None) => Err("it is not built in, and has no file".into()),

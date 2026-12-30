@@ -1,4 +1,4 @@
-//! Searching and replacing in the whole project, and its results panel.
+//! Searching and replacing in the whole workspace, and its results panel.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use yoke_core::{Query, Selection};
-use yoke_project::{
+use yoke_workspace::{
     CHANGED, FileMatches, LineMatch, OpenText, Replace, Report, Search, SearchEvent,
 };
 
@@ -103,7 +103,7 @@ impl Results {
 
     pub fn title(&self) -> String {
         if self.outcome.is_some() {
-            return " Replaced in project".into();
+            return " Replaced in workspace".into();
         }
         let mut title = format!(
             " \"{}\": {} in {}",
@@ -148,12 +148,12 @@ impl App {
         open.collect()
     }
 
-    pub(super) fn start_project_search(&mut self) {
+    pub(super) fn start_workspace_search(&mut self) {
         let Some(Prompt::Find(bar)) = &self.prompt else {
             return;
         };
         let replace = bar.replacement.is_some();
-        let Some(folder) = self.need_project() else {
+        let Some(folder) = self.need_workspace() else {
             return;
         };
         if self.find.pattern.is_empty() {
@@ -370,7 +370,7 @@ impl App {
         self.notice = if results.outcome.is_some() || results.waiting > 0 {
             return;
         } else if results.template.is_none() {
-            "use Replace in Project in the palette to replace".into()
+            "use Replace in Workspace in the palette to replace".into()
         } else if !results.finished {
             "still searching".into()
         } else if results.cut_short {
@@ -384,13 +384,13 @@ impl App {
                     count(matches, "match", "matches"),
                     count(files, "file", "files")
                 ),
-                options: vec![('r', "Replace", Action::ReplaceInProject)],
+                options: vec![('r', "Replace", Action::ReplaceInWorkspace)],
             });
             return;
         };
     }
 
-    pub(super) fn replace_in_project(&mut self) {
+    pub(super) fn replace_in_workspace(&mut self) {
         let Some(results) = &self.results else {
             return;
         };
@@ -454,7 +454,7 @@ impl App {
     }
 
     /// Edits for an open file are ready.
-    pub(super) fn project_edits(&mut self, edits: Edits) {
+    pub(super) fn workspace_edits(&mut self, edits: Edits) {
         let index = self.index(edits.id());
         let path = index.and_then(|i| self.documents[i].path.clone());
         let path = path.unwrap_or_default();

@@ -2,16 +2,16 @@
 
 | | |
 |---|---|
-| Status | Built, [checked](checks.md), and released on 30 December 2026. 0.1.1 has small fixes. 0.1.2 has scroll bars for the preview and dialogs, and a movable edge for the preview. 0.1.3 has one for the project pane. 0.1.4 drops the keys that moved these edges. 0.1.5 can copy to browsers on GNOME, and dialogs keep their place. 0.1.6 has [toolboxes](spec-llm-toolboxes.md) and a [system prompt](spec-llm-system-prompt.md) for dialogs. 0.1.7 lets a model [query another one](spec-llm-first-boxes.md#5-external-llm). 0.1.8 shows its version in the top left. 0.1.9 tells a model its name |
+| Status | Built, [checked](checks.md), and released on 30 December 2026. 0.1.1 has small fixes. 0.1.2 has scroll bars for the preview and dialogs, and a movable edge for the preview. 0.1.3 has one for the workspace pane. 0.1.4 drops the keys that moved these edges. 0.1.5 can copy to browsers on GNOME, and dialogs keep their place. 0.1.6 has [toolboxes](spec-llm-toolboxes.md) and a [system prompt](spec-llm-system-prompt.md) for dialogs. 0.1.7 lets a model [query another one](spec-llm-first-boxes.md#5-external-llm). 0.1.8 shows its version in the top left. 0.1.9 tells a model its name |
 | Date | 2026-12-27 |
 | Owner | David Barkhuizen |
 | Licence | MIT |
 
 ## 1. Summary
 
-yoke is a small, fast, LLM-integrated work environment for the Linux terminal, written in Rust. A user and a language model work there on the same files. It brings the feel of Sublime Text to the console: modeless editing, tabs, a project tree, strong search, multiple cursors, and settings kept in plain text files. It also previews Markdown, using placeholders for anything a terminal cannot show.
+yoke is a small, fast, LLM-integrated work environment for the Linux terminal, written in Rust. A user and a language model work there on the same files. It brings the feel of Sublime Text to the console: modeless editing, tabs, a workspace tree, strong search, multiple cursors, and settings kept in plain text files. It also previews Markdown, using placeholders for anything a terminal cannot show.
 
-v0.1 delivers file handling, editing, find and replace (in a file and across a project), the project tree, syntax highlighting, and Markdown preview. Dialogs with language models are part of v0.1 too ([section 4.10](#410-dialogs-with-language-models)).
+v0.1 delivers file handling, editing, find and replace (in a file and across a workspace), the workspace tree, syntax highlighting, and Markdown preview. Dialogs with language models are part of v0.1 too ([section 4.10](#410-dialogs-with-language-models)).
 
 This is the one document with every requirement. The details and reasons of single features are in [the archive](archive/README.md), as they were when each was built.
 
@@ -26,8 +26,8 @@ The owner's decisions are recorded in [section 10](#10-decisions).
 | Text-mode based | Runs in a terminal |
 | Like Sublime Text, not Vim | Modeless editing, familiar shortcuts, multiple cursors, command palette |
 | Sublime as a reference | One reference among several small, fast editors, not a model to copy |
-| Find, and find and replace, in file and project folder | Sections 4.3 and 4.4 |
-| Project tree panel | Section 4.5 |
+| Find, and find and replace, in file and workspace folder | Sections 4.3 and 4.4 |
+| Workspace tree panel | Section 4.5 |
 | Markdown rendering | Drawn in the terminal, with placeholders for unsupported content (section 4.6) |
 
 **Running in a terminal** makes the editor simpler, quicker to start and usable over SSH. In return, it gives up:
@@ -68,7 +68,7 @@ Shortcuts shown are defaults and can be changed. Section 4.8 explains how they w
 | ID | Requirement |
 |---|---|
 | FILE-1 | Create an untitled buffer (`Ctrl+N`) |
-| FILE-2 | Open a file by path prompt with completion (`Ctrl+O`), command line, or project tree; only regular files can be opened. On the command line, a folder opens as a project, and a path that does not exist opens an empty buffer that is created on save |
+| FILE-2 | Open a file by path prompt with completion (`Ctrl+O`), command line, or workspace tree; only regular files can be opened. On the command line, a folder opens as a workspace, and a path that does not exist opens an empty buffer that is created on save |
 | FILE-3 | Save (`Ctrl+S`); an untitled buffer goes to Save As |
 | FILE-4 | Save As (`Alt+S`), by path prompt, confirming before replacing an existing file; a path already open in another tab is refused |
 | FILE-5 | Ask to save, discard or cancel when closing a modified buffer |
@@ -104,7 +104,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 
 **Line endings.** A line ends at LF or CRLF only. Existing endings are kept line by line, so an edit never rewrites the rest of a mixed file. New lines use the file's most common ending, or LF in a new file. In pasted text, CR, LF and CRLF all become that ending, because some terminals change line endings when pasting.
 
-"File CRUD" in the brief lists create, load, edit and save, but not delete. Deleting is handled in the project tree (TREE-4).
+"File CRUD" in the brief lists create, load, edit and save, but not delete. Deleting is handled in the workspace tree (TREE-4).
 
 ### 4.2 Editing
 
@@ -152,16 +152,16 @@ Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YA
 | FIND-5 | Capture groups in regular-expression replacements |
 | FIND-6 | An invalid expression shows an error in the find bar |
 
-### 4.4 Find and replace in a project
+### 4.4 Find and replace in a workspace
 
 | ID | Requirement |
 |---|---|
-| PROJ-1 | Search all project files (`Alt+F`), with the options in FIND-3 |
+| PROJ-1 | Search all workspace files (`Alt+F`), with the options in FIND-3 |
 | PROJ-2 | Show results as they arrive, grouped by file; selecting one opens that line |
 | PROJ-3 | Cancel a running search; a new search replaces the old one |
 | PROJ-4 | Search hidden files, but never a `.git` file or folder; skip binary files and files ignored by Git |
 | PROJ-5 | Search the unsaved contents of open buffers, not the version on disk; report files that are not valid UTF-8 as possibly incomplete |
-| PROJ-6 | Replace in all project files (`Alt+R`): preview replacements, including capture groups (FIND-5), and exclude individual matches or files |
+| PROJ-6 | Replace in all workspace files (`Alt+R`): preview replacements, including capture groups (FIND-5), and exclude individual matches or files |
 
 **Replacing across files is the riskiest operation in v0.1**, so it follows these rules:
 
@@ -175,27 +175,27 @@ Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YA
 
 There is no single undo across unopened files in v0.1, and the confirmation says so.
 
-### 4.5 Project tree
+### 4.5 Workspace tree
 
 | ID | Requirement |
 |---|---|
-| TREE-1 | Open a folder as a project and show it in a side panel |
+| TREE-1 | Open a folder as a workspace and show it in a side panel |
 | TREE-2 | Expand and collapse folders, reading their contents only when needed |
 | TREE-3 | Open files from the tree by mouse or keyboard |
 | TREE-4 | Create, rename, move and delete files and folders; creating, renaming and moving never replace an existing item; delete goes to the system trash |
 | TREE-5 | Reflect changes made outside the editor, automatically where the filesystem reports them, and through a refresh command |
 | TREE-6 | Toggle the panel (`F6`) |
-| TREE-7 | Right-clicking in the project pane opens a menu of actions for the item under the pointer, or for the project folder if there is none |
-| TREE-8 | Drag a file or folder in the project pane onto another folder to move it there |
-| TREE-9 | Move the chosen file or folder from the keyboard, with a **Project Tree: Move** command |
-| TREE-10 | Copy the path of a file or folder, in full or relative to the project folder, from the menu or the palette |
-| TREE-11 | Drag the right edge of the project pane, or move it with the palette. No keys by default. The pane keeps at least 10 columns, and what is beside it at least 20. The width is the same for all tabs and projects, and is the usual one again at the next start ([its specification](archive/spec-project-pane-edge.md)) |
+| TREE-7 | Right-clicking in the workspace pane opens a menu of actions for the item under the pointer, or for the workspace folder if there is none |
+| TREE-8 | Drag a file or folder in the workspace pane onto another folder to move it there |
+| TREE-9 | Move the chosen file or folder from the keyboard, with a **Workspace Tree: Move** command |
+| TREE-10 | Copy the path of a file or folder, in full or relative to the workspace folder, from the menu or the palette |
+| TREE-11 | Drag the right edge of the workspace pane, or move it with the palette. No keys by default. The pane keeps at least 10 columns, and what is beside it at least 20. The width is the same for all tabs and workspaces, and is the usual one again at the next start ([its specification](archive/spec-project-pane-edge.md)) |
 
-[The project pane specification](archive/spec-project-pane.md) describes the menu and moving in detail.
+[The workspace pane specification](archive/spec-project-pane.md) describes the menu and moving in detail.
 
 Creating, renaming and moving use an operation that fails if the target exists, rather than checking first. If the filesystem cannot do this for a rename or a move, it is refused with a message.
 
-If the trash is unavailable, permanent deletion needs a separate confirmation. The tree shows all files, including hidden and ignored ones. It must not loop on symbolic links that point back to a parent folder. v0.1 supports one project folder per window.
+If the trash is unavailable, permanent deletion needs a separate confirmation. The tree shows all files, including hidden and ignored ones. It must not loop on symbolic links that point back to a parent folder. v0.1 supports one workspace folder per window.
 
 ### 4.6 Markdown preview
 
@@ -262,7 +262,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 | KEY-2 | Every action is in the command palette, so none depends on a shortcut that a terminal might intercept |
 | KEY-3 | The mouse can place the cursor, select text, scroll, switch tabs, use the tree and move the edges of the tree and the preview; every mouse action has a keyboard equivalent, if only in the palette |
 
-Many terminals cannot distinguish `Ctrl+Shift+P` from `Ctrl+P`, treat `Ctrl+H` as Backspace and `Ctrl+M` as Enter, or keep some shortcuts for themselves. This is why some defaults differ from Sublime Text. Finding and replacing use `Ctrl` for the file and `Alt` for the project, because Ptyxis cannot tell `Ctrl+Shift+R` from `Ctrl+R` and keeps `Ctrl+Shift+F` for itself. For example, kitty uses `Ctrl+Shift+Left` and `Ctrl+Shift+Right` for its own tabs, so selecting by word has a second shortcut (EDIT-11).
+Many terminals cannot distinguish `Ctrl+Shift+P` from `Ctrl+P`, treat `Ctrl+H` as Backspace and `Ctrl+M` as Enter, or keep some shortcuts for themselves. This is why some defaults differ from Sublime Text. Finding and replacing use `Ctrl` for the file and `Alt` for the workspace, because Ptyxis cannot tell `Ctrl+Shift+R` from `Ctrl+R` and keeps `Ctrl+Shift+F` for itself. For example, kitty uses `Ctrl+Shift+Left` and `Ctrl+Shift+Right` for its own tabs, so selecting by word has a second shortcut (EDIT-11).
 
 Holding `Shift` usually bypasses the editor's mouse handling and uses the terminal's own selection.
 
@@ -290,7 +290,7 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | LLM-6 | The header shows the server, the model, thinking, how much of the context is used, and what is happening. It says `remote` if messages may leave the user's network |
 | LLM-7 | Dialogs are kept in the user's state folder, one file each, named by the time they began. They can be opened again and continued |
 | LLM-8 | **Clear LLM Dialog Logs** deletes them, after asking |
-| LLM-9 | The selection, or the current file, can be attached to a message. Nothing from the project is ever sent otherwise, unless the user has turned on tools (TOOL-2) in that dialog |
+| LLM-9 | The selection, or the current file, can be attached to a message. Nothing from the workspace is ever sent otherwise, unless the user has turned on tools (TOOL-2) in that dialog |
 | LLM-10 | A reply can be copied, or opened in a tab of its own, where any part of it can be selected |
 | LLM-11 | The API key is never shown, logged, or written by yoke |
 | LLM-12 | yoke makes no network request until a dialog needs one |
@@ -300,21 +300,21 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | LLM-16 | A scroll bar on the right of the messages works like that of the preview (MD-7). At its end, the messages follow a reply as it arrives. A selection stays as it is |
 | LLM-17 | The messages keep their place when their width changes, and their end stays in sight if it was |
 
-**Tools** let the model read the project, and propose changes to it.
+**Tools** let the model read the workspace, and propose changes to it.
 
 | ID | Requirement |
 |---|---|
-| TOOL-1 | A model can list, read and search the files of the open project, through tools that change nothing, unless TOOL-11 allows it |
+| TOOL-1 | A model can list, read and search the files of the open workspace, through tools that change nothing, unless TOOL-11 allows it |
 | TOOL-2 | Tools are off, ask or on, for each dialog. New dialogs start with what `llm.toml` says, which is off unless the user changes it |
 | TOOL-3 | With `ask`, nothing that a tool found is sent before the user agrees |
-| TOOL-4 | Tools reach only files in the project folder that Git does not ignore, and never yoke's own settings or dialogs |
+| TOOL-4 | Tools reach only files in the workspace folder that Git does not ignore, and never yoke's own settings or dialogs |
 | TOOL-5 | The dialog shows each call, what it was for, how much it returned and, unfolded, exactly what was sent |
 | TOOL-6 | `Esc` stops at once, also while a tool runs. The editor stays usable meanwhile |
 | TOOL-7 | A call that fails, or makes no sense, gives the model an error that it can act on |
 | TOOL-8 | A question ends by itself after a fixed number of steps, and before the context overflows |
 | TOOL-9 | Tools work the same with Ollama and DeepSeek, and a dialog can still change server or model |
 | TOOL-10 | Calls and results are kept in the dialog's file, and a dialog that is opened again goes on with them |
-| TOOL-11 | A model can propose to replace a piece of a file in the project, if the user has allowed changes in that dialog. They are not allowed unless `llm.toml` says so |
+| TOOL-11 | A model can propose to replace a piece of a file in the workspace, if the user has allowed changes in that dialog. They are not allowed unless `llm.toml` says so |
 | TOOL-12 | Nothing changes before the user agrees, whatever the setting for tools is. All of the change is shown first |
 | TOOL-13 | A change is made in a tab, as one undo step for each file, and is left unsaved. The tab in front, the cursor and what is being typed stay as they are |
 | TOOL-14 | A change is made only to the text that it was shown for. If that has changed, the change is worked out and shown again, or fails |
@@ -336,7 +336,7 @@ These are starting targets, not measurements. Milestone M0 records the reference
 | Memory with one small file open | under 50 MB |
 | Largest supported file | 100 MB, using under 3 times the file's size in memory just after opening |
 | Longest supported line | 10 MB on a single line, editable but exempt from the key press target |
-| Complete project search, 10,000 source files totalling 100 MB, already in the disk cache | under 500 ms |
+| Complete workspace search, 10,000 source files totalling 100 MB, already in the disk cache | under 500 ms |
 | CPU use when idle | about 0%; redraw only on change |
 | Release binary | under 10 MB |
 
@@ -359,7 +359,7 @@ A Cargo workspace separates editing logic from the interface:
 | Crate | Responsibility |
 |---|---|
 | `yoke-core` | Buffers, selections, edits, undo, in-file search. No interface or file access |
-| `yoke-project` | File loading and saving, file tree, watching, project search |
+| `yoke-workspace` | File loading and saving, file tree, watching, workspace search |
 | `yoke-syntax` | Highlighting and the parsed Markdown model |
 | `yoke-tui` | Terminal input, drawing, panels, preview, the messages of a dialog |
 | `yoke-llm` | Asking language models |
@@ -419,7 +419,7 @@ Versions are those in `Cargo.lock` on 2026-12-29. Dialogs with language models n
 
 The minimum Rust version is 1.96, which the ripgrep libraries require.
 
-In-file and project search use the same `grep-regex` matcher, so they accept the same patterns and give the same results. In-file search runs line by line on a background snapshot, which avoids copying the whole file. This is why a pattern cannot span lines in v0.1.
+In-file and workspace search use the same `grep-regex` matcher, so they accept the same patterns and give the same results. In-file search runs line by line on a background snapshot, which avoids copying the whole file. This is why a pattern cannot span lines in v0.1.
 
 The Rust `regex` family guarantees linear-time matching but has no look-around or backreferences, which Sublime Text users may miss. We accept both limits for v0.1.
 
@@ -428,7 +428,7 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 - **Core:** unit tests, plus property tests that apply random edits and check that undo restores the original text.
 - **Files:** tests for failed saves, permissions, symbolic links, invalid UTF-8 and line endings. FILE-6 is tested by forcing failures at each step, for both ways of saving. Round-trip tests check that files with mixed line endings or invalid bytes are never changed silently, and that read-only files are never replaced.
 - **Recovery:** tests that kill the editor while typing, run two editors at once, and restore over a file that has changed.
-- **Project replace:** tests that files changed after a search and files that are not UTF-8 are skipped, and that failures are reported.
+- **Workspace replace:** tests that files changed after a search and files that are not UTF-8 are skipped, and that failures are reported.
 - **Markdown:** the CommonMark examples checked against the parsed model, plus stored screen snapshots covering every supported element and every placeholder.
 - **Terminal:** screen snapshots at several sizes; automated runs in a pseudo-terminal that check start-up, resizing and terminal restoration after a crash; a manual shortcut check in each test terminal.
 - **SSH:** automated runs that deliver every shortcut with its bytes 50 ms apart and that hang up during editing (SSH-2, SSH-3); a manual run of the M0 checks over a real SSH connection.
@@ -441,7 +441,7 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 |---|---|---|
 | M0 Prototype | Showing and editing a 10 MB file in the terminal | Toolkit and default shortcuts confirmed in the test terminals; section 5 targets confirmed or revised |
 | M1 Editor | Terminal input, files, recovery copies, editing, tabs, undo, settings | We can use it to edit its own source |
-| M2 Search and project | In-file find and replace, tree, project search and replace | Sections 4.3 to 4.5 pass |
+| M2 Search and workspace | In-file find and replace, tree, workspace search and replace | Sections 4.3 to 4.5 pass |
 | M3 Highlighting and Markdown | Syntax highlighting and preview | EDIT-8 and section 4.6 pass, including every placeholder |
 | M4 Release | Performance work, packaging | Acceptance criteria met |
 

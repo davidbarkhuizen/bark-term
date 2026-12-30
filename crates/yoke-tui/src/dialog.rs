@@ -120,7 +120,7 @@ fn lay_out(part: &Part, request: &DialogRequest) -> Sheet {
     }
 }
 
-/// The address of a line in a file of the project.
+/// The address of a line in a file of the workspace.
 fn file(name: &str, line: &str) -> String {
     let mut address = String::from("./");
     for byte in name.bytes() {

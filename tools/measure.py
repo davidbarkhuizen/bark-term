@@ -3,7 +3,7 @@
 
 Usage: cargo build --release && python3 tools/measure.py [WORK_FOLDER [PART]]
 
-The parts are: start, small, large, line, jump, search, project. Without one, all of them run.
+The parts are: start, small, large, line, jump, search, workspace. Without one, all of them run.
 
 Terminal delay is not included: times end when the program writes its output.
 """
@@ -155,25 +155,25 @@ def files(folder):
     return paths
 
 
-def project_files(folder):
+def workspace_files(folder):
     """10,000 source files totalling 100 MB, in 100 folders."""
-    project = os.path.join(folder, "project")
-    if not os.path.exists(project):
+    workspace = os.path.join(folder, "workspace")
+    if not os.path.exists(workspace):
         with open(os.path.join(folder, "10mb.rs"), "rb") as f:
             source = f.read()
         for i in range(10_000):
-            sub = os.path.join(project, f"folder{i % 100}")
+            sub = os.path.join(workspace, f"folder{i % 100}")
             os.makedirs(sub, exist_ok=True)
             start = i * 7_919 % (len(source) - 20_000)
             # Whole lines, and sizes from 1 to 19 KB.
             piece = source[start : start + 1_000 + i % 19 * 1_000]
             with open(os.path.join(sub, f"file{i}.rs"), "wb") as f:
                 f.write(piece[piece.find(b"\n") + 1 : piece.rfind(b"\n") + 1])
-    for base, _, names in os.walk(project):  # Put them in the disk cache.
+    for base, _, names in os.walk(workspace):  # Put them in the disk cache.
         for name in names:
             with open(os.path.join(base, name), "rb") as f:
                 f.read()
-    return project
+    return workspace
 
 
 def repeat(text, size):
@@ -243,12 +243,12 @@ def main():
         out = subprocess.run([PROGRAM, "--search", pattern, paths["100mb.txt"]], capture_output=True, text=True, check=True)
         show(f"search 100mb.txt for {pattern!r}", out.stdout.splitlines()[1])
 
-    if wanted("project"):
-        project = project_files(folder)
+    if wanted("workspace"):
+        workspace = workspace_files(folder)
         for pattern in ["fn draw_row", r"\w+_row\(", "zzz_not_there"]:
             times = []
             for _ in range(10):
-                out = subprocess.run([PROGRAM, "--search", pattern, project], capture_output=True, text=True, check=True)
+                out = subprocess.run([PROGRAM, "--search", pattern, workspace], capture_output=True, text=True, check=True)
                 times.append(out.stdout.strip().removeprefix("search: "))
             show(f"search 10,000 files for {pattern!r}", f"{times[0]}; all: {[t.split(',')[0] for t in times]}")
     show("test files", folder)

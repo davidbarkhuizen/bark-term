@@ -1,9 +1,9 @@
-//! What a language model can do: list, read and search the files of a project,
+//! What a language model can do: list, read and search the files of a workspace,
 //! propose changes, ask for the time, and put a question to another model.
 //! Nothing here changes anything, or knows about servers and the interface.
 //!
 //! A model is not trusted, and neither is a file that it has read. So nothing
-//! here reaches a file that project search would leave out.
+//! here reaches a file that workspace search would leave out.
 
 mod boxes;
 mod edit;
@@ -19,7 +19,7 @@ use std::sync::atomic::AtomicBool;
 use serde_json::{Map, Value, json};
 use yoke_core::{Query, Rope, explain};
 use yoke_llm::{Call, Message, Tool, Usage};
-use yoke_project::{LoadError, OpenText, Search, SearchEvent, files, is_writable, load};
+use yoke_workspace::{LoadError, OpenText, Search, SearchEvent, files, is_writable, load};
 
 pub use self::boxes::{Allowed, Boxes, State, Toolbox, is_opening};
 pub use self::edit::{Change, Seen, together, visible};
@@ -52,16 +52,16 @@ fn tool(name: &'static str, description: &str, properties: Value, required: &[&s
     }
 }
 
-/// The tools for the files of a project.
-fn project_tools(edits: bool) -> Vec<Tool> {
+/// The tools for the files of a workspace.
+fn workspace_tools(edits: bool) -> Vec<Tool> {
     let text = |what: &str| json!({ "type": "string", "description": what });
     let number = |what: &str| json!({ "type": "integer", "description": what });
     let flag = |what: &str| json!({ "type": "boolean", "description": what });
-    let folder = "Relative to the project folder. Default: the whole project";
+    let folder = "Relative to the workspace folder. Default: the whole workspace";
     let mut tools = vec![
         tool(
             "list_files",
-            "List the files in the user's project, or in one of its folders and all folders \
+            "List the files in the user's workspace, or in one of its folders and all folders \
              below it. If there are many, lists only what is directly in the folder. Files \
              that Git ignores are left out here and in the other tools, so they may exist.",
             json!({ "folder": text(folder) }),
@@ -69,10 +69,10 @@ fn project_tools(edits: bool) -> Vec<Tool> {
         ),
         tool(
             "read_file",
-            "Read lines of a text file in the user's project, with line numbers. Returns at \
+            "Read lines of a text file in the user's workspace, with line numbers. Returns at \
              most 16000 characters, and says how to get the rest.",
             json!({
-                "path": text("Relative to the project folder, such as src/main.rs"),
+                "path": text("Relative to the workspace folder, such as src/main.rs"),
                 "first_line": number("Counting from 1. Default: 1"),
                 "line_count": number("Default: as many as fit"),
             }),
@@ -80,7 +80,7 @@ fn project_tools(edits: bool) -> Vec<Tool> {
         ),
         tool(
             SEARCH,
-            "Find lines in the files of the user's project. Returns at most 100 lines, each \
+            "Find lines in the files of the user's workspace. Returns at most 100 lines, each \
              as path:line: text.",
             json!({
                 "pattern": text("What to find, within one line"),
@@ -94,11 +94,11 @@ fn project_tools(edits: bool) -> Vec<Tool> {
     if edits {
         tools.push(tool(
             EDIT,
-            "Change a text file in the user's project, by replacing one piece of it. The user \
+            "Change a text file in the user's workspace, by replacing one piece of it. The user \
              sees the change and may refuse it. Read the file first. For several changes, call \
              this several times.",
             json!({
-                "path": text("Relative to the project folder, such as src/main.rs"),
+                "path": text("Relative to the workspace folder, such as src/main.rs"),
                 "old_text": text(
                     "The text to replace, copied exactly from the file with its indentation, but \
                      without the line numbers. It must be in the file exactly once: add lines \
@@ -227,10 +227,10 @@ pub fn fits(context: Option<u64>, usage: Usage, outcomes: &[Outcome]) -> bool {
     context.is_none_or(|size| used <= room(size))
 }
 
-/// A project as it is when a step begins.
-pub struct Project {
+/// A workspace as it is when a step begins.
+pub struct Workspace {
     root: PathBuf,
-    /// Refused even inside the project.
+    /// Refused even inside the workspace.
     private: Vec<PathBuf>,
     /// By their real paths.
     open: HashMap<PathBuf, OpenText>,
@@ -273,7 +273,7 @@ type Found = Result<String, Failure>;
 /// Everything else sees the texts as they are now. A toolbox that is opened is
 /// open for the calls after it.
 pub fn run(
-    project: Option<&Project>,
+    workspace: Option<&Workspace>,
     allowed: &mut Allowed,
     calls: &[Call],
     cancel: &AtomicBool,
@@ -282,16 +282,16 @@ pub fn run(
     let mut outcomes = Vec::new();
     for call in calls {
         let arguments = Arguments::of(call, allowed);
-        outcomes.push(match (arguments, project) {
+        outcomes.push(match (arguments, workspace) {
             (Ok(arguments), _) if external::has(&call.name) => {
                 let prepared = external::prepare(call, &arguments);
                 prepared.unwrap_or_else(|failure| outcome(call, Err(failure)))
             }
-            (Ok(arguments), Some(project)) if is_edit(call) => {
-                changed(call, project.edit(&arguments, &mut texts, cancel))
+            (Ok(arguments), Some(workspace)) if is_edit(call) => {
+                changed(call, workspace.edit(&arguments, &mut texts, cancel))
             }
             (arguments, _) => {
-                let found = arguments.and_then(|a| run_one(project, allowed, call, &a, cancel));
+                let found = arguments.and_then(|a| run_one(workspace, allowed, call, &a, cancel));
                 outcome(call, found)
             }
         });
@@ -308,7 +308,7 @@ pub fn run(
 }
 
 fn run_one(
-    project: Option<&Project>,
+    workspace: Option<&Workspace>,
     allowed: &mut Allowed,
     call: &Call,
     arguments: &Arguments,
@@ -321,11 +321,11 @@ fn run_one(
     if time::has(name) {
         return Ok(time::Clock::system().run(name, arguments)?);
     }
-    let project = project.ok_or_else(|| "there is no project open".to_owned())?;
+    let workspace = workspace.ok_or_else(|| "there is no workspace open".to_owned())?;
     match name {
-        "list_files" => project.list(arguments, cancel),
-        "read_file" => project.read(arguments, cancel),
-        _ => project.search(arguments, cancel),
+        "list_files" => workspace.list(arguments, cancel),
+        "read_file" => workspace.read(arguments, cancel),
+        _ => workspace.search(arguments, cancel),
     }
 }
 
@@ -346,7 +346,7 @@ fn outcome(call: &Call, found: Found) -> Outcome {
     }
 }
 
-impl Project {
+impl Workspace {
     pub fn new(
         root: &Path,
         private: &[PathBuf],
@@ -372,7 +372,12 @@ impl Project {
 
     /// Runs the calls of a step, for a model that has only the tools for files.
     pub fn run(&self, calls: &[Call], cancel: &AtomicBool) -> Vec<Outcome> {
-        run(Some(self), &mut Allowed::project(self.edits), calls, cancel)
+        run(
+            Some(self),
+            &mut Allowed::workspace(self.edits),
+            calls,
+            cancel,
+        )
     }
 
     /// Where a path of the model's leads, and the files there that it may see.
@@ -384,7 +389,7 @@ impl Project {
         let real = self.root.join(path).canonicalize();
         let real = real.map_err(|_| "not there")?;
         if !real.starts_with(&self.root) {
-            return Err("outside the project");
+            return Err("outside the workspace");
         }
         if self.private.iter().any(|private| real.starts_with(private)) {
             return Err("yoke's own files are private");
@@ -405,7 +410,7 @@ impl Project {
     ) -> Result<(PathBuf, Vec<PathBuf>), Failure> {
         let folder = arguments.text("folder")?.unwrap_or(".");
         let (real, found) = self.reach(folder, cancel).map_err(|why| Failure {
-            error: format!("there are no files in {folder} in the project"),
+            error: format!("there are no files in {folder} in the workspace"),
             why: Some(why),
             tells: false,
         })?;
@@ -618,7 +623,7 @@ impl Project {
 
 /// The lines of a call that is an edit, as the model wrote them.
 pub fn asked(call: &Call) -> Option<(Vec<String>, Vec<String>)> {
-    let arguments = Arguments::of(call, &Allowed::project(true)).ok()?;
+    let arguments = Arguments::of(call, &Allowed::workspace(true)).ok()?;
     let lines = |name| {
         let text = arguments.text(name).ok()??;
         Some(text.lines().map(str::to_owned).collect())
@@ -628,7 +633,7 @@ pub fn asked(call: &Call) -> Option<(Vec<String>, Vec<String>)> {
 
 fn missing(path: &str, why: &'static str) -> Failure {
     Failure {
-        error: format!("there is no file {path} in the project"),
+        error: format!("there is no file {path} in the workspace"),
         why: Some(why),
         tells: false,
     }

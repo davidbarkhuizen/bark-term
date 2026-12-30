@@ -2846,9 +2846,9 @@ dependencies = [
  "vt100",
  "yoke-core",
  "yoke-llm",
- "yoke-project",
  "yoke-syntax",
  "yoke-tui",
+ "yoke-workspace",
 ]
 
 [[package]]
@@ -2858,17 +2858,6 @@ dependencies = [
  "rustls",
  "serde_json",
  "ureq",
-]
-
-[[package]]
-name = "yoke-project"
-version = "0.1.9"
-dependencies = [
- "ignore",
- "rustix",
- "tempfile",
- "trash",
- "yoke-core",
 ]
 
 [[package]]
@@ -2894,6 +2883,17 @@ dependencies = [
  "x11rb",
  "yoke-core",
  "yoke-syntax",
+]
+
+[[package]]
+name = "yoke-workspace"
+version = "0.1.9"
+dependencies = [
+ "ignore",
+ "rustix",
+ "tempfile",
+ "trash",
+ "yoke-core",
 ]
 
 [[package]]

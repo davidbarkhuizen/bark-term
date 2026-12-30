@@ -1,5 +1,5 @@
 [package]
-name = "yoke-project"
+name = "yoke-workspace"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

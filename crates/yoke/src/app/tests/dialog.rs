@@ -40,7 +40,7 @@ impl Asked {
     }
 }
 
-/// Starts an Ollama with the model `small`, and a project whose settings use it.
+/// Starts an Ollama with the model `small`, and a workspace whose settings use it.
 fn dialog() -> (Run, Receiver<Asked>) {
     dialog_with("")
 }
@@ -470,7 +470,7 @@ fn dialogs_are_cleared_after_asking() {
     run.exchange(&asked, "two", "reply");
     run.press("ctrl+w");
     run.files(Command::ClearDialogs);
-    let question = "Delete 1 dialog (1 KB) of all projects, for good?";
+    let question = "Delete 1 dialog (1 KB) of all workspaces, for good?";
     assert_eq!(run.question(), question);
     run.press("esc");
     let count = |run: &Run| fs::read_dir(run.path("state/dialogs")).unwrap().count();
@@ -730,7 +730,7 @@ fn past_thinking_can_be_shown() {
 fn steps_are_shown_folded_and_sent_again() {
     let (mut run, asked) = dialog();
     run.app.open(run.place.clone(), false);
-    run.until("project", |app| app.tree.is_some());
+    run.until("workspace", |app| app.tree.is_some());
     run.app.toggle_tree();
     run.app.focus = Focus::Editor;
     let question = |tools: &str| {
@@ -748,7 +748,7 @@ fn steps_are_shown_folded_and_sent_again() {
         "a\u{9b}.txt",
         r#""result":"1: some\n2: text\n","failed":false"#,
     );
-    let bad = r#""result":"error: there is no file b","failed":true,"why":"outside the project""#;
+    let bad = r#""result":"error: there is no file b","failed":true,"why":"outside the workspace""#;
     let bad = call("y", "b", bad);
     let step = format!(
         r#"{{"from":"step","thinking":"where?","text":"I'll *look*","calls":[{good},{bad}],"tokens_read":2000,"tokens_written":10}}"#
@@ -758,7 +758,7 @@ fn steps_are_shown_folded_and_sent_again() {
         let folder = run.path("state/dialogs");
         fs::create_dir_all(&folder).unwrap();
         let lines = [
-            r#"{"yoke_dialog":2,"project":"/p"}"#,
+            r#"{"yoke_dialog":3,"workspace":"/p"}"#,
             &question(tools),
             &step,
             reply,
@@ -780,7 +780,7 @@ fn steps_are_shown_folded_and_sent_again() {
         "▸ thinking: 6 characters",
         "I'll look",
         "▸ read_file a·.txt (1 KB)",
-        "▸ read_file b: outside the project",
+        "▸ read_file b: outside the workspace",
         "▸ thinking: 3 characters",
         "done",
         "2 requests, 5k tokens read, 30 written",
@@ -812,7 +812,7 @@ fn steps_are_shown_folded_and_sent_again() {
     run.app.ask_for_dialog();
     run.until("folded", |app| height(app) == rows.len());
 
-    // The user agrees again, as this may be another project.
+    // The user agrees again, as this may be another workspace.
     run.header("small");
     run.typed("two");
     run.press("enter");
@@ -829,7 +829,7 @@ fn steps_are_shown_folded_and_sent_again() {
     assert_eq!(roles(&body), expected);
     assert_eq!(body["messages"][1]["thinking"], "where?");
     assert_eq!(body["messages"][2]["content"], "1: some\n2: text\n");
-    assert!(!second.contains("outside the project"));
+    assert!(!second.contains("outside the workspace"));
     let kept = run.file("state/dialogs/on.jsonl");
     assert!(kept.lines().last().unwrap().contains(r#""tools":"ask""#));
 

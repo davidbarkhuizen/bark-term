@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use yoke_core::{Format, Rope, with_line_ends};
-use yoke_project::Fingerprint;
+use yoke_workspace::Fingerprint;
 
 /// Larger files are not changed.
 const LARGEST: usize = 10_000_000;

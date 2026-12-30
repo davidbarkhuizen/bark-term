@@ -12,8 +12,8 @@ use std::thread;
 use notify::event::ModifyKind;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use yoke_core::{Format, Query, Rope};
-use yoke_project::tree::{self, Entry};
-use yoke_project::{
+use yoke_workspace::tree::{self, Entry};
+use yoke_workspace::{
     Copy, Details, Fingerprint, LoadError, Loaded, Replace, Report, SaveError, Store, replace_files,
 };
 
@@ -96,7 +96,7 @@ pub struct Change {
     pub in_use: Settings,
 }
 
-/// Changes made in the project tree.
+/// Changes made in the workspace tree.
 #[derive(Clone, Debug)]
 pub enum TreeJob {
     CreateFile(PathBuf),
@@ -220,7 +220,7 @@ pub fn start_disk(
 
 /// Reads a file, and finds how it is laid out.
 pub fn load(path: &Path) -> Result<(Loaded, Format), LoadError> {
-    let loaded = yoke_project::load(path)?;
+    let loaded = yoke_workspace::load(path)?;
     let format = Format::of(&loaded.text);
     Ok((loaded, format))
 }
@@ -234,7 +234,7 @@ fn work(job: Job, store: Option<&Store>) -> Option<Done> {
             accept_binary,
             template,
         } => {
-            let (path, result) = match yoke_project::resolve(&path) {
+            let (path, result) = match yoke_workspace::resolve(&path) {
                 Ok(real) if open.contains(&real) => (real, Opened::Already),
                 Ok(real) => {
                     let result = open_file(&real, accept_binary, template, store);
@@ -350,7 +350,7 @@ fn open_file(
     if path.is_dir() {
         return Opened::Folder;
     }
-    let mut loaded = match yoke_project::load(path) {
+    let mut loaded = match yoke_workspace::load(path) {
         Ok(loaded) => loaded,
         Err(error) => return Opened::Failed(error.to_string()),
     };
@@ -381,7 +381,7 @@ fn run_save(mut save: Save, store: Option<&Store>) -> Done {
     let save_as = save.others.is_some();
     let result = (|| {
         if let Some(others) = &save.others {
-            save.path = yoke_project::resolve(&save.path)?;
+            save.path = yoke_workspace::resolve(&save.path)?;
             if others.contains(&save.path) {
                 return Err(io::Error::other("already open in another tab").into());
             }
@@ -391,7 +391,7 @@ fn run_save(mut save: Save, store: Option<&Store>) -> Done {
                 save.expected = *print;
             }
         }
-        let saved = yoke_project::save(&save.path, &save.text, save.bom, &save.expected, store)?;
+        let saved = yoke_workspace::save(&save.path, &save.text, save.bom, &save.expected, store)?;
         Ok(saved.print)
     })();
     Done::Saved {

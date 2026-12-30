@@ -1,4 +1,4 @@
-//! The project's folders, shown beside the text.
+//! The workspace's folders, shown beside the text.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -6,9 +6,9 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use yoke_core::Motion;
-use yoke_project::tree::{Entry, Kind, real};
 use yoke_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use yoke_tui::{Field, printable};
+use yoke_workspace::tree::{Entry, Kind, real};
 
 use super::{App, Focus, SAVING, WHEEL, expand, shown, shown_folder};
 use crate::command::{Command, Movement};
@@ -77,7 +77,7 @@ impl Tree {
         }
     }
 
-    /// A path as it is in the project.
+    /// A path as it is in the workspace.
     fn relative(&self, path: &Path) -> String {
         match path.strip_prefix(&self.root) {
             Ok(rest) => printable(&rest.to_string_lossy()),
@@ -204,26 +204,26 @@ impl App {
         self.send(Job::List(root));
     }
 
-    /// The project's folder. If there is none, says so.
-    pub(super) fn need_project(&mut self) -> Option<PathBuf> {
+    /// The workspace's folder. If there is none, says so.
+    pub(super) fn need_workspace(&mut self) -> Option<PathBuf> {
         if self.tree.is_none() {
             let open = Command::Open.title();
-            self.notice = format!("no project: open a folder with {open}");
+            self.notice = format!("no workspace: open a folder with {open}");
         }
         Some(self.tree.as_ref()?.root.clone())
     }
 
     /// What a command in the tree is for. If there is nothing, says so.
     fn need_target(&mut self, target: Option<(PathBuf, Kind)>) -> Option<(PathBuf, Kind)> {
-        self.need_project()?;
+        self.need_workspace()?;
         if target.is_none() {
-            self.notice = "nothing is chosen in the project tree".into();
+            self.notice = "nothing is chosen in the workspace tree".into();
         }
         target
     }
 
     pub(super) fn toggle_tree(&mut self) {
-        if self.need_project().is_none() {
+        if self.need_workspace().is_none() {
             return;
         }
         let Some(tree) = &mut self.tree else { return };
@@ -380,7 +380,7 @@ impl App {
     // ---- context menu ----
 
     /// Opens a menu for the item at this place in the tree, or for the
-    /// project folder if there is none.
+    /// workspace folder if there is none.
     pub(super) fn open_menu(&mut self, x: u16, y: u16) {
         let Some(tree) = &mut self.tree else { return };
         let row = tree.top + usize::from(y.saturating_sub(self.places.tree.y));
@@ -429,7 +429,7 @@ impl App {
         }
     }
 
-    /// Copies the whole path, or the part after the project folder.
+    /// Copies the whole path, or the part after the workspace folder.
     pub(super) fn copy_path(&mut self, command: Command, target: Option<(PathBuf, Kind)>) {
         let Some((path, _)) = self.need_target(target) else {
             return;
@@ -621,7 +621,7 @@ impl App {
             (Ok(real), Ok(rest)) if real_root.is_ok_and(|root| root.join(rest) != real) => {
                 shown(&real)
             }
-            (_, Ok(rest)) if rest.as_os_str().is_empty() => "the project folder".into(),
+            (_, Ok(rest)) if rest.as_os_str().is_empty() => "the workspace folder".into(),
             _ => tree.relative(folder),
         }
     }
@@ -668,8 +668,8 @@ impl App {
         self.prompt = Some(Prompt::Move(from, PathField::new(&label, &folder)));
     }
 
-    /// A typed path, which may start at the project folder.
-    pub(super) fn in_project(&self, typed: &str) -> PathBuf {
+    /// A typed path, which may start at the workspace folder.
+    pub(super) fn in_workspace(&self, typed: &str) -> PathBuf {
         let path = expand(typed);
         match &self.tree {
             Some(tree) => tree.root.join(path),
@@ -683,14 +683,14 @@ impl App {
             self.notice = "not moved: type a folder".into();
             return;
         }
-        let path = self.in_project(typed);
+        let path = self.in_workspace(typed);
         let real = path.canonicalize().ok().filter(|path| path.is_dir());
         let (Some(real), Ok(root)) = (real, tree.root.canonicalize()) else {
             self.notice = format!("there is no folder {}", shown(&path));
             return;
         };
         if !real.starts_with(&root) {
-            self.notice = format!("{} is not in the project", shown(&real));
+            self.notice = format!("{} is not in the workspace", shown(&real));
             return;
         }
         // Keep to the path in the tree, which may go through a link.
@@ -712,7 +712,7 @@ impl App {
     }
 
     pub(super) fn ask_tree_name(&mut self, command: Command, target: Option<(PathBuf, Kind)>) {
-        let Some(root) = self.need_project() else {
+        let Some(root) = self.need_workspace() else {
             return;
         };
         let (naming, label, text) = if command == Command::TreeRename {

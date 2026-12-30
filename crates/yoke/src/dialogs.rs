@@ -18,12 +18,13 @@ use yoke_llm::{Call, Kind, Usage};
 
 use crate::disk::Id;
 use crate::llm::{self, Tools};
-use crate::tools::{Allowed, Boxes, Outcome, external, is_edit};
+use crate::tools::{Boxes, Outcome, external, is_edit};
 
 const EXTENSION: &str = "jsonl";
 
-/// Raised when an older yoke could not read the files.
-const VERSION: u64 = 2;
+/// Raised when an older yoke could not read the files, or this one could not
+/// read older files. Only this one is read.
+const VERSION: u64 = 3;
 
 /// Text from a file, as it was when it was attached.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -235,17 +236,9 @@ impl Exchange {
             kind: llm::kind(line["server"].as_str()?)?,
             model: line["model"].as_str()?.to_owned(),
             think: line["think"].as_str().map(str::to_owned),
-            tools: match &line["tools"] {
-                // From before there were any.
-                Value::Null => Tools::Off,
-                name => Tools::parse(name.as_str()?)?,
-            },
+            tools: Tools::parse(line["tools"].as_str()?)?,
             edits: line["edits"].as_bool().unwrap_or(false),
-            boxes: match &line["boxes"] {
-                // From before there were any.
-                Value::Null => Allowed::project(false).boxes,
-                boxes => Boxes::from_json(boxes),
-            },
+            boxes: Boxes::from_json(&line["boxes"]),
             system: line["system"].as_str().unwrap_or("").to_owned(),
             steps: Vec::new(),
             thinking: String::new(),
@@ -279,7 +272,7 @@ pub struct Entry {
     pub file: PathBuf,
     /// The first question.
     pub question: String,
-    pub project: PathBuf,
+    pub workspace: PathBuf,
     pub used: SystemTime,
 }
 
@@ -287,7 +280,7 @@ pub enum Job {
     /// Adds a line, and creates the file for the first one.
     Add {
         id: Id,
-        project: PathBuf,
+        workspace: PathBuf,
         line: String,
     },
     Close(Id),
@@ -330,11 +323,15 @@ pub fn start(folder: PathBuf, respond: impl Fn(Done) + Send + 'static) -> Sender
         let mut open: HashMap<Id, Option<Log>> = HashMap::new();
         for job in jobs {
             match job {
-                Job::Add { id, project, line } => {
+                Job::Add {
+                    id,
+                    workspace,
+                    line,
+                } => {
                     let log = match open.remove(&id) {
                         Some(None) => Ok(None),
                         Some(log) => Ok(log),
-                        None => Log::create(&folder, &project).map(Some),
+                        None => Log::create(&folder, &workspace).map(Some),
                     };
                     let log = log.and_then(|mut log| {
                         if let Some(log) = &mut log {
@@ -408,7 +405,7 @@ struct Log {
 }
 
 impl Log {
-    fn create(folder: &Path, project: &Path) -> io::Result<Self> {
+    fn create(folder: &Path, workspace: &Path) -> io::Result<Self> {
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -436,7 +433,7 @@ impl Log {
             let first = json!({
                 "yoke_dialog": VERSION,
                 "time": time(SystemTime::now()),
-                "project": project.to_string_lossy(),
+                "workspace": workspace.to_string_lossy(),
             });
             log.add(&format!("{first}\n"))?;
             return Ok(log);
@@ -479,7 +476,10 @@ fn parse(bytes: &[u8]) -> Result<Vec<Exchange>, String> {
         let line: Value = serde_json::from_slice(line).map_err(|_| bad())?;
         if !started {
             match line["yoke_dialog"].as_u64() {
-                Some(1..=VERSION) => started = true,
+                Some(VERSION) => started = true,
+                Some(..VERSION) => {
+                    return Err("this dialog is from yoke 0.1, and only that can open it".into());
+                }
                 Some(_) => return Err("this dialog is from a newer yoke".into()),
                 None => return Err(bad()),
             }
@@ -528,7 +528,7 @@ fn list(folder: &Path) -> Vec<Entry> {
         Some(Entry {
             file: path,
             question: second["text"].as_str()?.to_owned(),
-            project: first["project"].as_str()?.into(),
+            workspace: first["workspace"].as_str()?.into(),
             used,
         })
     };
@@ -618,8 +618,14 @@ mod tests {
             let steps = exchange.steps.iter().map(Step::line);
             let lines = [exchange.question_line()].into_iter().chain(steps);
             for line in lines.chain([exchange.reply_line()]) {
-                let project = "/p".into();
-                self.0.send(Job::Add { id, project, line }).unwrap();
+                let workspace = "/p".into();
+                self.0
+                    .send(Job::Add {
+                        id,
+                        workspace,
+                        line,
+                    })
+                    .unwrap();
             }
             self.finish();
         }
@@ -665,7 +671,7 @@ mod tests {
             panic!();
         };
         let entry = entries.iter().find(|e| e.question == one.question).unwrap();
-        assert_eq!(entry.project, Path::new("/p"));
+        assert_eq!(entry.workspace, Path::new("/p"));
         let file = &entry.file;
 
         // It is open in one, and so not in another.
@@ -747,12 +753,6 @@ mod tests {
         assert_eq!(cut.steps, one.steps[..1]);
         assert_eq!(cut.end, Some(End::Failed("no reply was kept".into())));
         keeper.0.send(Job::Close(3)).unwrap();
-
-        // From before there were tools.
-        let old = "{\"yoke_dialog\":1}\n{\"from\":\"user\",\"text\":\"a\",\
-            \"server\":\"ollama\",\"model\":\"small\"}\n";
-        fs::write(&file, old).unwrap();
-        assert_eq!(keeper.open(4, &file).unwrap()[0].tools, Tools::Off);
     }
 
     #[test]
@@ -786,7 +786,7 @@ mod tests {
             step.asked_line(1),
         ];
         assert!(start[1].contains(r#""question":"one""#) && start[1].contains("brave.ai"));
-        let head = "{\"yoke_dialog\":2,\"project\":\"/p\"}\n".to_owned() + &start.concat();
+        let head = "{\"yoke_dialog\":3,\"workspace\":\"/p\"}\n".to_owned() + &start.concat();
         let file = place.path().join("a.jsonl");
         let read = |id, more: &str| {
             fs::write(&file, head.clone() + more).unwrap();
@@ -818,11 +818,12 @@ mod tests {
         for (text, expected) in [
             ("", "nothing"),
             ("{}\n", "line 1"),
-            ("{\"yoke_dialog\":1}\n", "nothing"),
-            ("{\"yoke_dialog\":1}\nx\n", "line 2"),
-            ("{\"yoke_dialog\":1}\n{\"from\":\"model\"}\n", "line 2"),
-            ("{\"yoke_dialog\":2}\n{\"from\":\"step\"}\n", "line 2"),
-            ("{\"yoke_dialog\":3}\n", "newer"),
+            ("{\"yoke_dialog\":2,\"project\":\"/p\"}\n", "from yoke 0.1"),
+            ("{\"yoke_dialog\":3}\n", "nothing"),
+            ("{\"yoke_dialog\":3}\nx\n", "line 2"),
+            ("{\"yoke_dialog\":3}\n{\"from\":\"model\"}\n", "line 2"),
+            ("{\"yoke_dialog\":3}\n{\"from\":\"step\"}\n", "line 2"),
+            ("{\"yoke_dialog\":4}\n", "newer"),
         ] {
             fs::write(&file, text).unwrap();
             let error = keeper.open(1, &file).unwrap_err();

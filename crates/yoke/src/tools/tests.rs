@@ -11,7 +11,7 @@ impl Place {
     /// A Git repository with these files, in a folder with others.
     fn new(files: &[(&str, &[u8])]) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        fs::create_dir_all(folder.path().join("project/.git")).unwrap();
+        fs::create_dir_all(folder.path().join("workspace/.git")).unwrap();
         let place = Self {
             folder,
             open: Vec::new(),
@@ -25,7 +25,7 @@ impl Place {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.folder.path().join("project").join(name)
+        self.folder.path().join("workspace").join(name)
     }
 
     fn call(&self, name: &str, arguments: &str) -> Outcome {
@@ -41,17 +41,17 @@ impl Place {
                 version: 1,
                 lossy: false,
             };
-            (path.join("project").join(name), text)
+            (path.join("workspace").join(name), text)
         });
         let private = [self.path("private")];
-        let project = Project::new(&self.path(""), &private, open.collect()).unwrap();
+        let workspace = Workspace::new(&self.path(""), &private, open.collect()).unwrap();
         let call = |(name, arguments): &(&str, &str)| Call {
             id: "x".into(),
             name: (*name).into(),
             arguments: (*arguments).into(),
         };
         let calls: Vec<_> = calls.iter().map(call).collect();
-        project
+        workspace
             .with_edits(vec![
                 self.path("unsaved").canonicalize().unwrap_or_default(),
             ])
@@ -255,11 +255,11 @@ fn nothing_private_is_reached() {
         // The same as for a file that does not exist.
         assert_eq!(
             place.bad("read_file", &format!(r#"{{"path":"{path}"}}"#)),
-            format!("error: there is no file {path} in the project")
+            format!("error: there is no file {path} in the workspace")
         );
     }
     for folder in ["target", ".git", "private", "..", "up", "/", "nowhere"] {
-        let expected = format!("error: there are no files in {folder} in the project");
+        let expected = format!("error: there are no files in {folder} in the workspace");
         let folder = format!(r#""folder":"{folder}""#);
         assert_eq!(place.bad("list_files", &format!("{{{folder}}}")), expected);
         let search = format!(r#"{{"pattern":"secret",{folder}}}"#);
@@ -267,7 +267,7 @@ fn nothing_private_is_reached() {
     }
     // Only the user gets the reason.
     let outcome = place.call("read_file", r#"{"path":"link"}"#);
-    assert_eq!(outcome.why.as_deref(), Some("outside the project"));
+    assert_eq!(outcome.why.as_deref(), Some("outside the workspace"));
 }
 
 #[test]
@@ -347,7 +347,7 @@ fn calls_have_short_labels() {
 
 #[test]
 fn the_model_is_told_the_real_limits() {
-    let tools = Allowed::project(true).tools();
+    let tools = Allowed::workspace(true).tools();
     let told = |name| {
         let tool = tools.iter().find(|tool| tool.name == name).unwrap();
         tool.description.clone()
@@ -575,7 +575,7 @@ fn what_is_private_or_read_only_is_not_changed() {
         let outcome = run(path);
         assert_eq!(
             outcome.result,
-            format!("error: there is no file {path} in the project")
+            format!("error: there is no file {path} in the workspace")
         );
         assert!(outcome.why.is_some());
     }
@@ -592,7 +592,7 @@ fn what_is_private_or_read_only_is_not_changed() {
 #[test]
 fn edits_are_only_offered_if_they_are_allowed() {
     let names = |edits| {
-        Allowed::project(edits)
+        Allowed::workspace(edits)
             .tools()
             .iter()
             .map(|tool| tool.name)
@@ -601,13 +601,13 @@ fn edits_are_only_offered_if_they_are_allowed() {
     assert_eq!(names(false), ["list_files", "read_file", "search_files"]);
     assert_eq!(names(true)[3..], ["edit_file"]);
     let place = Place::new(&[("a", b"a")]);
-    let project = Project::new(&place.path(""), &[], HashMap::new()).unwrap();
+    let workspace = Workspace::new(&place.path(""), &[], HashMap::new()).unwrap();
     let call = Call {
         id: String::new(),
         name: "edit_file".into(),
         arguments: edit("a", "a", "b"),
     };
-    let outcome = project.run(&[call], &AtomicBool::new(false)).remove(0);
+    let outcome = workspace.run(&[call], &AtomicBool::new(false)).remove(0);
     assert!(outcome.result.contains("no tool named edit_file"));
 }
 
@@ -623,7 +623,7 @@ fn names(allowed: &Allowed) -> Vec<&'static str> {
     allowed.tools().iter().map(|tool| tool.name).collect()
 }
 
-/// Without a project.
+/// Without a workspace.
 fn step(allowed: &mut Allowed, calls: &[Call]) -> Vec<String> {
     let outcomes = run(None, allowed, calls, &AtomicBool::new(false));
     outcomes.into_iter().map(|o| o.result).collect()
@@ -634,7 +634,7 @@ const TIME: &str = r#"{"name":"time"}"#;
 
 #[test]
 fn a_box_on_offer_is_opened_by_the_model() {
-    let mut allowed = Allowed::project(false);
+    let mut allowed = Allowed::workspace(false);
     allowed.set(Toolbox::Time, State::Offer);
     let before = allowed.tools();
     let opener = before.last().unwrap();
@@ -663,7 +663,7 @@ fn a_box_on_offer_is_opened_by_the_model() {
 
 #[test]
 fn a_box_that_is_off_is_not_given_away() {
-    let mut allowed = Allowed::project(false);
+    let mut allowed = Allowed::workspace(false);
     assert_eq!(names(&allowed), ["list_files", "read_file", "search_files"]);
     let results = step(
         &mut allowed,
@@ -685,14 +685,14 @@ fn a_box_that_is_off_is_not_given_away() {
     let results = step(
         &mut allowed,
         &[
-            call("open_toolbox", r#"{"name":"project"}"#),
+            call("open_toolbox", r#"{"name":"workspace"}"#),
             call("open_toolbox", "{}"),
         ],
     );
     assert_eq!(
         results,
         [
-            "error: no toolbox named project; on offer: time",
+            "error: no toolbox named workspace; on offer: time",
             "error: name is missing"
         ]
     );
@@ -797,4 +797,21 @@ fn a_file_with_unsaved_text_from_earlier_is_not_changed() {
     let outcome = place.call("edit_file", &edit("unsaved", "a", "b"));
     assert_eq!(outcome.result, "error: unsaved cannot be changed");
     assert!(outcome.why.unwrap().contains("open it first"));
+}
+
+#[test]
+fn nothing_that_a_model_or_user_reads_says_project() {
+    let mut texts: Vec<String> = boxes::every()
+        .iter()
+        .map(|tool| format!("{} {} {}", tool.name, tool.description, tool.parameters))
+        .collect();
+    texts.extend(
+        crate::command::COMMANDS
+            .iter()
+            .map(|c| format!("{} {}", c.name, c.title)),
+    );
+    texts.push(crate::llm::TEMPLATE.into());
+    for text in texts {
+        assert!(!text.to_lowercase().contains("project"), "{text}");
+    }
 }

@@ -1,6 +1,6 @@
 # yoke
 
-A lightweight, fast, LLM-integrated work environment for the Linux terminal, written in Rust. Edit, search and preview the files of a project, and work on them together with a language model: on your own machine or network with Ollama, or with DeepSeek. Editing works as on the desktop: type to insert, `Shift` and the arrows to select, `Ctrl+S` to save.
+A lightweight, fast, LLM-integrated work environment for the Linux terminal, written in Rust. Edit, search and preview the files of a workspace, and work on them together with a language model: on your own machine or network with Ollama, or with DeepSeek. Editing works as on the desktop: type to insert, `Shift` and the arrows to select, `Ctrl+S` to save.
 
 ## Quick install
 
@@ -44,12 +44,12 @@ Then run `yoke --version`. If the command is not found, add `~/.cargo/bin` (or `
 
 ## Use
 
-Status: every feature in the [specification](docs/spec-v0.1.md) works, and so do [dialogs with language models](docs/archive/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026, and on the same day 0.1.1, with small fixes, 0.1.2, with scroll bars and a movable edge for the preview, 0.1.3, with a movable edge for the project tree, 0.1.4, without the keys that moved these edges, 0.1.5, which can copy to browsers on GNOME, 0.1.6, with toolboxes for language models, 0.1.7, in which they can query another model, 0.1.8, which shows its version in the top left, and 0.1.9, which tells a model its name. [The checks](docs/checks.md) say what was tested, and how.
+Status: every feature in the [specification](docs/spec-v0.1.md) works, and so do [dialogs with language models](docs/archive/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026, and on the same day 0.1.1, with small fixes, 0.1.2, with scroll bars and a movable edge for the preview, 0.1.3, with a movable edge for the workspace tree, 0.1.4, without the keys that moved these edges, 0.1.5, which can copy to browsers on GNOME, 0.1.6, with toolboxes for language models, 0.1.7, in which they can query another model, 0.1.8, which shows its version in the top left, and 0.1.9, which tells a model its name. [The checks](docs/checks.md) say what was tested, and how.
 
 ```
 yoke                # start with an empty file
 yoke FILE...        # edit one or more files
-yoke FOLDER         # open a project
+yoke FOLDER         # open a workspace
 ```
 
 A file that does not exist is created when you save. Put `--` before a name that starts with a dash. `yoke --help` lists the other options.
@@ -75,8 +75,8 @@ It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux,
 | `Ctrl+G` | Go to a line, or `line:column` |
 | `Ctrl+F`, `Ctrl+R` | Find, replace in this file. `F3` and `F2` go to the next and previous match, and `Alt+A` replaces all |
 | `Alt+C`, `Alt+W`, `Alt+X` | Find with matching case, whole words, or a regular expression |
-| `Alt+F`, `Alt+R` | Find, replace in the whole project |
-| `F6` | Show or hide the project tree |
+| `Alt+F`, `Alt+R` | Find, replace in the whole workspace |
+| `F6` | Show or hide the workspace tree |
 | `F8` | Show or hide the Markdown preview |
 | `F9` | Move between the text, the tree, the preview or the messages of a dialog, and the search results |
 | `F4` | New dialog with a language model |
@@ -85,13 +85,15 @@ Holding `Shift` while using the mouse gives you the terminal's own selection.
 
 Right-click in the text for a menu with Cut, Copy, Paste and Select All, as far as they apply. Over SSH, yoke cannot see the clipboard of your own computer: use `Shift` and a right-click for the terminal's menu.
 
-## Projects
+## Workspaces
 
-In the tree, `Enter` opens a file or folder and `Delete` moves it to the trash. Drag a file or folder to another folder to move it; yoke asks first, as a move cannot be undone. Right-click for a menu to create, rename, move or delete, or to copy the path, either in full or from the project folder on. The same actions are in the palette, under **Project Tree**.
+A workspace is a folder that you open, with everything in it. It needs no file of its own, and no Git. If it is in a Git repository, search and the tools for models leave out what Git ignores.
 
-Drag the line on the right of the tree to make it wider or narrower; it gets thicker where you can. **Project Tree: Usual Width** in the palette puts it back. If less than 80 columns are left, the preview is no longer beside the text until you make the tree narrower.
+In the tree, `Enter` opens a file or folder and `Delete` moves it to the trash. Drag a file or folder to another folder to move it; yoke asks first, as a move cannot be undone. Right-click for a menu to create, rename, move or delete, or to copy the path, either in full or from the workspace folder on. The same actions are in the palette, under **Workspace Tree**.
 
-Project search covers the files that Git would track, and uses the unsaved text of open files. When replacing, every change is shown first; `Space` leaves out a match or a file. Files that are open are changed but not saved, so you can undo. Other files are saved at once and cannot be undone.
+Drag the line on the right of the tree to make it wider or narrower; it gets thicker where you can. **Workspace Tree: Usual Width** in the palette puts it back. If less than 80 columns are left, the preview is no longer beside the text until you make the tree narrower.
+
+Workspace search covers the files that Git would track, and uses the unsaved text of open files. When replacing, every change is shown first; `Space` leaves out a match or a file. Files that are open are changed but not saved, so you can undo. Other files are saved at once and cannot be undone.
 
 ## Markdown preview
 
@@ -115,7 +117,7 @@ What the model thought before a reply is folded into one row, such as `▸ think
 
 Drag the bar on the right of the messages to scroll them. At the end, they follow a reply as it arrives.
 
-**Tools** let the model list, read and search the files of the open project, and look at the clock. They are off until you turn them on, with **Change LLM Tools** for one dialog or in the settings:
+**Tools** let the model list, read and search the files of the open workspace, and look at the clock. They are off until you turn them on, with **Change LLM Tools** for one dialog or in the settings:
 
 | | |
 |---|---|
@@ -123,7 +125,7 @@ Drag the bar on the right of the messages to scroll them. At the end, they follo
 | `ask` | yoke shows what the model's tools found, and sends it if you agree: `s` sends, `a` sends and stops asking in this dialog, `r` refuses. `Esc` closes the question, so that you can look at the results first; `Enter` in the box asks again |
 | `on` | What they find is sent at once |
 
-Each call is a row that shows, when you open it, exactly what the model got. Tools do not reach files that Git ignores, files outside the project, or yoke's own settings and dialogs. In a folder without Git nothing is ignored, and yoke says so. They do not know which files are secret: one that Git tracks can be sent. The model stops after 20 steps. In a dialog that used tools, a web link shows its address and asks before it opens.
+Each call is a row that shows, when you open it, exactly what the model got. Tools do not reach files that Git ignores, files outside the workspace, or yoke's own settings and dialogs. In a folder without Git nothing is ignored, and yoke says so. They do not know which files are secret: one that Git tracks can be sent. The model stops after 20 steps. In a dialog that used tools, a web link shows its address and asks before it opens.
 
 **Allow or Stop LLM Edits** lets the model also propose changes to those files, if tools are on. It does so for one dialog, and is off at first. You see each change in full, and nothing happens until you agree: `c` makes all changes of the step, `r` refuses them, and `Esc` lets you look first. There is no way to agree in advance.
 
@@ -135,13 +137,13 @@ Tools come in toolboxes. If tools are on or set to `ask`, each box is `off`, on 
 
 | | | At first |
 |---|---|---|
-| `project` | List, read and search files, and propose changes | `open`, if a project is |
+| `workspace` | List, read and search files, and propose changes | `open`, if a workspace is |
 | `time` | The date and time, and sums with dates | `offer` |
 | `external-llm` | Ask another model, brave.ai, which can search the web | `off` |
 
-`[toolboxes]` in the settings changes that, in general or for single projects. A dialog keeps the boxes that it began with, and those that the model opened. The top row names the open ones besides `project`. What `time` finds is sent without a question, as nothing of yours is in it.
+`[toolboxes]` in the settings changes that, in general or for single workspaces. A dialog keeps the boxes that it began with, and those that the model opened. The top row names the open ones besides `workspace`. What `time` finds is sent without a question, as nothing of yours is in it.
 
-**`external-llm` sends something to a third party.** So yoke shows you each question whole and asks, also with tools `on`: `w` sends it, `r` refuses, `Esc` lets you look first. Read it before you agree, as a file that the model has read can mislead it into putting something private there. yoke marks long strings without a space, which can be keys. The box is best left off in projects with secrets. While it is open, the top row says `external-llm: brave.ai`. What was sent is kept in the dialog, and the answer goes to the model without another question.
+**`external-llm` sends something to a third party.** So yoke shows you each question whole and asks, also with tools `on`: `w` sends it, `r` refuses, `Esc` lets you look first. Read it before you agree, as a file that the model has read can mislead it into putting something private there. yoke marks long strings without a space, which can be keys. The box is best left off in workspaces with secrets. While it is open, the top row says `external-llm: brave.ai`. What was sent is kept in the dialog, and the answer goes to the model without another question.
 
 It needs [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy), which you start yourself, on the same machine:
 
@@ -155,9 +157,20 @@ address = "http://127.0.0.1:8081"   # this is the default
 
 ### What the model is told
 
-Each dialog begins with one line, with the name of its model: "You are an LLM, qwen3.6:35b-a3b, working with a user in Yoke, an LLM-integrated work environment." The name follows if you change the model. Under `[prompt]` in the settings, you can add instructions of your own, for every dialog or for single projects. **Show LLM System Prompt** in the palette opens all of it in a tab, as it is sent.
+Each dialog begins with one line, with the name of its model: "You are an LLM, qwen3.6:35b-a3b, working with a user in Yoke, an LLM-integrated work environment." The name follows if you change the model. Under `[prompt]` in the settings, you can add instructions of your own, for every dialog or for single workspaces. **Show LLM System Prompt** in the palette opens all of it in a tab, as it is sent.
 
-An older yoke refuses an `llm.toml` with these settings.
+### From 0.1 to 0.2
+
+What was called a project is now a workspace. The old names are not read any more:
+
+| | 0.1 | 0.2 |
+|---|---|---|
+| `llm.toml`, under `[toolboxes]` | `project = …` | `workspace = …` |
+| `llm.toml` | `[[toolboxes.projects]]`, `[[prompt.projects]]` | `[[toolboxes.workspaces]]`, `[[prompt.workspaces]]` |
+| Commands in the settings for keys | `find-in-project`, `replace-in-project` | `find-in-workspace`, `replace-in-workspace` |
+| `--boxes`, `--offer` | `project` | `workspace` |
+
+yoke names an old setting that it finds, and does not change your files. Dialogs from 0.1 are not listed, and only yoke 0.1 can open them. They stay on disk until you delete them, also with **Clear LLM Dialog Logs**.
 
 ### Copying, and dialogs from before
 
@@ -165,7 +178,7 @@ To copy a part of the messages, drag over it and press `Ctrl+C`, or right-click 
 
 **Copy Reply** copies the last reply as Markdown, and **Open Reply in a Tab** opens it as text, exactly as it came. In what you copy from a dialog, control characters are replaced by the symbols that you see, as they could do harm in a terminal.
 
-Dialogs are kept as you go, in `~/.local/state/yoke/dialogs/`, readable only by you. They include what tools read from your files. **Open LLM Dialog** in the palette lists them, those of the current project first. A dialog goes on with the server and model that it had, but tools that were `on` ask again. **Clear LLM Dialog Logs** deletes them all, after asking, except those that are open.
+Dialogs are kept as you go, in `~/.local/state/yoke/dialogs/`, readable only by you. They include what tools read from your files. **Open LLM Dialog** in the palette lists them, those of the current workspace first. A dialog goes on with the server and model that it had, but tools that were `on` ask again. **Clear LLM Dialog Logs** deletes them all, after asking, except those that are open.
 
 The top row also shows how much of the model's context the dialog fills, and says when it is nearly full. **Change LLM Server**, **Change LLM Model** and **Change LLM Thinking** in the palette are for the dialog in front. The new server gets the whole dialog with the next message.
 
@@ -256,7 +269,7 @@ To paste from your desktop, use the terminal's own paste command.
 
 ## More
 
-- [Specification](docs/spec-v0.1.md), with details of [the project pane](docs/archive/spec-project-pane.md), [the menu in the text](docs/archive/spec-editor-menu.md), [settings and themes](docs/archive/spec-settings.md), and [line ends and copying](docs/archive/spec-clipboard.md)
+- [Specification](docs/spec-v0.1.md), with details of [the workspace pane](docs/archive/spec-project-pane.md), [the menu in the text](docs/archive/spec-editor-menu.md), [settings and themes](docs/archive/spec-settings.md), and [line ends and copying](docs/archive/spec-clipboard.md)
 - [Specification of dialogs with language models](docs/archive/spec-llm-dialog.md)
 - [Making local language models faster](docs/llm-optimizations.md)
 - [Checks and their results](docs/checks.md)
@@ -270,7 +283,7 @@ The code is a Cargo workspace, with these folders in `crates/`. The package in `
 |---|---|
 | `yoke` | The program: tabs, commands, prompts, settings and dialogs |
 | `yoke-core` | The text buffer, with cursors, undo and searching |
-| `yoke-project` | Loading and saving files, recovery copies, the project tree and project search |
+| `yoke-workspace` | Loading and saving files, recovery copies, the workspace tree and workspace search |
 | `yoke-syntax` | Syntax highlighting and reading Markdown |
 | `yoke-tui` | The terminal: input, drawing, themes and the clipboard |
 | `yoke-llm` | Talking to Ollama and DeepSeek |

@@ -1,4 +1,4 @@
-//! Listing and changing a project's folders.
+//! Listing and changing a workspace's folders.
 
 use std::ffi::OsString;
 use std::fs::{self, File};
