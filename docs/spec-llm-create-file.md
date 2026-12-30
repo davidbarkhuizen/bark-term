@@ -197,6 +197,8 @@ If the exchange is stopped or fails afterwards, the file stays and the exchange 
 
 **When the user agrees,** it goes as in section 7, together with everything else in the step. The text is replaced in the file's tab as one undo step, and saved. The tab opens behind, as for a change. `Ctrl+Z` brings the old text back while the tab is open, and the user has to save it again. After that, only Git can, if the file was committed.
 
+**yoke keeps no versions of its own.** Whoever wants to go back to an earlier text should use a Git repository as the workspace, and commit before letting a model work. yoke recommends that, and the README says so. It is not required.
+
 **In yolo mode** it is replaced and saved without a question. A file with unsaved text of the user is replaced in the tab, but not saved, as for a change.
 
 **In one step,** an `edit_file` after a `replace_file` for the same file builds on it, and is saved with it. A `replace_file` after an `edit_file` for the same file fails, as the model has not read what came of the change.
@@ -248,7 +250,7 @@ After the [change to *workspace*](spec-workspace.md) and [the one place for appr
 | 2 | `create_file` in `tools.rs`, and in `--ask` | Section 11 is done, and its results are in [checks.md](checks.md). The editor does not offer the tool yet |
 | 3 | The row, the question, the tab, and saving with folders | TOOL-45 to TOOL-51, with both servers |
 | 4 | `replace_file`, in `--ask` first and then in the editor | TOOL-52 to TOOL-55, with both servers, and section 11 is done for it |
-| 5 | README, which says today that nothing can be created, the specification and the checks | [checks.md](checks.md) has a row for each requirement |
+| 5 | README, which says today that nothing can be created, and is to recommend a Git repository as the workspace, the specification and the checks | [checks.md](checks.md) has a row for each requirement |
 
 ## 14. Decisions
 
@@ -264,3 +266,4 @@ All decided by the owner on 30 December 2026.
 | 6 | Does the tab of a new file come to the front? | **Yes.** Not in yolo mode, where the user has not just agreed and may be typing |
 | 7 | A tool to replace a whole file? | **Yes,** `replace_file`, in addition to the other two |
 | 8 | Is a replacement saved at once? | **Yes,** when the user has agreed, and without a question in yolo mode |
+| 9 | Does yoke keep earlier versions of files? | **No.** For that, a Git repository as the workspace is recommended |

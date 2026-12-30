@@ -64,7 +64,7 @@ What has nothing of the user's in it, such as the time, is not decided, as today
 - At most 20 steps for a question, and `Esc` stops at once
 - Each action is shown in the dialog, with all of its text
 
-**What the user takes on.** A file that the model reads can mislead it. Without questions, it can then send text from the workspace to brave.ai, or change a build script that runs later, and nobody has looked. Git's rules are then the only protection for secrets, and only for files that Git ignores. In a workspace without Git, nothing is ignored. yoke says this once, when the mode is turned on, in one line and without asking.
+**What the user takes on.** A file that the model reads can mislead it. Without questions, it can then send text from the workspace to brave.ai, or change a build script that runs later, and nobody has looked. Git's rules are then the only protection for secrets, and only for files that Git ignores. In a workspace without Git, nothing is ignored, and nothing brings back an earlier text once the tab is closed. **A Git repository as the workspace is recommended,** with everything committed before the mode is turned on. yoke says this once, when the mode is turned on, in one line and without asking.
 
 ## 5. The classifier
 
