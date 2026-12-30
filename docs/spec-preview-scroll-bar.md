@@ -41,7 +41,7 @@ KEY-3 applies: section 7 lists the keys. MD-8 goes beyond the request, for the r
 - **Focus.** The handle looks the same with and without it. The edge shows the focus already, and in place of the text the preview always has it.
 - **Smallest width.** A pane of 2 columns or more has the bar. A pane of 1 column has none, and its rows keep the column. Beside the text the pane has at least 18 columns after its edge (20 with it), so the rows have at least 17.
 
-The column must be written with blanks before the handle. The text is drawn first even when the preview takes its place [V, `draw.rs` 145–155], so something may be there.
+The column gets the background of the theme. The text is not drawn when the preview takes its place, as its styles would show through.
 
 ## 4. The handle
 
