@@ -4,9 +4,18 @@ A lightweight, fast text editor for the Linux terminal, written in Rust. It work
 
 ## Quick install
 
-yoke runs on Linux only. There is no release to download yet, so build it, or copy it from a machine that has it.
+yoke runs on Linux only. Download it, build it, or copy it from a machine that has it.
 
-**From GitHub.** This needs [Rust](https://rustup.rs) 1.96 or newer, git and a C compiler (`build-essential` on Debian and Ubuntu). Run it again to update.
+**Download.** For x86-64 with glibc 2.39 or newer (as in Ubuntu 24.04). `ldd --version` shows what you have.
+
+```
+curl -LO https://github.com/davidbarkhuizen/yoke/releases/download/v0.1/yoke-0.1.0-x86_64-linux.tar.gz
+tar xzf yoke-0.1.0-x86_64-linux.tar.gz
+mkdir -p ~/.local/bin
+cp yoke-0.1.0-x86_64-linux/yoke ~/.local/bin/
+```
+
+**From GitHub.** This needs [Rust](https://rustup.rs) 1.96 or newer, git and a C compiler (`build-essential` on Debian and Ubuntu). It builds the newest code. Run it again to update. For the release, add `--tag v0.1`.
 
 ```
 cargo install --locked --git https://github.com/davidbarkhuizen/yoke yoke-interface
@@ -31,11 +40,11 @@ scp ~/.cargo/bin/yoke HOST:.local/bin/
 
 To pass it on with its licences, `python3 tools/package.py` in a checkout makes an archive in `target/package`, for x86-64 only.
 
-Then run `yoke --version`. If the command is not found, add `~/.cargo/bin` (or `~/.local/bin` if you copied it) to your `PATH`. To remove it, run `cargo uninstall yoke-interface`, or delete the copied file.
+Then run `yoke --version`. If the command is not found, add `~/.cargo/bin` (or `~/.local/bin` if you downloaded or copied it) to your `PATH`. To remove it, run `cargo uninstall yoke-interface`, or delete the file you downloaded or copied.
 
 ## Use
 
-Status: every feature in the [specification](docs/spec-v0.1.md) works, and so do [dialogs with language models](docs/spec-llm-dialog.md). Version 0.1 is not released yet: we are still [checking it](docs/checks.md) in daily use.
+Status: every feature in the [specification](docs/spec-v0.1.md) works, and so do [dialogs with language models](docs/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026. [The checks](docs/checks.md) say what was tested, and how.
 
 ```
 yoke                # start with an empty file

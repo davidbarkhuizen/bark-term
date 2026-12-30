@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built. Not released yet: in daily use and being [checked](checks.md) |
+| Status | Built, [checked](checks.md), and released on 30 December 2026 |
 | Date | 2026-12-27 |
 | Owner | David Barkhuizen |
 | Licence | MIT |
@@ -407,6 +407,8 @@ The Rust `regex` family guarantees linear-time matching but has no look-around o
 2. The section 5 targets, as confirmed at M0, are met on the reference machine.
 3. No known defect can lose or corrupt user data.
 4. The editor has been used for its own development for two weeks.
+
+The owner decided to release on 30 December 2026, before the two weeks of criterion 4 were over.
 
 ## 9. Risks
 
