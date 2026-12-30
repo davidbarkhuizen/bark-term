@@ -27,8 +27,8 @@ use yoke_tui::crossterm::event::{
 };
 use yoke_tui::ratatui::Frame;
 use yoke_tui::{
-    Clipboard, ClipboardReply, Event, Field, Input, LineEnds, Session, Sheet, Theme, printable,
-    send_to_terminal,
+    Clipboard, ClipboardReply, Event, Field, Input, LineEnds, Session, Sheet, Theme, copyable,
+    printable, send_to_terminal,
 };
 
 use crate::command::{Command, Key, Keymap, Movement, page};
@@ -1708,7 +1708,7 @@ impl App {
             Command::Attach => self.attach(),
             Command::CopyReply => {
                 if let Some(reply) = self.last_reply() {
-                    self.copy(vec![reply]);
+                    self.copy(vec![copyable(&reply)]);
                 }
             }
             Command::CopyDialog => self.copy_dialog(),

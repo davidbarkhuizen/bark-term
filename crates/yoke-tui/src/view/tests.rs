@@ -133,3 +133,19 @@ fn cursors_and_selected_line_ends_are_marked() {
     let found = cells.map(|at| screen[at].bg == selected);
     assert_eq!(found, [true, true, false, true, false]);
 }
+
+#[test]
+fn copied_text_has_no_control_characters() {
+    for (text, expected) in [
+        ("a\tb\r\nc\rd\n\r\n", "a\tb\nc\nd\n\n"),
+        ("\u{1b}[201~|\u{7}|\0|\u{7f}|\u{9b}", "␛[201~|␇|␀|␡|·"),
+        ("\u{202a}\u{202e}|\u{2066}\u{2069}", "··|··"),
+        // The joiners in emoji and the marks for one place stay.
+        (
+            "👩\u{200d}👧 \u{200b}\u{200e}\u{200f} e\u{301} שלום",
+            "👩\u{200d}👧 \u{200b}\u{200e}\u{200f} e\u{301} שלום",
+        ),
+    ] {
+        assert_eq!(copyable(text), expected);
+    }
+}

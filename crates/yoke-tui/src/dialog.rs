@@ -141,12 +141,14 @@ fn linked(text: &str, style: Style, address: String, request: &DialogRequest) ->
 
 fn plain(text: &str, style: Style, request: &DialogRequest) -> Sheet {
     let mut sheet = Sheet::default();
+    let tab = " ".repeat(request.tab);
     for line in text.lines() {
         let span = Span {
-            text: line.replace('\t', &" ".repeat(request.tab)),
+            text: line.into(),
             look: Default::default(),
         };
-        let mut rows = wrap(&vec![span], request.width.into(), style, &request.theme);
+        let width = request.width.into();
+        let mut rows = wrap(&vec![span], width, style, &request.theme, &tab);
         if rows.is_empty() {
             rows.push(Vec::new());
         }
@@ -183,6 +185,35 @@ fn joined(parts: &[(Part, Sheet)], request: &DialogRequest) -> Sheet {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn tabs_look_like_spaces_and_are_copied_as_tabs() {
+        let source = "\tone\ttwo  \t three\n\t\n\n日\t\tfour\tfive";
+        for width in 1..40 {
+            let request = DialogRequest {
+                version: 1,
+                width,
+                tab: 4,
+                theme: Theme::TERMINAL,
+                parts: Vec::new(),
+            };
+            let look = |text: &str| -> Vec<String> {
+                let sheet = plain(text, request.theme.text, &request);
+                let rows = sheet.rows.iter();
+                let row = |row: &Row| row.pieces.iter().map(|p| &*p.text).collect::<String>();
+                rows.map(|r| row(r).trim_end().to_owned()).collect()
+            };
+            assert_eq!(look(source), look(&source.replace('\t', "    ")), "{width}");
+            if width < 7 {
+                // The first word does not fit beside its indentation, which
+                // is left out then, as spaces are.
+                continue;
+            }
+            let sheet = plain(source, request.theme.text, &request);
+            let copied = sheet.text(sheet.place(0, 0), sheet.end());
+            assert_eq!(copied, source, "{width}");
+        }
+    }
 
     #[test]
     fn parts_are_laid_out_by_themselves() {

@@ -613,5 +613,23 @@ pub fn printable(text: &str) -> String {
     text.graphemes(true).map(shown).collect()
 }
 
+/// Text from outside, made safe to paste elsewhere: only tabs and line ends
+/// stay, and other control characters look as they do on the screen.
+pub fn copyable(text: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut safe = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\t' | '\n' => safe.push(c),
+            // These change the direction of text, which can make a command
+            // look like another one.
+            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => safe.push('·'),
+            c if c.is_control() => safe += &shown(c.encode_utf8(&mut [0; 4])),
+            c => safe.push(c),
+        }
+    }
+    safe
+}
+
 #[cfg(test)]
 mod tests;

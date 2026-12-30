@@ -22,6 +22,9 @@ use crate::view::{shown, shown_at};
 /// Indentation stops when it would leave less room than this.
 const NARROWEST: usize = 10;
 
+/// How a tab looks in Markdown, except in code.
+const TAB: &str = "␉";
+
 pub struct PageRequest {
     pub version: u64,
     pub rope: Rope,
@@ -56,6 +59,8 @@ pub(crate) struct Piece {
     pub link: Option<usize>,
     /// Not part of the text, such as the bar beside a quote.
     drawn: bool,
+    /// The text is how one tab looks.
+    tab: bool,
     /// At the end of a row that was only broken to fit: the spaces that were
     /// left out there.
     glue: Option<String>,
@@ -201,6 +206,7 @@ fn piece(text: impl Into<String>, style: Style) -> Piece {
         style,
         link: None,
         drawn: false,
+        tab: false,
         glue: None,
     }
 }
@@ -237,11 +243,11 @@ fn block_rows(block: &Block, width: usize, look: Look) -> Vec<Row> {
     let row = |pieces| Row { line, pieces };
     match &block.kind {
         BlockKind::Heading(level, text) => {
-            let pieces = wrap(text, width, heading(*level, theme), theme);
+            let pieces = wrap(text, width, heading(*level, theme), theme, TAB);
             pieces.into_iter().map(row).collect()
         }
         BlockKind::Paragraph(text) => {
-            let pieces = wrap(text, width, theme.text, theme);
+            let pieces = wrap(text, width, theme.text, theme, TAB);
             pieces.into_iter().map(row).collect()
         }
         BlockKind::Quote(inside) => {
@@ -266,7 +272,7 @@ fn block_rows(block: &Block, width: usize, look: Look) -> Vec<Row> {
                 text: label.clone(),
                 look: Default::default(),
             }];
-            let pieces = wrap(&text, width, theme.dim, theme);
+            let pieces = wrap(&text, width, theme.dim, theme, TAB);
             pieces.into_iter().map(row).collect()
         }
     }
@@ -332,27 +338,36 @@ fn list(start: Option<u64>, items: &[Item], line: usize, width: usize, look: Loo
 fn code_rows(code: &str, line: usize, width: usize, look: Look) -> Vec<Row> {
     let mut rows = Vec::new();
     for (i, text) in code.lines().enumerate() {
-        let mut row = String::new();
+        let style = look.theme.code;
+        let mut row = Vec::new();
         let mut used = 0;
-        let mut push = |row: &mut String, used: &mut usize, goes_on: bool| {
-            let style = look.theme.code;
-            let mut text = piece(std::mem::take(row), style);
-            text.glue = goes_on.then(String::new);
+        let mut push = |row: &mut Vec<Cell>, used: &mut usize, goes_on: bool| {
+            let mut pieces = join(std::mem::take(row));
+            if let Some(last) = pieces.last_mut() {
+                last.glue = goes_on.then(String::new);
+            }
             let rest = iter::repeat_n(' ', width.saturating_sub(*used));
+            pieces.push(drawn(rest.collect::<String>(), style));
             rows.push(Row {
                 line: line + 1 + i,
-                pieces: vec![text, drawn(rest.collect::<String>(), style)],
+                pieces,
             });
             *used = 0;
         };
         for grapheme in text.graphemes(true) {
-            let shown = shown_at(grapheme, used, look.tab);
-            let columns = shown.width();
+            let text = shown_at(grapheme, used, look.tab);
+            let columns = text.width();
             if used > 0 && used + columns > width {
                 push(&mut row, &mut used, true);
             }
-            row += &shown;
             used += columns;
+            row.push(Cell {
+                text,
+                columns,
+                style,
+                link: None,
+                tab: grapheme == "\t",
+            });
         }
         push(&mut row, &mut used, false);
     }
@@ -403,10 +418,30 @@ struct Cell {
     columns: usize,
     style: Style,
     link: Option<usize>,
+    tab: bool,
 }
 
-/// Breaks text into rows, between words where possible.
-pub(crate) fn wrap(text: &Text, width: usize, base: Style, theme: &Theme) -> Vec<Vec<Piece>> {
+impl Cell {
+    /// Rows are broken here. It is left out there, unless it is a symbol.
+    fn is_space(&self) -> bool {
+        self.text.starts_with(' ')
+    }
+
+    /// What is copied.
+    fn written(&self) -> &str {
+        if self.tab { "\t" } else { &self.text }
+    }
+}
+
+/// Breaks text into rows, between words where possible. The last argument is
+/// how a tab looks.
+pub(crate) fn wrap(
+    text: &Text,
+    width: usize,
+    base: Style,
+    theme: &Theme,
+    tab: &str,
+) -> Vec<Vec<Piece>> {
     let width = width.max(1);
     let mut rows: Vec<Vec<Piece>> = Vec::new();
     let mut row: Vec<Cell> = Vec::new();
@@ -421,43 +456,46 @@ pub(crate) fn wrap(text: &Text, width: usize, base: Style, theme: &Theme) -> Vec
             continue;
         }
         for grapheme in span.text.graphemes(true) {
-            let text = shown(grapheme);
-            let columns = text.width();
-            let space = text == " ";
+            let is_tab = grapheme == "\t";
+            let text = if is_tab { tab.into() } else { shown(grapheme) };
+            let cell = Cell {
+                columns: text.width(),
+                text,
+                style,
+                link: span.look.link,
+                tab: is_tab,
+            };
+            let space = cell.is_space();
             if space && row.is_empty() && continues {
-                glue(&mut rows, 1);
+                glue(&mut rows, cell.written());
                 continue;
             }
-            if used + columns > width && !row.is_empty() {
+            if used + cell.columns > width && !row.is_empty() {
                 continues = true;
-                let word = row.iter().rposition(|cell| cell.text == " ");
+                let word = row.iter().rposition(Cell::is_space);
                 let rest = match word {
                     _ if space => Vec::new(),
                     Some(at) => row.split_off(at + 1),
                     None => Vec::new(),
                 };
-                let mut spaces = usize::from(space);
-                while row.last().is_some_and(|cell| cell.text == " ") {
-                    row.pop();
-                    spaces += 1;
-                }
+                let written = row.iter().rposition(|cell| !cell.is_space());
+                let spaces = row.split_off(written.map_or(0, |at| at + 1));
                 if !row.is_empty() {
                     rows.push(join(row));
                 }
-                glue(&mut rows, spaces);
+                glue(&mut rows, "");
+                for space in &spaces {
+                    glue(&mut rows, space.written());
+                }
                 row = rest;
                 used = row.iter().map(|cell| cell.columns).sum();
                 if space {
+                    glue(&mut rows, cell.written());
                     continue;
                 }
             }
-            used += columns;
-            row.push(Cell {
-                text,
-                columns,
-                style,
-                link: span.look.link,
-            });
+            used += cell.columns;
+            row.push(cell);
         }
     }
     if !row.is_empty() {
@@ -469,11 +507,11 @@ pub(crate) fn wrap(text: &Text, width: usize, base: Style, theme: &Theme) -> Vec
     rows
 }
 
-/// Notes that the last row goes on in the next, after some spaces.
-fn glue(rows: &mut [Vec<Piece>], spaces: usize) {
+/// Notes that the last row goes on in the next, after a space, a tab or
+/// nothing.
+fn glue(rows: &mut [Vec<Piece>], space: &str) {
     if let Some(last) = rows.last_mut().and_then(|row| row.last_mut()) {
-        let glue = last.glue.get_or_insert_default();
-        glue.extend(iter::repeat_n(' ', spaces));
+        last.glue.get_or_insert_default().push_str(space);
     }
 }
 
@@ -481,11 +519,16 @@ fn join(cells: Vec<Cell>) -> Vec<Piece> {
     let mut pieces: Vec<Piece> = Vec::new();
     for cell in cells {
         match pieces.last_mut() {
-            Some(last) if last.style == cell.style && last.link == cell.link => {
+            Some(last)
+                if last.style == cell.style
+                    && last.link == cell.link
+                    && !(last.tab || cell.tab) =>
+            {
                 last.text += &cell.text;
             }
             _ => pieces.push(Piece {
                 link: cell.link,
+                tab: cell.tab,
                 ..piece(cell.text, cell.style)
             }),
         }
@@ -510,7 +553,7 @@ fn table(columns: &[Align], rows: &[Vec<Text>], width: usize, theme: &Theme) -> 
                 all.push(vec![piece("─".repeat(width), theme.dim)]);
             }
             for cell in row {
-                all.append(&mut wrap(cell, width, style(i), theme));
+                all.append(&mut wrap(cell, width, style(i), theme, TAB));
             }
         }
         return all;
@@ -519,7 +562,7 @@ fn table(columns: &[Align], rows: &[Vec<Text>], width: usize, theme: &Theme) -> 
     let mut widths = vec![1; count];
     for (i, row) in rows.iter().enumerate() {
         for (cell, widest) in row.iter().zip(&mut widths) {
-            let lines = wrap(cell, usize::MAX, style(i), theme);
+            let lines = wrap(cell, usize::MAX, style(i), theme, TAB);
             let longest = lines.iter().map(|line| columns_of(line)).max();
             *widest = longest.unwrap_or(0).max(*widest);
         }
@@ -538,7 +581,9 @@ fn table(columns: &[Align], rows: &[Vec<Text>], width: usize, theme: &Theme) -> 
         .enumerate()
         .map(|(i, row)| {
             let cells = row.iter().zip(&widths);
-            cells.map(|(c, w)| wrap(c, *w, style(i), theme)).collect()
+            cells
+                .map(|(c, w)| wrap(c, *w, style(i), theme, TAB))
+                .collect()
         })
         .collect();
     let height = |row: &Vec<Vec<Vec<Piece>>>| row.iter().map(Vec::len).max().unwrap_or(0).max(1);
