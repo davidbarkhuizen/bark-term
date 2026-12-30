@@ -156,7 +156,7 @@ Made at `b02d8ec` with Ptyxis (VTE 0.84). "Passed" was seen by a person; "by scr
 | 1 `git commit`, also cancelling one | Passed | By script | |
 | 2 Clipboard | Passed | Passed | |
 | 3 Themes, also one of the user's own | Passed | Passed, built-in ones only | |
-| 4 Wide characters | Not done | By script: Chinese, Japanese and accents; not emoji | Not done |
+| 4 Wide characters | By script, on 30 December | By script, with emoji on 30 December | Not done |
 | 4 Redraw Screen | Passed | By script | By script |
 | 5 A file made by another program | Passed | By script | |
 | 6 Web link | Passed | Passed | By script: the address is shown |
@@ -165,7 +165,7 @@ Made at `b02d8ec` with Ptyxis (VTE 0.84). "Passed" was seen by a person; "by scr
 | 10 Dragging a file | Passed | Passed | |
 | 11 A drag that ends in another pane | | Passed | |
 | 12 Menu in the text | Passed | Passed, with text only | By script; `Shift` with a right-click, and pasting with `Ctrl+Shift+V`: passed |
-| 13 to 17 Line ends and copying from dialogs | Not done | See below | Not done |
+| 13 to 17 Line ends and copying from dialogs | 13 to 16 by script: see below | See below | 17 only imitated: see below |
 | The connection is lost with unsaved text (SSH-3) | | | By script: the editor ends, the file is unchanged, and the text is offered and restored |
 
 The scripts for tmux ran in a private tmux that was not shown in Ptyxis. The two widths that differ in Ptyxis are those of joined emoji and ❤️, as in [the M0 results](m0-results.md).
@@ -174,6 +174,14 @@ On 30 December 2026, with the code of #67, scripts tried parts of checks 13, 15 
 
 - **Pasting with a private tmux 3.6:** text with LF, with CRLF, and with CRLF and `-r` went into a file with LF. All had the right line ends, and so did text copied in yoke from a CRLF file.
 - **Copying from a dialog on a private X server:** a second yoke pasted a selection with a tab, a reply and a whole dialog. The tab was a tab, and control characters were symbols.
+
+Later that day, with the debug build of `da1c537`, scripts did more of them. All passed:
+
+- **Checks 13 to 16 in Ptyxis,** in a private GNOME 50 session without a screen, with its own clipboard. The keys were those of a virtual keyboard. For 13 and 14, yoke ran in tmux in Ptyxis, and the mouse events of 13 were sent through tmux. Check 15 was done with `Ctrl+V` and the terminal's own paste command, each with and without tmux, and with tmux's own paste.
+- **Check 4 with emoji,** in tmux and in Ptyxis: skin tones, joined emoji, flags, ❤️ and 1️⃣. A character typed after each one was in the right place, on screen and in the file.
+- **Check 17 without SSH:** `SSH_CONNECTION` was set, and a private tmux was the terminal that accepts OSC 52. A selection with a tab, a reply and a whole dialog arrived. It was not tried over a real connection.
+
+`tools/measure.py` was run again with the release build of `da1c537`. All targets are still met.
 
 ## Checks of language models
 
@@ -269,7 +277,9 @@ In the task that went wrong, the text was there twice. The model corrected that 
 | 14 Two files, then refusing | Passed. Nothing was changed on disk, and both tabs had recovery copies | Passed, the same |
 | 15 Stopping after a change | Passed. The model saw that it was made | Passed, the same |
 
-Undoing was not tried there, only by the tests. Check 15 was done once with each server. In a separate script with the same question, the local model proposed the finished change again in 2 of 3 tries.
+On 30 December 2026, both checks passed again with both servers, with the debug build of `da1c537`. Undoing was tried then too, with DeepSeek and changes in two files: one `Ctrl+Z` in each tab gave the old file back.
+
+Check 15 was done once with each server on each day. On 30 December, neither model proposed the finished change again. In a separate script with the same question, the local model proposed the finished change again in 2 of 3 tries.
 
 Found on the way: single line breaks in replies were shown as spaces. They are now kept.
 
