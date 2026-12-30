@@ -46,6 +46,7 @@ Tools came later, and have [a specification of their own](spec-llm-tools.md).
 | LLM-13 | Any part of the messages can be selected and copied, by mouse or keyboard, and so can the whole dialog |
 | LLM-14 | A tab in the messages of a dialog is copied as a tab |
 | LLM-15 | Text copied from a dialog has no control characters except line ends and tabs |
+| LLM-16 | A scroll bar on the right of the messages works like that of [the preview](spec-preview-scroll-bar.md). At its end, the messages follow a reply as it arrives. A selection stays as it is |
 
 KEY-2 and KEY-3 apply: every action is in the command palette, and every mouse action has a key.
 

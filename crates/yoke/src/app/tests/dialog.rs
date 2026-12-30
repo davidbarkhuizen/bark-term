@@ -167,7 +167,8 @@ fn a_dialog_goes_on() {
     assert!(screen[1].starts_with(" Ollama at 127.0.0.1:"));
     assert!(!screen[1].contains("remote") && !screen[1].contains("not kept"));
     let expected = ["▸ thinking: 10 characters", "Heading", "", "more"];
-    assert_eq!(screen[3..7], expected, "{screen:#?}");
+    let rows: Vec<_> = screen[3..7].iter().map(|row| without_bar(row)).collect();
+    assert_eq!(rows, expected, "{screen:#?}");
     // A second question would cost twice.
     run.typed("next");
     run.press("enter");
@@ -282,7 +283,7 @@ fn the_end_stays_in_sight_unless_the_user_scrolls_up() {
         reply.reply(&format!("row {i}\\n\\n"));
     }
     let screen = run.shows("row 19");
-    assert_eq!(screen[6], "row 19", "{screen:#?}");
+    assert_eq!(without_bar(&screen[6]), "row 19", "{screen:#?}");
     run.press("f9");
     run.press("up");
     reply.reply("row 20\\n\\n");

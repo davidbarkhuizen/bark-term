@@ -105,7 +105,7 @@ struct HeldBar {
 |---|---|
 | `Edge.held` | Stays separate: it belongs to all tabs and moves sideways. `mouse_on_edge` runs first, lets go at any press, and clears the bar's hold when it takes one [V, `preview.rs` 219–250] |
 | `dragging` | Stays separate. Any left press ends it [V, `app.rs` 1424]. A selection dragged from the text across the bar goes on, as the bar is not held |
-| `selecting` | Only in dialogs, which have no such bar for now |
+| `selecting` | Stays separate, and is only in dialogs. Any left press ends it |
 | A drag in the tree | Comes before all of these [V, `app.rs` 1421] |
 
 A method `App::let_go` ends the holds of the edge and the bars. It takes the place of both calls of `edge.let_go()` [V, `app.rs` 705, 1392]. The text's bar gains this too, and the wheel no longer ends its drag.
@@ -143,13 +143,11 @@ Scrolling by the bar changes only the first row of the preview. The text does no
 
 **Not included:** scrolling the text along with the preview; marks for headings or matches on the bar; a setting to hide it; bars in the tree, the results and lists; scrolling sideways; other looks while the mouse is on the handle.
 
-**LLM dialogs: not in this change.** They share `Page`, so little code is missing. But they differ in three ways that need tests of their own:
+**LLM dialogs.** Their messages got the same bar in a later change (LLM-16). They share `Page`, and differ in three ways:
 
-- They stay at the end while a reply arrives, so the handle would shrink and move while it is held.
-- `mouse_in_messages` takes a press before the scroll bars do, and starts a selection [V, `app.rs` 1436–1438]. The order would have to change.
-- Every dialog would be laid out one column narrower.
-
-The bar is therefore part of `Page`, and off unless a page asks for it. A dialog can ask for it later.
+- They stay at the end while a reply arrives, also while the handle is held there. Held elsewhere, the messages stay where they are, and the handle gets smaller and moves up as the reply grows. The next drag to another row brings it back to the mouse.
+- A press on the bar must not begin a selection, so the scroll bars take the mouse before the messages do. A selection that was made stays as it is.
+- Every dialog is laid out one column narrower.
 
 ## 8. Changes to the code
 
@@ -197,7 +195,7 @@ By hand, as check 19: *Show the preview of a long Markdown file, and drag the ha
 
 | Question | Decision |
 |---|---|
-| Should the messages of LLM dialogs get the bar too? | Yes, but as a change of its own, for the reasons in section 7 |
+| Should the messages of LLM dialogs get the bar too? | Yes. It was a change of its own, for the reasons in section 7 |
 | Should a press on the handle of the *text* stop scrolling it? | Yes, here. It was a mistake in EDIT-21, and the code is shared |
 | Should a preview that was scrolled keep its place when its width changes (MD-8)? | Yes. Otherwise the bar and the movable edge work against each other |
 | Should using the bar move the focus to the preview? | No, as with the wheel and the text's bar. One can look something up and go on typing |

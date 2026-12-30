@@ -193,12 +193,13 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
     }
     if let (Some(dialog), Some(area)) = (&mut document.dialog, beside) {
         places.preview = Some(area);
-        dialog.page.area = area;
+        dialog.page.place(area);
         dialog.follow();
+        draw_bar(screen, &dialog.page, theme);
         link = draw_page(screen, &dialog.page, focused, theme);
         if let Some(selection) = dialog.page.selection() {
             let (sheet, top) = (&dialog.page.sheet, dialog.page.top);
-            sheet.draw_selection(screen, area, top, selection, theme);
+            sheet.draw_selection(screen, dialog.page.area, top, selection, theme);
         }
         cursor = cursor.or(dialog.page.cursor().filter(|_| focused));
     }

@@ -112,6 +112,8 @@ The row at the top names the server and the model. It says `remote` if messages 
 
 What the model thought before a reply is folded into one row, such as `▸ thinking: 1204 characters`. Click on it to show or hide it, or press `F9`, choose it with `Tab` and press `Enter`.
 
+Drag the bar on the right of the messages to scroll them. At the end, they follow a reply as it arrives.
+
 **Tools** let the model list, read and search the files of the open project. They are off until you turn them on, with **Change LLM Tools** for one dialog or in the settings:
 
 | | |
