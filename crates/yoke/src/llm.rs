@@ -19,7 +19,7 @@ use yoke_project::{OpenText, Store};
 use yoke_tui::printable;
 
 use crate::config;
-use crate::tools::{self, Outcome, Project};
+use crate::tools::{self, Allowed, Outcome, Project};
 
 const KEY_VARIABLE: &str = "DEEPSEEK_API_KEY";
 const KEY_FILE: &str = "deepseek.key";
@@ -344,7 +344,7 @@ enum Next {
     NoMore,
     Reply(Event),
     /// What came of the calls in the question with this number.
-    Results(usize, Vec<Outcome>),
+    Results(usize, Vec<Outcome>, Allowed),
     Interrupt,
 }
 
@@ -364,8 +364,8 @@ pub fn private(settings: Option<&Path>, state: Option<&Path>) -> Vec<PathBuf> {
 }
 
 /// Asks each line of the input, as one dialog. This tries a server without the
-/// editor. The model may use tools in the folder, if there is one.
-pub fn ask_each_line(server: &str, project: Option<&Path>, edits: bool) -> io::Result<()> {
+/// editor. The model may use what is allowed, in the folder if there is one.
+pub fn ask_each_line(server: &str, project: Option<&Path>, mut allowed: Allowed) -> io::Result<()> {
     let kind = kind(server);
     let kind = kind.ok_or_else(|| io::Error::other("the server must be ollama or deepseek"))?;
     let folder = config::folder().ok_or_else(|| io::Error::other("HOME is not set"))?;
@@ -392,7 +392,7 @@ pub fn ask_each_line(server: &str, project: Option<&Path>, edits: bool) -> io::R
         ""
     };
     eprintln!("{}{remote}, {}", start.server, printable(&start.model));
-    let details = project.as_ref().and_then(|_| start.details());
+    let details = allowed.any().then(|| start.details()).flatten();
     let context = details.as_ref().and_then(|details| details.context);
     if details.is_some_and(|details| details.tools == Some(false)) {
         return Err(failed(format!("{} cannot use tools", start.model)));
@@ -414,12 +414,10 @@ pub fn ask_each_line(server: &str, project: Option<&Path>, edits: bool) -> io::R
         let _ = questions.send(Next::NoMore);
     });
 
-    let ask = |dialog: &[Message], last| {
+    let ask = |dialog: &[Message], allowed: &Allowed, last| {
         let mut request = start.request(dialog.to_vec());
-        if project.is_some() {
-            request.tools = tools::all(edits);
-            request.last = last;
-        }
+        request.tools = allowed.tools();
+        request.last = last && allowed.any();
         let events = send.clone();
         Doing::Asking(ask(request, move |event| {
             events.send(Next::Reply(event)).is_ok()
@@ -441,7 +439,7 @@ pub fn ask_each_line(server: &str, project: Option<&Path>, edits: bool) -> io::R
             if let Some(text) = questions.pop_front() {
                 (number, begun, steps, last) = (number + 1, dialog.len(), 0, false);
                 dialog.push(Message::User(text));
-                doing = Some(ask(&dialog, last));
+                doing = Some(ask(&dialog, &allowed, last));
             } else if !more {
                 break;
             }
@@ -469,11 +467,12 @@ pub fn ask_each_line(server: &str, project: Option<&Path>, edits: bool) -> io::R
                 None => break,
             },
             // They may be for a question that was stopped.
-            Next::Results(of, _) if of != number || doing.is_none() => continue,
-            Next::Results(_, mut outcomes) => {
+            Next::Results(of, ..) if of != number || doing.is_none() => continue,
+            Next::Results(_, mut outcomes, now) => {
+                allowed = now;
                 if !last && !tools::fits(context, used, &outcomes) {
                     last = true;
-                    outcomes = tools::refuse_all(&calls, tools::FULL);
+                    outcomes = tools::refuse_found(&calls, outcomes, tools::FULL);
                 }
                 for (call, outcome) in calls.drain(..).zip(outcomes) {
                     if let Some(change) = &outcome.change {
@@ -493,7 +492,7 @@ pub fn ask_each_line(server: &str, project: Option<&Path>, edits: bool) -> io::R
                     eprintln!("[{}: {what}]", printable(&outcome.label));
                     dialog.push(outcome.message(&call));
                 }
-                doing = Some(ask(&dialog, last));
+                doing = Some(ask(&dialog, &allowed, last));
                 continue;
             }
             Next::Reply(event) => event,
@@ -551,18 +550,17 @@ pub fn ask_each_line(server: &str, project: Option<&Path>, edits: bool) -> io::R
                     doing = Some(Doing::Running(Arc::clone(&cancel)));
                     let (send, calls) = (send.clone(), calls.clone());
                     let project = match &project {
-                        Some(path) if !last => Some(Project::new(path, &own, open(&changed))?),
-                        _ => None,
+                        Some(path) => Some(Project::new(path, &own, open(&changed))?),
+                        None => None,
                     };
+                    let mut allowed = allowed;
                     thread::spawn(move || {
-                        let outcomes = match project {
-                            Some(project) if edits => {
-                                project.with_edits(Vec::new()).run(&calls, &cancel)
-                            }
-                            Some(project) => project.run(&calls, &cancel),
-                            None => tools::refuse_all(&calls, tools::NO_MORE),
+                        let outcomes = if last {
+                            tools::refuse_all(&calls, tools::NO_MORE)
+                        } else {
+                            tools::run(project.as_ref(), &mut allowed, &calls, &cancel)
                         };
-                        let _ = send.send(Next::Results(number, outcomes));
+                        let _ = send.send(Next::Results(number, outcomes, allowed));
                     });
                     continue;
                 }

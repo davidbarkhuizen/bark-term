@@ -21,6 +21,7 @@ yoke-llm = { path = "../yoke-llm" }
 yoke-tui = { path = "../yoke-tui" }
 yoke-syntax = { path = "../yoke-syntax" }
 serde_json = "1"
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 signal-hook = "0.4.6"
 toml = "1"
 notify = "9"
