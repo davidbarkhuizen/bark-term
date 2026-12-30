@@ -78,6 +78,7 @@ It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux,
 | `Alt+F`, `Alt+R` | Find, replace in the whole project |
 | `F6` | Show or hide the project tree |
 | `F8` | Show or hide the Markdown preview |
+| `Alt+,`, `Alt+.` | Move the edge of the preview to the left or right |
 | `F9` | Move between the text, the tree, the preview or the messages of a dialog, and the search results |
 | `F4` | New dialog with a language model |
 
@@ -94,6 +95,8 @@ Project search covers the files that Git would track, and uses the unsaved text 
 ## Markdown preview
 
 `F8` shows the preview beside the text, or in place of it if the window is narrow. It follows the text as you type and scroll. Press `F9` to move to it, then `Tab` to choose a link and `Enter` to open it. Web links open in the browser; over SSH, their address is shown instead.
+
+Drag the line between the text and the preview to make one of them wider; it gets thicker where you can. `Alt+,` and `Alt+.` do the same, and **Split Preview in Half** in the palette puts it back in the middle.
 
 Images, diagrams, mathematics and HTML blocks appear as labels such as `[image: A cat (cat.png)]`.
 

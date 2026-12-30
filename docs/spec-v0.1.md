@@ -203,6 +203,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 | MD-3 | Update the preview while typing without slowing the editor; it scrolls with the source |
 | MD-4 | Open web links in the browser and relative file links in the editor; show the address when no browser is available |
 | MD-5 | Show a placeholder for every unsupported element |
+| MD-6 | Drag the edge between the source and the preview, or move it with `Alt+,` and `Alt+.`. Each side keeps at least 20 columns. The share is the same for all tabs, and is a half again at the next start |
 
 **Supported elements**
 
@@ -254,7 +255,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 |---|---|
 | KEY-1 | Every action with a default shortcut has at least one that works in all the test terminals |
 | KEY-2 | Every action is in the command palette, so none depends on a shortcut that a terminal might intercept |
-| KEY-3 | The mouse can place the cursor, select text, scroll, switch tabs and use the tree; every mouse action has a keyboard equivalent |
+| KEY-3 | The mouse can place the cursor, select text, scroll, switch tabs, use the tree and move the edge of the preview; every mouse action has a keyboard equivalent |
 
 Many terminals cannot distinguish `Ctrl+Shift+P` from `Ctrl+P`, treat `Ctrl+H` as Backspace and `Ctrl+M` as Enter, or keep some shortcuts for themselves. This is why some defaults differ from Sublime Text. Finding and replacing use `Ctrl` for the file and `Alt` for the project, because Ptyxis cannot tell `Ctrl+Shift+R` from `Ctrl+R` and keeps `Ctrl+Shift+F` for itself. For example, kitty uses `Ctrl+Shift+Left` and `Ctrl+Shift+Right` for its own tabs, so selecting by word has a second shortcut (EDIT-11).
 

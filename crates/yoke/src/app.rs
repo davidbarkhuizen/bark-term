@@ -41,7 +41,7 @@ use crate::prompt::{Action, FindBar, Item, List, PathField, Prompt, parse_line};
 use crate::{llm, themes};
 pub use dialog::Dialog;
 use find::{Edits, Find, Key as FindKey};
-pub use preview::{Page, Preview, split};
+pub use preview::{Edge, Page, Preview};
 pub use project::{Results, Row};
 use settings::ConfigFile;
 pub use tree::Tree;
@@ -194,6 +194,8 @@ pub struct App {
     selecting: bool,
     /// Which row of the scroll bar's handle the mouse holds.
     held_row: Option<u16>,
+    /// Between a text and its preview.
+    edge: Edge,
     redraw: bool,
     enlarge: Enlarge,
     last_id: u64,
@@ -303,6 +305,7 @@ impl App {
             dragging: false,
             selecting: false,
             held_row: None,
+            edge: Edge::default(),
             redraw: false,
             enlarge: Enlarge::No,
             last_id: 0,
@@ -380,6 +383,7 @@ impl App {
                 focus: self.focus,
                 tree: self.tree.as_mut().filter(|tree| tree.visible),
                 results: self.results.as_mut(),
+                edge: &self.edge,
                 documents: &mut self.documents,
                 current: self.current,
                 prompt: self.prompt.as_mut(),
@@ -698,6 +702,7 @@ impl App {
         }
         if self.prompt.is_some() {
             self.stop_tree_drag();
+            self.edge.let_go();
         }
         self.release();
     }
@@ -1384,6 +1389,7 @@ impl App {
                     self.enlarge = Enlarge::Asked;
                 }
                 self.notice.clear();
+                self.edge.let_go();
                 // While something is dragged, a key only puts it back.
                 if !self.stop_tree_drag() {
                     self.key(key);
@@ -1427,7 +1433,10 @@ impl App {
             self.open_menu(x, y);
             return;
         }
-        if self.mouse_in_messages(mouse) || self.mouse_on_scroll_bar(mouse) {
+        if self.mouse_on_edge(mouse)
+            || self.mouse_in_messages(mouse)
+            || self.mouse_on_scroll_bar(mouse)
+        {
             return;
         }
         let tab = self.places.tabs.iter();
@@ -1779,6 +1788,9 @@ impl App {
             Command::CloseResults => self.close_results(),
             Command::NextPanel => self.next_panel(),
             Command::TogglePreview => self.toggle_preview(),
+            Command::EdgeLeft => self.move_edge(Some(false)),
+            Command::EdgeRight => self.move_edge(Some(true)),
+            Command::EdgeMiddle => self.move_edge(None),
             Command::ToggleTree => self.toggle_tree(),
             Command::RefreshTree => self.refresh_tree(),
             Command::TreeNewFile | Command::TreeNewFolder | Command::TreeRename => {

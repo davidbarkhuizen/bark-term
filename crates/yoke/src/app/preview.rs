@@ -10,6 +10,7 @@ use std::sync::mpsc::Sender;
 use std::thread;
 
 use yoke_core::Motion;
+use yoke_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{PageRequest, Sheet, Theme, folded, is_remote, printable, start_preview};
 
@@ -25,6 +26,12 @@ const LARGEST: usize = 10 << 20;
 
 /// Narrower than this, the preview takes the place of the source.
 const BESIDE: u16 = 80;
+
+/// The fewest columns of the source, and of the preview with its edge.
+const NARROWEST: u16 = 20;
+
+/// How far a command moves the edge.
+const STEP: u16 = 4;
 
 pub struct Preview {
     worker: Sender<PageRequest>,
@@ -93,25 +100,73 @@ impl Page {
     }
 }
 
-/// Splits an area into the source and its preview. Either can be missing.
-pub fn split(area: Rect, focused: bool) -> (Option<Rect>, Option<Rect>) {
-    if area.width >= BESIDE {
-        let left = area.width / 2;
-        let source = Rect {
-            width: left,
-            ..area
-        };
-        let preview = Rect {
-            x: area.x + left,
-            width: area.width - left,
-            ..area
-        };
-        (Some(source), Some(preview))
-    } else if focused {
-        (None, Some(area))
-    } else {
-        (Some(area), None)
+/// The edge between a source and its preview, the same for every tab.
+pub struct Edge {
+    /// The columns of the source, of how many. It keeps its share when the
+    /// window changes.
+    share: (u16, u16),
+    /// Which of its columns the mouse holds.
+    held: Option<u16>,
+    /// The mouse is on it.
+    pointed: bool,
+}
+
+impl Default for Edge {
+    fn default() -> Self {
+        Self {
+            share: (1, 2),
+            held: None,
+            pointed: false,
+        }
     }
+}
+
+impl Edge {
+    /// How many columns of an area the source gets.
+    fn left(&self, width: u16) -> u16 {
+        let (left, of) = self.share;
+        let left = u32::from(width) * u32::from(left) / u32::from(of);
+        within(left as u16, width)
+    }
+
+    fn move_to(&mut self, left: u16, width: u16) {
+        self.share = (within(left, width), width);
+    }
+
+    pub fn let_go(&mut self) {
+        self.held = None;
+    }
+
+    /// Whether to show that it can be moved.
+    pub fn stands_out(&self) -> bool {
+        self.pointed || self.held.is_some()
+    }
+
+    /// Splits an area into the source and its preview. Either can be missing.
+    pub fn split(&self, area: Rect, focused: bool) -> (Option<Rect>, Option<Rect>) {
+        if area.width >= BESIDE {
+            let left = self.left(area.width);
+            let source = Rect {
+                width: left,
+                ..area
+            };
+            let preview = Rect {
+                x: area.x + left,
+                width: area.width - left,
+                ..area
+            };
+            (Some(source), Some(preview))
+        } else if focused {
+            (None, Some(area))
+        } else {
+            (Some(area), None)
+        }
+    }
+}
+
+/// Leaves enough for both sides. There is an edge only from `BESIDE` columns.
+fn within(left: u16, width: u16) -> u16 {
+    left.clamp(NARROWEST, width.max(BESIDE) - NARROWEST)
 }
 
 impl App {
@@ -142,6 +197,56 @@ impl App {
         if self.places.text.width < BESIDE {
             self.focus = Focus::Preview;
         }
+    }
+
+    /// Moves the edge by a command. To no side is back to the middle.
+    pub(super) fn move_edge(&mut self, right: Option<bool>) {
+        if self.places.edge.is_none() {
+            self.notice = "the preview is not beside the text".into();
+            return;
+        }
+        let width = self.places.text.width;
+        let left = self.edge.left(width);
+        match right {
+            Some(true) => self.edge.move_to(left + STEP, width),
+            Some(false) => self.edge.move_to(left - STEP, width),
+            None => self.edge.share = Edge::default().share,
+        }
+    }
+
+    /// Uses the mouse if it is for the edge. The end of a drag may never be
+    /// reported, so anything but dragging on and the wheel ends it.
+    pub(super) fn mouse_on_edge(&mut self, mouse: MouseEvent) -> bool {
+        let held = self.edge.held.take();
+        let edge = self.places.edge;
+        let over = edge.filter(|edge| edge.contains((mouse.column, mouse.row).into()));
+        self.edge.pointed = over.is_some()
+            && matches!(
+                mouse.kind,
+                MouseEventKind::Moved | MouseEventKind::Up(MouseButton::Left)
+            );
+        match (mouse.kind, held) {
+            (MouseEventKind::Down(MouseButton::Left), _) => {
+                let Some(edge) = over else { return false };
+                self.edge.held = Some(mouse.column - edge.x);
+                // Their ends may not have been reported either.
+                self.selecting = false;
+                self.held_row = None;
+            }
+            (MouseEventKind::Drag(MouseButton::Left), Some(column)) if edge.is_some() => {
+                let area = self.places.text;
+                let left = mouse.column.saturating_sub(area.x + column);
+                self.edge.move_to(left, area.width);
+                self.edge.held = held;
+            }
+            (MouseEventKind::ScrollUp | MouseEventKind::ScrollDown, _) => {
+                self.edge.held = held;
+                return false;
+            }
+            (MouseEventKind::Up(MouseButton::Left), Some(_)) => {}
+            _ => return false,
+        }
+        true
     }
 
     /// Asks for the preview that belongs on screen, unless it is there.
@@ -180,11 +285,16 @@ impl App {
 
     pub(super) fn previewed(&mut self, id: Id, sheet: Sheet) {
         let Some(index) = self.index(id) else { return };
+        let focused = self.focus == Focus::Preview && index == self.current;
         if let Some(preview) = &mut self.documents[index].preview
             && sheet.version >= preview.page.sheet.version
         {
             if sheet.width != preview.page.sheet.width {
                 preview.at = None;
+                if focused {
+                    let page = &mut preview.page;
+                    page.top = sheet.same_place(&page.sheet, page.top);
+                }
             }
             preview.page.show(sheet);
         }

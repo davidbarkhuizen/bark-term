@@ -3,6 +3,7 @@
 mod select;
 
 use std::iter;
+use std::ops::Range;
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
 
@@ -119,6 +120,25 @@ impl Sheet {
         };
         let start = self.rows[last].line;
         self.rows.partition_point(|row| row.line < start)
+    }
+
+    /// The rows of the block that a row is in.
+    fn block(&self, row: usize) -> Option<Range<usize>> {
+        let line = self.rows.get(row)?.line;
+        let start = self.rows.partition_point(|row| row.line < line);
+        Some(start..self.rows.partition_point(|row| row.line <= line))
+    }
+
+    /// The row that shows what a row of another sheet of the same text does,
+    /// or what is near it.
+    pub fn same_place(&self, other: &Self, row: usize) -> usize {
+        let Some(old) = other.block(row) else {
+            return row;
+        };
+        let start = self.row_of(other.rows[row].line);
+        let rows = self.block(start).map_or(0, |block| block.len());
+        // Rounded, so that many small changes do not add up to one side.
+        start + ((row - old.start) * rows + old.len() / 2) / old.len()
     }
 
     /// The first row that shows a link.

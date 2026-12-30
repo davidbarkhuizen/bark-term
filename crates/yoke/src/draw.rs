@@ -12,7 +12,7 @@ use yoke_project::LineMatch;
 use yoke_project::tree::Kind;
 use yoke_tui::ratatui::style::Modifier;
 
-use crate::app::{Dialog, Focus, Page, Results, Row, Tree, split};
+use crate::app::{Dialog, Edge, Focus, Page, Results, Row, Tree};
 use crate::document::Document;
 use crate::prompt::{FindBar, Menu, Prompt};
 
@@ -39,6 +39,7 @@ pub struct Scene<'a> {
     pub focus: Focus,
     pub tree: Option<&'a mut Tree>,
     pub results: Option<&'a mut Results>,
+    pub edge: &'a Edge,
 }
 
 /// Where things are, for the mouse.
@@ -50,6 +51,8 @@ pub struct Places {
     /// The text and its preview together.
     pub text: Rect,
     pub preview: Option<Rect>,
+    /// What divides them, if both are there.
+    pub edge: Option<Rect>,
     /// The handle of the scroll bar.
     pub handle: Option<Rect>,
     pub results: Rect,
@@ -135,7 +138,7 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         }
         (Some(message), Some(messages))
     } else if document.preview.is_some() {
-        split(text, focused)
+        scene.edge.split(text, focused)
     } else {
         (Some(text), None)
     };
@@ -164,10 +167,14 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         }
         if let Some(mut area) = beside {
             if source.is_some() {
-                let style = if focused { theme.text } else { theme.dim };
+                let stands_out = scene.edge.stands_out();
+                let line = if stands_out { "┃ " } else { "│ " };
+                let bright = focused || stands_out;
+                let style = if bright { theme.text } else { theme.dim };
                 for y in area.top()..area.bottom() {
-                    screen.set_string(area.x, y, "│ ", style);
+                    screen.set_string(area.x, y, line, style);
                 }
+                places.edge = Some(Rect { width: 2, ..area });
                 area.x += 2;
                 area.width -= 2;
             }
