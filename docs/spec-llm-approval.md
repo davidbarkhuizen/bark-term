@@ -28,7 +28,7 @@ The first that is turned on decides. Unless the user changes something, that is 
 | APPR-6 | Each action says in the dialog, and in its file, who allowed it |
 | APPR-7 | With yolo mode off and no classifier, everything is as before |
 
-APPR-3 changes TOOL-3, TOOL-12, TOOL-41, TOOL-46 and TOOL-53, which say that the user always agrees first. They get "unless yolo mode is on". It also changes TOOL-13, which says that a change is left unsaved, and gets "unless yolo mode is on, which saves it". TOOL-47 puts the tab of a new file in front, and gets "unless yolo mode is on".
+APPR-3 changes TOOL-3, TOOL-12, TOOL-41, TOOL-46 and TOOL-53, which say that the user always agrees first. They get "unless yolo mode is on". It also changes TOOL-13, which says that a change is left unsaved, and gets "unless yolo mode is on, which saves it". Later, `edit_file` [saves whenever the user has agreed](spec-llm-create-file.md#2-requirements), and TOOL-56 takes the place of that. TOOL-47 puts the tab of a new file in front, and gets "unless yolo mode is on".
 
 ## 3. What is decided
 
@@ -54,7 +54,7 @@ What has nothing of the user's in it, such as the time, is not decided, as today
 - **Changes are saved at once.** Otherwise the user would still have to act before anything else sees them. Each stays one step for `Ctrl+Z`. A file in which the user has unsaved text of their own is changed but not saved, as that text is theirs to save.
 - **New files are created at once** too, with the folders that they need. Their tabs open behind the one in front, and the cursor stays where it is: the user may be typing, and has not asked for the file. All rules for [where a file can be created](spec-llm-create-file.md#4-where-a-file-can-be-created) hold.
 - **[Replacing a whole file](spec-llm-create-file.md#9-replacing-a-whole-file)** follows the rule for changes: saved at once, except where the user has unsaved text.
-- **The model is told what happened:** that the file is saved, or that it is not saved yet. If saving fails, the change stays in the tab, and the model and the user are told why.
+- **The model is told what happened:** that the file is saved, or that it is not saved yet. If saving fails, nothing of the step is made, and the model and the user are told why.
 - **The header says `YOLO`,** in the colour for warnings, in every dialog.
 
 **What stays**

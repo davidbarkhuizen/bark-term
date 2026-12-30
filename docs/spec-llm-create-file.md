@@ -15,9 +15,11 @@ This document describes what happens when the user is asked. What is different i
 | Git's rules are only checked for files that exist | A check that works for any path: [section 5](#5-gits-rules-for-a-file-that-is-not-there) |
 | The tools do not see a tab without a file | They do from now on, by the same rules as for files: [section 6](#6-seeing-files-that-are-not-saved) |
 
-The new tool, `create_file`, works like `edit_file`: the model proposes, the user sees all of it, and if they agree, the file is made. Unlike a change, it is **written to disk at once**, and opens in a tab in front.
+The new tool, `create_file`, works like `edit_file`: the model proposes, the user sees all of it, and if they agree, the file is **written to disk at once**, and opens in a tab in front.
 
 A second new tool, `replace_file`, replaces the whole text of a file that exists: [section 9](#9-replacing-a-whole-file). So each tool has one job: `create_file` adds a file, `edit_file` changes a piece of one, and `replace_file` changes all of one.
+
+**All three save once the user has agreed.** For `edit_file` that is new: today its changes are left unsaved.
 
 **Not included:** creating empty folders, deleting, moving, and agreeing in advance.
 
@@ -36,8 +38,9 @@ A second new tool, `replace_file`, replaces the whole text of a file that exists
 | TOOL-53 | Nothing is replaced before the user agrees, whatever the setting for tools is. The difference between the old and the new text is shown first |
 | TOOL-54 | Only a file that the model has read in full in that dialog can be replaced, and only if its text is still the same |
 | TOOL-55 | Once the user agrees, the text is replaced in the tab as one undo step, and saved |
+| TOOL-56 | Once the user agrees, a change from `edit_file` is saved too. Only a file with unsaved text of the user is changed and not saved |
 
-TOOL-12 and TOOL-14 to TOOL-17 hold for new files too. TOOL-13 holds only for `edit_file`. TOOL-14 to TOOL-17 hold for replacing too. TOOL-11 is extended by TOOL-45 and TOOL-52.
+TOOL-12 and TOOL-14 to TOOL-17 hold for new files too. TOOL-13 holds only for `edit_file`, and no longer says that a change is left unsaved: TOOL-56 replaces that. TOOL-14 to TOOL-17 hold for replacing too. TOOL-11 is extended by TOOL-45 and TOOL-52.
 
 ## 3. The tool
 
@@ -151,7 +154,7 @@ A file from `create_file` is on disk, so the tools see it like any other. But a 
 2. If something is there now, nothing of the step is made, and the model gets the error in section 3.
 3. The missing folders are made and the files are written, in a way that fails if a file has appeared there meanwhile.
 4. If one cannot be written, the files and folders that this step has made are removed again, files that it has replaced get their old text back, and nothing else of the step is made. A folder that has something else in it by then stays. The model and the user are told why.
-5. Then the changes of the step are made in their tabs, and left unsaved as before.
+5. The changes of the step are made in their tabs, each file as one undo step, and saved. They belong to the same step: if one cannot be saved, 4 holds for all of it, and the tabs get their old text back too. **A file with unsaved text of the user is changed in its tab, but not saved,** as that text is theirs to save. The question says so before, and the model is told that the file is not saved yet.
 6. The new file opens in a tab, saved, and comes to the front with the cursor at its beginning. If the step creates several, that is the first of them.
 
 `Ctrl+Z` in the new tab empties the text, but does not delete the file. That is up to the user.
@@ -237,6 +240,7 @@ Recorded are how many had the right effect, how many steps they took, and **how 
 - **The tab:** it is in front and saved, also for an empty file; the first of several; undo leaves the file on disk
 - **Saving:** one and several missing folders, no permission, outside the workspace
 - **Replacing:** a file read in part, read in several calls, or changed since; line ends; unsaved text of the user; undo; with an edit in the same step, in both orders; a step that fails afterwards, after which the old text is back
+- **Changes from `edit_file`:** saved after the answer and not before; unsaved text of the user stays unsaved; a change that cannot be saved; what the model is told each time
 - **After stopping:** the next request has the exchange
 - **Yolo mode:** the file and its folders are on disk without a question, and each rule in section 4 still refuses
 
@@ -250,7 +254,8 @@ After the [change to *workspace*](spec-workspace.md) and [the one place for appr
 | 2 | `create_file` in `tools.rs`, and in `--ask` | Section 11 is done, and its results are in [checks.md](checks.md). The editor does not offer the tool yet |
 | 3 | The row, the question, the tab, and saving with folders | TOOL-45 to TOOL-51, with both servers |
 | 4 | `replace_file`, in `--ask` first and then in the editor | TOOL-52 to TOOL-55, with both servers, and section 11 is done for it |
-| 5 | README, which says today that nothing can be created, and is to recommend a Git repository as the workspace, the specification and the checks | [checks.md](checks.md) has a row for each requirement |
+| 5 | `edit_file` saves once the user has agreed | TOOL-56, and TOOL-13 is changed in the specification for v0.1 and in [checks.md](checks.md) |
+| 6 | README, which says today that nothing can be created, and is to recommend a Git repository as the workspace, the specification and the checks | [checks.md](checks.md) has a row for each requirement |
 
 ## 14. Decisions
 
@@ -258,7 +263,7 @@ All decided by the owner on 30 December 2026.
 
 | | Question | Decision |
 |---|---|---|
-| 1 | A tab that is not saved, or a file on disk at once? | **On disk at once,** when the user has agreed, so that a compiler sees it. Changes from `edit_file` stay unsaved as before |
+| 1 | A tab that is not saved, or a file on disk at once? | **On disk at once,** when the user has agreed, so that a compiler sees it. |
 | 2 | Its own setting? | **No.** It goes with `edits` |
 | 3 | May saving create missing folders, also for the user's own tabs? | **Yes, in the workspace.** The price: a mistyped folder is created, and no longer an error |
 | 4 | May the tools see the user's own tabs that have a path but no file? | **Yes,** by the same rules as other unsaved text |
@@ -267,3 +272,4 @@ All decided by the owner on 30 December 2026.
 | 7 | A tool to replace a whole file? | **Yes,** `replace_file`, in addition to the other two |
 | 8 | Is a replacement saved at once? | **Yes,** when the user has agreed, and without a question in yolo mode |
 | 9 | Does yoke keep earlier versions of files? | **No.** For that, a Git repository as the workspace is recommended |
+| 10 | Does `edit_file` save too, once the user has agreed? | **Yes,** like the other two, except in a file with unsaved text of the user |
