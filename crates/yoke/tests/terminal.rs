@@ -88,6 +88,10 @@ impl Editor {
         if let Some((name, value)) = variable {
             command.env(name, value);
         }
+        if variable.is_some_and(|(name, _)| name == "TMUX") {
+            let path = std::env::var("PATH").unwrap();
+            command.env("PATH", format!("{}/bin:{path}", folder.display()));
+        }
         let size = Winsize {
             ws_row: ROWS,
             ws_col: COLUMNS,
@@ -260,6 +264,46 @@ fn the_first_start_creates_settings_and_quitting_keeps_a_change() {
         changed,
         text.replace("soft-wrap = true", "soft-wrap = false")
     );
+}
+
+#[test]
+fn copies_have_the_line_ends_of_the_setting() {
+    for (settings, sent) in [
+        ("", "b25lCnR3bwo="),
+        ("copy-line-ends = \"windows\"", "b25lDQp0d28NCg=="),
+    ] {
+        for text in ["one\ntwo\n", "one\r\ntwo\r\n"] {
+            let folder = folder(&[("a.txt", text), ("config/yoke/settings.toml", settings)]);
+            let mut editor = Editor::start(folder.path(), &["a.txt"]);
+            editor.shows("1 one");
+            editor.send(b"\x01\x03");
+            editor.shows("copy sent to terminal");
+            let screen = editor.screen.lock().unwrap();
+            let bytes = String::from_utf8_lossy(&screen.bytes).into_owned();
+            assert!(bytes.contains(&format!("\x1b]52;c;{sent}")), "{bytes:?}");
+        }
+    }
+}
+
+#[test]
+fn a_paste_in_tmux_gets_the_line_ends_that_were_copied() {
+    let tmux = "#!/bin/sh
+case $1 in
+list-buffers) printf '9 buffer1\\n7 buffer0\\n';;
+show-buffer) printf 'a\\r\\n\\r\\nb\\n';;
+*) echo SSH_CONNECTION=test;;
+esac
+";
+    let folder = folder(&[("a.txt", ""), ("bin/tmux", tmux)]);
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(folder.path().join("bin/tmux"), mode).unwrap();
+    let mut editor = Editor::start_with(folder.path(), &["a.txt"], Some(("TMUX", "test")));
+    editor.shows("a.txt");
+    // The keys after it wait until tmux has answered.
+    editor.send(b"\x1b[200~a\r\r\r\rb\r\x1b[201~end\x13");
+    editor.shows("saved");
+    let text = fs::read_to_string(folder.path().join("a.txt")).unwrap();
+    assert_eq!(text, "a\n\nb\nend");
 }
 
 #[test]

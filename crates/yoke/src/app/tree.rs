@@ -443,7 +443,7 @@ impl App {
             self.notice = "this path is not valid UTF-8, so it cannot be copied".into();
             return;
         };
-        self.clipboard.copy(vec![path.to_owned()]);
+        self.copy(vec![path.to_owned()]);
     }
 
     // ---- dragging ----
