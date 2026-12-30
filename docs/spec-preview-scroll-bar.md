@@ -120,7 +120,7 @@ Scrolling by the bar changes only the first row of the preview. The text does no
 - It follows again at the first draw where **the first source line on screen is another one** and the preview does not have the focus. It then jumps to that line's block. Scrolling within one long wrapped line does not count.
 - While the preview has the focus, it does not follow. After leaving it, the rule above applies.
 
-**Changed width (MD-8).** Today a layout of another width forgets the line, so a preview without the focus goes back to the text [V, `preview.rs` 292]. A user who scrolls by the bar and then makes the preview wider would lose the place. The same happens after `F9`, `Alt+.` and `Esc`. The new rule, in `previewed`:
+**Changed width (MD-8).** Today a layout of another width forgets the line, so a preview without the focus goes back to the text [V, `preview.rs` 292]. A user who scrolls by the bar and then makes the preview wider would lose the place. The same happens after `F9`, moving the edge and `Esc`. The new rule, in `previewed`:
 
 - `Page::scrolled` says that the user has scrolled the preview since the text last moved. The bar, the wheel and the keys set it, and following clears it.
 - If it is set, or if the preview has the focus, the preview keeps its place with `same_place`.
@@ -179,7 +179,7 @@ Scrolling by the bar changes only the first row of the preview. The text does no
 | `the_bars_the_edge_and_a_selection_stay_apart` | After a missed release of each, a press on another moves only that one; a selection goes on across the bar; the wheel over the bar scrolls the preview |
 | `a_new_layout_does_not_let_go_of_the_bar` | Change the height and the width during a drag, then drag to the end |
 | `a_preview_scrolled_by_its_bar_follows_again_when_the_text_scrolls` | It stays while typing in the same screen, and follows after the text scrolls by a line |
-| `a_scrolled_preview_keeps_its_place_when_its_width_changes` (MD-8) | After the bar and after the wheel, without the focus; after `F9`, `Alt+.`, `Esc`; one that was not scrolled still follows |
+| `a_scrolled_preview_keeps_its_place_when_its_width_changes` (MD-8) | After the bar and after the wheel, without the focus; after `F9`, moving the edge, `Esc`; one that was not scrolled still follows |
 | `pressing_the_handle_of_the_text_scrolls_nothing` (EDIT-21) | 1,000 lines, first line 51 |
 
 By hand, as check 19: *Show the preview of a long Markdown file, and drag the handle on its right to both ends, with each theme. The text stays. Scroll the text: the preview follows again. In tmux, release over another pane and move back: the page stays.*
