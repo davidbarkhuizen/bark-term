@@ -62,6 +62,20 @@ curl http://SERVER:11434/api/generate -d '{
 
 Ollama may load the model again when the value changes. So leave out the first answer after a change, and measure each value twice.
 
+## Keep the beginning of a dialog the same
+
+**In short:** a server reads a dialog again from the first place that has changed. Tools are at the beginning, so changing them in the middle of a dialog is expensive.
+
+**Measured** on 30 December 2026 with the same server and model, for a dialog of about 2,900 tokens that the server had just read:
+
+| | Time to read |
+|---|---|
+| The next question, with the same tools | 1.1 s |
+| 350 tokens more, with the same tools | 5.5 s |
+| 350 tokens more, as three new tools in the list | 45.1 s |
+
+In yoke, this happens when tools or changes are turned on or off for a dialog. It is best done before the first question. [Toolboxes](spec-llm-toolboxes.md) are designed around it.
+
 ## Ollama: set the size of the context
 
 **In short:** set `num-ctx` in `llm.toml`. Without it, Ollama used only 4,096 tokens on the server that was measured, which is too few for tools. 65,536 is a good value for `qwen3.6:35b-a3b`, if the server has 24 GB of memory to spare.

@@ -116,7 +116,7 @@ TOOL-3 stays as it is: with `ask`, results are sent only after the user agrees. 
 | `simulate_cache_behavior` | Later | One of its results is not defined | |
 | `run_in_docker_container` | None | Replaced by the service's sandbox | |
 
-So a model gets 15 tools of this kind, beside those for reading and edits. The tools specification warns that many tools make a small model choose badly. The owner's answer is that the tools are made for a competent one. [Section 13](#13-trying-it-first) measures both, and a model that cannot use them does not have to be given them, as they are off at first.
+These 15 tools are the first [toolbox](spec-llm-toolboxes.md), `assembler`. A model gets them only if the user opened the box for the project or the dialog, or if the model opened it because it needed it. The tools specification warns that many tools make a small model choose badly. The owner's answer is that the tools are made for a competent one. [Section 13](#13-trying-it-first) measures both, and a model that cannot use them does not have to be given them, as they are off at first.
 
 The parts are the order of work ([section 14](#14-order-of-work)). They are **[N]**.
 
@@ -778,7 +778,7 @@ The rule of the tools specification holds: reading private files, reading hostil
 | | |
 |---|---|
 | `Esc` | Ends a job. Stops the program of a session where it is |
-| Closing the tab, quitting, turning off tools or programs, opening another project | Deletes the workspace, and with it all that runs |
+| Closing the tab, quitting, turning off tools, stopping programs, opening another project | Deletes the workspace, and with it all that runs |
 | yoke crashes | The service deletes the workspace when it has not been used for a time |
 | The service ends | The next call says `no_service` or `session_invalid`. Sources are in the project or in the dialog, so nothing is lost |
 
@@ -797,10 +797,10 @@ The rule of the tools specification holds: reading private files, reading hostil
 In `llm.toml`:
 
 ```toml
-[ollama]
-# Whether the model may also build and run programs, in the sandbox of the
-# service for programs. You are asked once in each dialog. off or ask
-programs = "off"
+[toolboxes]
+# off, offer (the model opens it when it needs it) or open. For single
+# projects too: see the specification of toolboxes.
+assembler = "offer"
 
 [programs]
 # How to reach the service: address, secret and certificate. This is the default,
@@ -808,7 +808,7 @@ programs = "off"
 # service = "$XDG_RUNTIME_DIR/debug-sandbox-service/service.json"
 ```
 
-- `programs` has an effect only if `tools` is `ask` or `on`. It does not need `edits`. There is no `on`.
+- The box has an effect only if `tools` is `ask` or `on`. It does not need `edits`. An open box is no permission to run anything: the user is still asked once in each dialog.
 - An older yoke refuses an `llm.toml` with a setting that it does not know [V].
 - A dialog that is opened again has the setting it had, but asks again.
 
@@ -816,20 +816,20 @@ programs = "off"
 |---|---|---|
 | Allow or Stop LLM Programs | | For this dialog. If tools are off: `turn on tools first`. Without the service: `the service for programs is not running` |
 
-The header says `tools: ask, edits, programs`. While something runs, it says `building`, `running` or `debugging 14/100`. Rows are as for other tools. Many steps of a session in a row are one row that unfolds, such as `▸ 23 steps in sort`, so that the dialog stays readable.
+The header says `tools: ask, edits, [assembler]`. While something runs, it says `building`, `running` or `debugging 14/100`. Rows are as for other tools. Many steps of a session in a row are one row that unfolds, such as `▸ 23 steps in sort`, so that the dialog stays readable.
 
 ## 11. Structure
 
 | Where | Change |
 |---|---|
 | `yoke-llm` | None. Tools, calls and results are general already [V] |
-| `yoke/src/tools.rs` | `all(edits)` and `Arguments::of(call, edits)` get what is allowed as one value, instead of a second `bool`. Kinds of arguments from section 5 |
+| `yoke/src/tools.rs` | The box `assembler`. What is allowed is one value by then ([toolboxes](spec-llm-toolboxes.md#7-how-it-is-built)). Kinds of arguments from section 5 |
 | `yoke/src/tools/programs.rs` (new) | The tools: arguments, the sources to send, requests, and results in the form of section 6 |
 | `yoke/src/tools/service.rs` (new) | The client: finding the service, the secret, waiting, `after_stop`, errors |
 | `yoke/src/app/dialog/steps.rs` | The question, `Doing::Waiting` for it, the number of steps, and the words in the header |
 | `yoke/src/app/dialog.rs` | The workspace, the session and the user's answer belong to the `Dialog`, and end with it |
-| `yoke/src/dialogs.rs` | `programs` in the question's line, as for `edits`. Calls and results fit as they are |
-| `yoke/src/llm.rs`, `main.rs` | The settings, and `--programs` for `--ask` |
+| `yoke/src/dialogs.rs` | None beyond that for toolboxes. Calls and results fit as they are |
+| `yoke/src/llm.rs`, `main.rs` | The settings of the service. `--boxes assembler` for `--ask` comes with toolboxes |
 | `yoke/src/command.rs` | The command |
 
 - **HTTP.** `yoke-llm` has `ureq` for the models' servers [V]. The client uses the same, so no new crate is expected; that it can accept one given certificate is to be checked [A]. The size of the program is measured.
@@ -869,7 +869,7 @@ By hand, in the tab, with both servers: the loop of section 7, refusing, looking
 
 ## 13. Trying it first
 
-As for edits, `yoke --ask SERVER FOLDER --programs` comes first. It prints each call, and does not ask: the user chose the folder, and the sandbox holds.
+As for edits, `yoke --ask SERVER FOLDER --boxes assembler` comes first. It prints each call, and does not ask: the user chose the folder, and the sandbox holds.
 
 At least 20 small tasks for each server: write a program with known output, repair one that does not assemble, one that crashes, one with a wrong result that shows only after many rounds of a loop. Recorded are the right results, the requests to the model, the wrong calls, the time, and the tokens, also those that the list of tools takes in each request.
 
@@ -886,8 +886,9 @@ At least 20 small tasks for each server: write a program with known output, repa
 
 | | What | Where | Done when |
 |---|---|---|---|
+| 0 | [Toolboxes](spec-llm-toolboxes.md), up to its step 3 | yoke | [Its section 10](spec-llm-toolboxes.md#10-order-of-work) |
 | 1 | The service, up to its first release | Its own repository | [Its section 14](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#14-order-of-work) |
-| 2 | The client, part 1, and `--ask` with `--programs` | yoke | Section 13 is done for part 1 |
+| 2 | The client, part 1, in the box, with `--ask` | yoke | Section 13 is done for part 1 |
 | 3 | Part 2 | yoke | Section 13 is done for both parts |
 | 4 | The question, the settings, the command and the rows | yoke | TOOL-18 to TOOL-28, with both servers |
 | 5 | README, the other specifications, and the checks by hand | yoke | [checks.md](checks.md) has a row for each requirement |
@@ -902,7 +903,7 @@ Open. The text above assumes the recommendations.
 
 | | Question | Recommendation |
 |---|---|---|
-| 1 | Are the tools off until the user sets `programs = "ask"`? | **Yes,** as with edits at their start |
+| 1 | Is the box off until the user changes it? | **Yes,** as with edits at their start |
 | 2 | Is a shared kernel safe enough? | **On a machine of its own, yes,** which is the plan. On the user's own machine, only for programs that a model writes for its user |
 | 3 | How many steps may a question have while a session is open? | **To be found out** by research and tests ([section 13](#13-trying-it-first)). 100 is only the value to begin with |
 | 4 | Add `continue_execution`, `run_gdb_command` and `close_gdb_session`, which the dialog does not have? | **Yes.** Debugging does not work without the first. The second replaces a tool for each feature of GDB |
