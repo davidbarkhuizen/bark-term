@@ -80,7 +80,11 @@ impl Preview {
 }
 
 impl Page {
-    pub fn show(&mut self, sheet: Sheet) {
+    /// `keep` is whether the same text stays at the top in another width.
+    pub fn show(&mut self, sheet: Sheet, keep: bool) {
+        if keep && sheet.width != self.sheet.width {
+            self.top = sheet.same_place(&self.sheet, self.top);
+        }
         // In other rows, it would select another text.
         let same = |mark: &Mark| {
             let (from, to) = mark.rows();
@@ -227,10 +231,8 @@ impl App {
             && sheet.version >= preview.page.sheet.version
         {
             let page = &mut preview.page;
-            if sheet.width != page.sheet.width && (focused || page.scrolled) {
-                page.top = sheet.same_place(&page.sheet, page.top);
-            }
-            page.show(sheet);
+            let keep = focused || page.scrolled;
+            page.show(sheet, keep);
         }
     }
 
