@@ -1,6 +1,7 @@
 //! Dialogs whose model uses tools.
 
 mod edits;
+mod external;
 
 use serde_json::{Value, json};
 
@@ -521,7 +522,7 @@ fn a_model_opens_a_toolbox_without_a_project() {
     let lines = run.kept();
     assert_eq!(
         lines[1]["boxes"],
-        json!({ "project": "off", "time": "offer" })
+        json!({ "project": "off", "time": "offer", "external-llm": "off" })
     );
     let asked_last = lines.iter().rfind(|line| line["from"] == "user").unwrap();
     assert_eq!(asked_last["boxes"]["time"], "open");

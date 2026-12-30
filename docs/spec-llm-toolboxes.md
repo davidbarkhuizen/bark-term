@@ -1,6 +1,6 @@
 # Toolboxes for LLM dialogs
 
-Proposed on 30 December 2026, for v0.1. Steps 1 to 3 of [the order of work](#10-order-of-work) are built. Revised on the same day: the tools that exist are a box too, and an independent review changed how a box is opened, what happens when a dialog is opened again, and the order of work. "Today" means the code at `b9b6a4a`.
+Proposed on 30 December 2026, for v0.1. Steps 1 to 4 of [the order of work](#10-order-of-work) are built. Revised on the same day: the tools that exist are a box too, and an independent review changed how a box is opened, what happens when a dialog is opened again, and the order of work. "Today" means the code at `b9b6a4a`.
 
 **[V]** was read in the code or in documentation. **[T]** was tried on the user's own server. **[A]** is assumed.
 

@@ -1,6 +1,6 @@
 //! Runs `yoke --ask` against a server inside the test.
 
-use std::fs;
+use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -10,6 +10,7 @@ use std::thread;
 use std::time::Duration;
 
 use rustix::process::{Pid, Signal, kill_process};
+use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 
 /// Answers each question with "yes", or never if it contains "wait", and
 /// passes on what was sent.
@@ -61,10 +62,13 @@ fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
     }
     let edits = has("change it") && !has("tool_name");
     let opens = has("which day") && !has("tool_name");
-    let calls = edits || opens || has("for ever") || has("look") && !has("tool_name");
+    let outside = has("ask others") && !has("tool_name");
+    let calls = edits || opens || outside || has("for ever") || has("look") && !has("tool_name");
     asked(body);
     if calls {
-        let function = if edits {
+        let function = if outside {
+            r#"{"name":"query_external_llm","arguments":{"question":"Which\nversion?"}}"#
+        } else if edits {
             r#"{"name":"edit_file","arguments":{"path":"a.txt","old_text":"from","new_text":"by"}}"#
         } else if opens {
             r#"{"name":"open_toolbox","arguments":{"name":"time"}}"#
@@ -257,4 +261,116 @@ fn a_model_can_read_a_project() {
 
     let kept = fs::read_to_string(project.join("a.txt")).unwrap();
     assert_eq!(kept, "from the file\n");
+}
+
+/// Answers a question for the external model, and passes it on.
+fn query_proxy() -> (String, Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (send, sent) = channel();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut line, mut length) = (String::new(), 0);
+            while reader.read_line(&mut line).unwrap() > 2 {
+                if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            send.send(body["query"].as_str().unwrap().to_owned())
+                .unwrap();
+            let answer = serde_json::json!({ "uuid": body["uuid"], "answer": "seven" });
+            let answer = answer.to_string();
+            let length = answer.len();
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
+            write!(stream, "{head}{answer}").unwrap();
+        }
+    });
+    (address, sent)
+}
+
+#[test]
+fn a_question_for_the_external_model_is_agreed_to_in_the_terminal() {
+    let folder = tempfile::tempdir().unwrap();
+    let settings = folder.path().join("yoke");
+    fs::create_dir_all(&settings).unwrap();
+    fs::write(folder.path().join("questions"), "ask others\n").unwrap();
+    // The answers that the user types, if there is a terminal. Then what the
+    // proxy gets, and what the model gets.
+    let refused = "the user refused to send this question";
+    for (typed, put, result) in [
+        (Some("x\nw\n"), Some("Which version?"), "seven"),
+        (Some("r\n"), None, refused),
+        (None, None, refused),
+    ] {
+        let (address, sent) = ollama();
+        let (proxy, questions) = query_proxy();
+        let text = format!(
+            "[ollama]\naddress = \"{address}\"\nmodel = \"small\"\n\
+             [external-llm]\naddress = \"{proxy}\"\n"
+        );
+        fs::write(settings.join("llm.toml"), text).unwrap();
+        // In a session of its own, so that the terminal of whoever runs this
+        // test is not asked.
+        let mut command = Command::new("setsid");
+        let run = "exec \"$0\" --ask ollama --boxes external-llm < questions";
+        let flags = if typed.is_some() {
+            &["--wait", "--ctty"][..]
+        } else {
+            &["--wait"]
+        };
+        command
+            .args(flags)
+            .args(["sh", "-c", run, env!("CARGO_BIN_EXE_yoke")])
+            .current_dir(folder.path())
+            .env("XDG_CONFIG_HOME", folder.path())
+            // Nothing is there, so going through it would fail.
+            .env("ALL_PROXY", "http://127.0.0.1:1")
+            .env("HTTP_PROXY", "http://127.0.0.1:1")
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut terminal = None;
+        if typed.is_some() {
+            let outside = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+            grantpt(&outside).unwrap();
+            unlockpt(&outside).unwrap();
+            let name = ptsname(&outside, Vec::new()).unwrap();
+            let inside = File::options()
+                .read(true)
+                .write(true)
+                .open(name.to_str().unwrap())
+                .unwrap();
+            command.stdin(inside);
+            terminal = Some(File::from(outside));
+        } else {
+            command.stdin(Stdio::null());
+        }
+        let child = command.spawn().unwrap();
+        if let (Some(typed), Some(terminal)) = (typed, &mut terminal) {
+            let mut shown = String::new();
+            while !shown.contains("w sends, r refuses: ") {
+                let mut bytes = [0; 1000];
+                let count = terminal.read(&mut bytes).unwrap();
+                shown += &String::from_utf8_lossy(&bytes[..count]);
+            }
+            assert!(shown.contains("Send this question to brave.ai?"), "{shown}");
+            assert!(shown.contains("  Which version?"), "{shown}");
+            assert!(questions.try_recv().is_err());
+            terminal.write_all(typed.as_bytes()).unwrap();
+        }
+        let output = child.wait_with_output().unwrap();
+        let errors = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{errors}");
+        assert_eq!(questions.try_recv().ok().as_deref(), put);
+        let sent: Vec<String> = sent.try_iter().collect();
+        assert_eq!(sent.len(), 2, "{errors}");
+        assert!(sent[1].contains(result), "{}", sent[1]);
+    }
 }

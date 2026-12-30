@@ -2349,6 +2349,9 @@ impl App {
             Action::LlmTools(tools) => self.use_tools(tools),
             Action::Tools(id, answer) => self.answer_about_tools(id, answer),
             Action::Edits(id, agreed) => self.answer_about_changes(id, agreed),
+            Action::Outside(id, question, agreed) => {
+                self.answer_about_question(id, &question, agreed);
+            }
             Action::Browse(address) => self.browse(address),
             Action::ClearDialogs => {
                 self.keep_dialogs(dialogs::Job::Clear);

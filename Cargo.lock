@@ -2842,6 +2842,7 @@ dependencies = [
  "tempfile",
  "toml",
  "unicode-width",
+ "ureq",
  "vt100",
  "yoke-core",
  "yoke-llm",

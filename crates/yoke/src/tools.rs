@@ -1,11 +1,13 @@
 //! What a language model can do: list, read and search the files of a project,
-//! propose changes, and ask for the time. Nothing here changes anything, or knows about servers and the interface.
+//! propose changes, ask for the time, and put a question to another model.
+//! Nothing here changes anything, or knows about servers and the interface.
 //!
 //! A model is not trusted, and neither is a file that it has read. So nothing
 //! here reaches a file that project search would leave out.
 
 mod boxes;
 mod edit;
+pub mod external;
 mod time;
 
 use std::collections::{BTreeMap, HashMap};
@@ -118,10 +120,10 @@ pub fn is_search(call: &Call) -> bool {
     call.name == SEARCH
 }
 
-/// Whether what comes of a call has nothing of the user's in it. It is sent
-/// without a question.
+/// Whether what comes of a call has nothing of the user's in it. It is sent to
+/// the model without a question.
 pub fn is_harmless(call: &Call) -> bool {
-    is_opening(call) || time::has(&call.name)
+    is_opening(call) || time::has(&call.name) || external::has(&call.name)
 }
 
 /// Whether a model may use tools again, after this many steps.
@@ -145,6 +147,10 @@ pub struct Outcome {
     pub tells: bool,
     /// What the model wants to change. The result says that it was done.
     pub change: Option<Change>,
+    /// What the model wants to ask a third party, exactly as it would be sent.
+    /// The user has not agreed to it yet, and the result says that it was not
+    /// sent.
+    pub asks: Option<String>,
 }
 
 impl Outcome {
@@ -157,6 +163,7 @@ impl Outcome {
             why,
             tells: false,
             change: None,
+            asks: None,
         }
     }
 
@@ -178,6 +185,7 @@ impl Outcome {
             why: None,
             tells: false,
             change: None,
+            asks: None,
         }
     }
 }
@@ -275,6 +283,10 @@ pub fn run(
     for call in calls {
         let arguments = Arguments::of(call, allowed);
         outcomes.push(match (arguments, project) {
+            (Ok(arguments), _) if external::has(&call.name) => {
+                let prepared = external::prepare(call, &arguments);
+                prepared.unwrap_or_else(|failure| outcome(call, Err(failure)))
+            }
             (Ok(arguments), Some(project)) if is_edit(call) => {
                 changed(call, project.edit(&arguments, &mut texts, cancel))
             }
@@ -330,6 +342,7 @@ fn outcome(call: &Call, found: Found) -> Outcome {
         why: why.map(str::to_owned),
         tells,
         change: None,
+        asks: None,
     }
 }
 
@@ -799,6 +812,9 @@ fn label(call: &Call) -> String {
         return label;
     };
     let text = |name| arguments.text(name).ok().flatten().map(short);
+    if let Some(question) = external::question(call) {
+        label += &format!(" {}", short(&question));
+    }
     if let Some(pattern) = text("pattern") {
         label += &format!(" \"{pattern}\"");
     }

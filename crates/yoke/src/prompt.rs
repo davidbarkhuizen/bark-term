@@ -43,6 +43,9 @@ pub enum Action {
     Tools(Id, ToolAnswer),
     /// Whether the changes that a model proposes in this dialog are made.
     Edits(Id, bool),
+    /// Whether this question of a model in this dialog is sent to a third
+    /// party.
+    Outside(Id, String, bool),
     /// Open an address in the browser.
     Browse(String),
 }
@@ -71,14 +74,22 @@ pub enum Prompt {
 }
 
 impl Prompt {
-    /// Whether it asks to send what tools found, or to change files. Closing that changes nothing.
+    /// Whether it asks to send something for a model, or to change files.
+    /// Closing that changes nothing.
     pub fn is_about_tools(&self) -> bool {
         let Self::Choice { options, .. } = self else {
             return false;
         };
         matches!(
             options[..],
-            [(_, _, Action::Tools(..) | Action::Edits(..)), ..]
+            [
+                (
+                    _,
+                    _,
+                    Action::Tools(..) | Action::Edits(..) | Action::Outside(..)
+                ),
+                ..
+            ]
         )
     }
 }

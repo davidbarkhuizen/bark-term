@@ -9,12 +9,13 @@ use std::time::Instant;
 
 use yoke_llm::{Call, Stop, Usage, ask};
 
-use super::{App, AppMessage, Dialog, ONLY_IN_DIALOG, Update, size};
+use super::{App, AppMessage, Dialog, ONLY_IN_DIALOG, Update, like_a_key, size};
 use crate::app::project::count;
 use crate::dialogs::{End, Exchange, Step};
 use crate::disk::Id;
 use crate::llm::{Start, Tools};
 use crate::prompt::{Action, Item, List, Prompt, ToolAnswer};
+use crate::tools::external::{self, Asking, PROVIDER};
 use crate::tools::{self, Allowed, Boxes, Outcome, State, Toolbox};
 
 pub(super) const REFUSED: &str = "the user refused";
@@ -50,12 +51,26 @@ enum Doing {
     },
     /// The user has agreed to changes, but they are not made yet.
     Changing,
-    /// For the user to agree to what is sent or, after that, to changes.
+    /// The user has agreed to a question, and a third party answers it.
+    Outside {
+        _asking: Asking,
+    },
+    /// For the user to agree.
     Waiting {
-        changes: bool,
+        about: About,
         /// The question was shown.
         asked: bool,
     },
+}
+
+/// What the user has to agree to, in this order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum About {
+    /// That what the tools found is sent to the model.
+    Results,
+    /// That a question goes to a third party. Each is asked about alone.
+    Question,
+    Changes,
 }
 
 /// Stops the tools when it is dropped.
@@ -107,14 +122,19 @@ impl Running {
 }
 
 impl Dialog {
-    pub(super) fn is_waiting_for_changes(&self) -> bool {
-        self.running
-            .as_ref()
-            .is_some_and(|r| matches!(r.doing, Doing::Waiting { changes: true, .. }))
+    fn waits_for(&self) -> Option<About> {
+        match self.running.as_ref()?.doing {
+            Doing::Waiting { about, .. } => Some(about),
+            _ => None,
+        }
     }
 
-    /// The user has to say whether what tools found is sent, or whether a
-    /// file is changed.
+    pub(super) fn is_waiting_for_changes(&self) -> bool {
+        self.waits_for() == Some(About::Changes)
+    }
+
+    /// The user has to say whether something is sent, or whether a file is
+    /// changed.
     pub fn is_waiting(&self) -> bool {
         self.running.as_ref().is_some_and(Running::is_waiting)
     }
@@ -195,8 +215,8 @@ impl Dialog {
                 shown += ", edits";
             }
             // The one for the project is what everybody expects.
-            for name in boxes.open().filter(|name| *name != Toolbox::Project.name()) {
-                shown += &format!(", {name}");
+            for toolbox in boxes.open().filter(|t| *t != Toolbox::Project) {
+                shown += &format!(", {}", toolbox.shown());
             }
             shown
         }
@@ -345,15 +365,15 @@ impl App {
         dialog.version += 1;
         match running.start.tools {
             Tools::Off => self.refuse(id),
-            Tools::Ask if found => self.wait_for_user(id, false),
-            _ => self.ask_for_changes(id),
+            Tools::Ask if found => self.wait_for_user(id, About::Results),
+            _ => self.ask_outside(id),
         }
     }
 
-    pub(super) fn wait_for_user(&mut self, id: Id, changes: bool) {
+    pub(super) fn wait_for_user(&mut self, id: Id, about: About) {
         if let Some(running) = self.dialog(id).and_then(|dialog| dialog.running.as_mut()) {
             let asked = false;
-            running.does(Doing::Waiting { changes, asked }, "waiting for you");
+            running.does(Doing::Waiting { about, asked }, "waiting for you");
         }
     }
 
@@ -367,6 +387,91 @@ impl App {
         Some(running.number)
     }
 
+    /// Goes on with the questions for a third party, one after the other. None
+    /// is sent before the user has agreed to it, whatever the setting for
+    /// tools is.
+    fn ask_outside(&mut self, id: Id) {
+        let Some(dialog) = self.dialog(id) else {
+            return;
+        };
+        let off = dialog.running.as_ref().map(|r| r.start.tools) == Some(Tools::Off);
+        let step = dialog.exchanges.last().and_then(|e| e.steps.last());
+        if !step.is_some_and(|step| step.calls.iter().any(|(_, o)| o.asks.is_some())) {
+            self.ask_for_changes(id);
+        } else if off {
+            // The user has turned off tools meanwhile.
+            self.refuse(id);
+        } else {
+            self.wait_for_user(id, About::Question);
+        }
+    }
+
+    /// `question` is what the user saw.
+    pub(in crate::app) fn answer_about_question(&mut self, id: Id, question: &str, agreed: bool) {
+        let sender = self.sender.clone();
+        let Some(dialog) = self
+            .dialog(id)
+            .filter(|dialog| dialog.waits_for() == Some(About::Question))
+        else {
+            return;
+        };
+        let step = dialog.exchanges.last_mut().and_then(|e| e.steps.last_mut());
+        let (Some(step), Some(running)) = (step, &mut dialog.running) else {
+            return;
+        };
+        let mut calls = step.calls.iter_mut();
+        let Some(place) = calls.position(|(_, outcome)| outcome.asks.is_some()) else {
+            return;
+        };
+        let (call, outcome) = &mut step.calls[place];
+        if outcome.asks.as_deref() != Some(question) {
+            return;
+        }
+        dialog.version += 1;
+        if !agreed {
+            *outcome = Outcome::refused(call, external::REFUSED);
+            self.ask_outside(id);
+            return;
+        }
+        *outcome = external::on_its_way(call);
+        dialog.runs += 1;
+        let number = dialog.runs;
+        running.number = number;
+        let report = move |outcome| {
+            let update = Update::Answered(number, place, outcome);
+            let _ = sender.send(AppMessage::Dialog(id, update));
+        };
+        let question = question.to_owned();
+        let _asking = running.start.external.ask(call, question, report);
+        running.does(Doing::Outside { _asking }, ASKING);
+        // Whatever happens now, it was sent.
+        let line = step.asked_line(place);
+        self.add_to_file(id, line);
+    }
+
+    /// The answer of a third party goes to the model without a question.
+    pub(super) fn answered(&mut self, id: Id, place: usize, answer: Outcome) {
+        let Some(dialog) = self.dialog(id) else {
+            return;
+        };
+        let step = dialog.exchanges.last_mut().and_then(|e| e.steps.last_mut());
+        let (Some(step), Some(running)) = (step, &mut dialog.running) else {
+            return;
+        };
+        let Some((call, outcome)) = step.calls.get_mut(place) else {
+            return;
+        };
+        let full = Outcome::refused(call, tools::FULL);
+        *outcome = answer;
+        let all: Vec<_> = step.calls.iter().map(|(_, o)| o.clone()).collect();
+        if !tools::fits(running.context, running.usage, &all) {
+            running.last = true;
+            step.calls[place].1 = full;
+        }
+        dialog.version += 1;
+        self.ask_outside(id);
+    }
+
     /// Changes come last, so that nothing can say afterwards that they were
     /// not made.
     fn ask_for_changes(&mut self, id: Id) {
@@ -378,7 +483,7 @@ impl App {
         if !step.is_some_and(|step| step.calls.iter().any(|(_, o)| o.change.is_some())) {
             self.send_step(id);
         } else if allowed {
-            self.wait_for_user(id, true);
+            self.wait_for_user(id, About::Changes);
         } else {
             // The user has stopped edits meanwhile.
             self.refuse_changes(id, REFUSED);
@@ -410,12 +515,15 @@ impl App {
         let all = dialog.running.as_ref().is_some_and(|running| running.last);
         let step = dialog.exchanges.last_mut().and_then(|e| e.steps.last_mut());
         for (call, outcome) in step.into_iter().flat_map(|step| &mut step.calls) {
-            // About changes there is another question.
-            if (all || outcome.change.is_none()) && !tools::is_harmless(call) {
+            // About changes, and about questions for others, there is another
+            // question. What was answered already is not lost.
+            let own = outcome.change.is_some() || outcome.asks.is_some();
+            let harmless = tools::is_harmless(call) && outcome.asks.is_none();
+            if (all || !own) && !harmless {
                 *outcome = Outcome::refused(call, REFUSED);
             }
         }
-        self.ask_for_changes(id);
+        self.ask_outside(id);
     }
 
     /// The question about what the tools found, unless it was closed to look
@@ -433,17 +541,26 @@ impl App {
         let (Some(step), Some(running)) = (step, &mut dialog.running) else {
             return;
         };
-        let Doing::Waiting { asked, changes } = &mut running.doing else {
+        let Doing::Waiting { asked, about } = &mut running.doing else {
             return;
         };
         if *asked && !expected {
             return;
         }
         *asked = true;
-        if *changes {
-            let (question, options) = self.question_about_changes(id);
-            self.show_question(question, options, expected);
-            return;
+        match about {
+            About::Results => {}
+            About::Question => {
+                let asks = step.calls.iter().find_map(|(_, o)| o.asks.clone());
+                let (question, options) = question_for_others(id, asks.unwrap_or_default());
+                self.show_question(question, options, expected);
+                return;
+            }
+            About::Changes => {
+                let (question, options) = self.question_about_changes(id);
+                self.show_question(question, options, expected);
+                return;
+            }
         }
         let found = step.calls.iter();
         let found = found.filter(|(call, o)| o.change.is_none() && !tools::is_harmless(call));
@@ -477,15 +594,15 @@ impl App {
     pub(in crate::app) fn answer_about_tools(&mut self, id: Id, answer: ToolAnswer) {
         let Some(dialog) = self
             .dialog(id)
-            .filter(|dialog| dialog.is_waiting() && !dialog.is_waiting_for_changes())
+            .filter(|dialog| dialog.waits_for() == Some(About::Results))
         else {
             return;
         };
         match answer {
-            ToolAnswer::Send => self.ask_for_changes(id),
+            ToolAnswer::Send => self.ask_outside(id),
             ToolAnswer::Always => {
                 dialog.set_tools(Tools::On);
-                self.ask_for_changes(id);
+                self.ask_outside(id);
             }
             ToolAnswer::Refuse => self.refuse(id),
         }
@@ -522,6 +639,8 @@ impl App {
             for (call, outcome) in step.into_iter().flat_map(|step| &mut step.calls) {
                 if outcome.change.is_some() {
                     *outcome = Outcome::refused(call, "stopped before it was made");
+                } else if outcome.asks.is_some() {
+                    *outcome = Outcome::refused(call, "stopped before it was sent");
                 }
             }
             dialog.end(End::Stopped);
@@ -597,4 +716,20 @@ impl App {
     }
 }
 
+/// The question is whole here too, as its row may be out of sight.
+fn question_for_others(id: Id, asks: String) -> (String, Vec<(char, &'static str, Action)>) {
+    let mut question = format!("Send this question to {PROVIDER}? \"{asks}\"");
+    let look = external::long_words(&asks);
+    if !look.is_empty() {
+        question += &format!(" {}", like_a_key(&look));
+    }
+    // Keys of their own, so that a habit from other questions does not send it.
+    let options = vec![
+        ('w', "Send", Action::Outside(id, asks.clone(), true)),
+        ('r', "Refuse", Action::Outside(id, asks, false)),
+    ];
+    (question, options)
+}
+
+const ASKING: &str = "asking brave.ai";
 const NO_GIT: &str = "tools on: this is not a Git repository, so every file in it can be read";

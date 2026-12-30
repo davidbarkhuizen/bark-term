@@ -11,7 +11,7 @@ use yoke_llm::Call;
 use yoke_project::{LoadError, Loaded};
 use yoke_tui::printable;
 
-use super::steps::REFUSED;
+use super::steps::{About, REFUSED};
 use super::{App, AppMessage, Update};
 use crate::app::project::count;
 use crate::disk::{Id, load};
@@ -174,7 +174,7 @@ impl App {
             *before = outcome;
         }
         self.notice = "the text has changed: look at the changes again".into();
-        self.wait_for_user(id, true);
+        self.wait_for_user(id, About::Changes);
     }
 
     /// The calls of the last step whose changes wait for the user.
@@ -235,7 +235,7 @@ impl App {
     }
 }
 
-/// Whether the changes of a step were not made yet.
+/// Whether something waits for the user, who has to see all of it.
 pub(super) fn is_open(outcome: &Outcome, sent: bool) -> bool {
-    outcome.change.is_some() && !sent
+    !sent && (outcome.change.is_some() || outcome.asks.is_some())
 }

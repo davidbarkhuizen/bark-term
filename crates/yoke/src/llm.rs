@@ -3,12 +3,12 @@
 mod projects;
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{self, BufRead, Write, stdin, stdout};
+use std::io::{self, BufRead, BufReader, IsTerminal, Write, stdin, stdout};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Sender, channel};
 use std::{env, fs, thread};
 
 use signal_hook::consts::SIGINT;
@@ -22,6 +22,7 @@ use yoke_tui::printable;
 
 use self::projects::{Instructions, Toolboxes};
 use crate::config;
+use crate::tools::external::{self, Asking, PROVIDER, Proxy};
 use crate::tools::{self, Allowed, Outcome, Project};
 
 const KEY_VARIABLE: &str = "DEEPSEEK_API_KEY";
@@ -39,6 +40,7 @@ pub struct Settings {
     context: Option<u32>,
     toolboxes: Toolboxes,
     instructions: Instructions,
+    external: Proxy,
 }
 
 /// What a server is doing before a reply begins.
@@ -102,6 +104,7 @@ impl Default for Settings {
             context: None,
             toolboxes: Toolboxes::default(),
             instructions: Instructions::default(),
+            external: Proxy::default(),
         }
     }
 }
@@ -132,6 +135,16 @@ impl Settings {
                 "prompt" => {
                     let read = Instructions::read(values);
                     settings.instructions = read.map_err(|e| format!("prompt: {e}"))?;
+                }
+                "external-llm" => {
+                    for (name, value) in values {
+                        if name != "address" {
+                            return Err(unknown(&name));
+                        }
+                        let address = value.as_str().ok_or("address must be text")?;
+                        let proxy = Proxy::at(address);
+                        settings.external = proxy.map_err(|e| format!("external-llm: {e}"))?;
+                    }
                 }
                 "deepseek" => settings
                     .deepseek
@@ -186,6 +199,8 @@ pub struct Start {
     /// For the first question of a dialog, which then keeps what they say.
     pub toolboxes: Toolboxes,
     pub instructions: Instructions,
+    /// For questions to another model.
+    pub external: Proxy,
     context: Option<u32>,
 }
 
@@ -248,6 +263,7 @@ pub fn start(folder: &Path, want: Option<Want>) -> Result<Start, String> {
         edits: wanted.edits,
         toolboxes: settings.toolboxes,
         instructions: settings.instructions,
+        external: settings.external,
         context,
     })
 }
@@ -291,6 +307,13 @@ edits = \"off\"
 project = \"open\"
 # The clock, and sums with dates
 time = \"offer\"
+# Ask another model, brave.ai, which can search the web. It needs
+# yoke-query-proxy, and each question is sent only if you agree
+external-llm = \"off\"
+
+# Where yoke-query-proxy is. Only on this machine, as it has no password.
+[external-llm]
+address = \"http://127.0.0.1:8081\"
 
 # Other states for a project, or for all below a folder
 # [[toolboxes.projects]]
@@ -387,6 +410,10 @@ enum Next {
     Reply(Event),
     /// What came of the calls in the question with this number.
     Results(usize, Vec<Outcome>, Allowed),
+    /// What the external model answered, for the question with this number.
+    Answered(usize, Box<Outcome>),
+    /// A line from the terminal, or none if there will be no more.
+    Agreed(Option<String>),
     Interrupt,
 }
 
@@ -395,6 +422,47 @@ enum Doing {
     Asking(Stop),
     /// Set to stop the tools.
     Running(Arc<AtomicBool>),
+    /// The user has to agree to a question for the external model.
+    Agreeing,
+    Outside(#[expect(dead_code, reason = "it stops when it is dropped")] Asking),
+}
+
+/// Asks the user whether a question may go to the external model. That is on
+/// the terminal itself, as the input holds questions, and what is shown there
+/// may go to a file.
+struct Terminal {
+    /// The input is the terminal, so its lines can be answers.
+    is_input: bool,
+    /// Its lines are being read already.
+    reads: bool,
+}
+
+impl Terminal {
+    fn ask(&mut self, question: &str, lines: &Sender<Next>) -> io::Result<()> {
+        let mut terminal = fs::OpenOptions::new();
+        let mut terminal = terminal.read(true).write(true).open("/dev/tty")?;
+        let look = external::long_words(question);
+        if !look.is_empty() {
+            let look = look.join(" ");
+            writeln!(terminal, "[could be a key or encoded text: {look}]")?;
+        }
+        write!(
+            terminal,
+            "Send this question to {PROVIDER}?\n  {question}\nw sends, r refuses: "
+        )?;
+        terminal.flush()?;
+        if !self.is_input && !self.reads {
+            self.reads = true;
+            let send = lines.clone();
+            thread::spawn(move || {
+                for line in BufReader::new(terminal).lines().map_while(Result::ok) {
+                    let _ = send.send(Next::Agreed(Some(line)));
+                }
+                let _ = send.send(Next::Agreed(None));
+            });
+        }
+        Ok(())
+    }
 }
 
 /// yoke's own files, which no model may see.
@@ -483,6 +551,13 @@ pub fn ask_each_line(
     let (mut number, mut begun, mut steps, mut last) = (0, 0, 0, false);
     let (mut reply, mut thinking) = (String::new(), String::new());
     let mut calls: Vec<Call> = Vec::new();
+    // What came of the calls, while something of it is asked elsewhere.
+    let mut outcomes: Vec<Outcome> = Vec::new();
+    let mut asked = None;
+    let mut terminal = Terminal {
+        is_input: stdin().is_terminal(),
+        reads: false,
+    };
     let mut used = Usage::default();
     loop {
         if doing.is_none() {
@@ -495,6 +570,14 @@ pub fn ask_each_line(
             }
         }
         let event = match next.recv().map_err(io::Error::other)? {
+            Next::Question(text)
+                if terminal.is_input
+                    && matches!(doing, Some(Doing::Agreeing))
+                    && matches!(text.trim(), "w" | "r") =>
+            {
+                let _ = send.send(Next::Agreed(Some(text)));
+                continue;
+            }
             Next::Question(text) => {
                 if !text.trim().is_empty() {
                     questions.push_back(text);
@@ -514,17 +597,72 @@ pub fn ask_each_line(
                     cancel.store(true, Ordering::Relaxed);
                     Event::Stopped
                 }
+                Some(Doing::Agreeing | Doing::Outside(_)) => Event::Stopped,
                 None => break,
             },
             // They may be for a question that was stopped.
-            Next::Results(of, ..) if of != number || doing.is_none() => continue,
-            Next::Results(_, mut outcomes, now) => {
-                allowed = now;
+            Next::Results(of, ..) | Next::Answered(of, _) if of != number || doing.is_none() => {
+                continue;
+            }
+            Next::Agreed(_) if !matches!(doing, Some(Doing::Agreeing)) => continue,
+            next @ (Next::Results(..) | Next::Answered(..) | Next::Agreed(_)) => {
+                let waits = outcomes.iter().position(|o| o.asks.is_some());
+                match next {
+                    Next::Results(_, found, now) => {
+                        allowed = now;
+                        outcomes = found;
+                    }
+                    Next::Answered(_, answer) => {
+                        if let Some(place) = asked {
+                            outcomes[place] = *answer;
+                            if !tools::fits(context, used, &outcomes) {
+                                last = true;
+                                outcomes[place] = Outcome::refused(&calls[place], tools::FULL);
+                            }
+                        }
+                    }
+                    Next::Agreed(line) => {
+                        let Some(place) = waits else { continue };
+                        let call = &calls[place];
+                        terminal.reads &= line.is_some();
+                        match line.as_deref().map(str::trim) {
+                            Some("w") => {
+                                let question = outcomes[place].asks.take().unwrap_or_default();
+                                outcomes[place] = external::on_its_way(call);
+                                asked = Some(place);
+                                eprintln!("[asking {PROVIDER}]");
+                                let send = send.clone();
+                                let report = move |outcome| {
+                                    let _ = send.send(Next::Answered(number, Box::new(outcome)));
+                                };
+                                let asking = start.external.ask(call, question, report);
+                                doing = Some(Doing::Outside(asking));
+                                continue;
+                            }
+                            Some("r") | None => {
+                                outcomes[place] = Outcome::refused(call, external::REFUSED);
+                            }
+                            // Not an answer, so it is asked again.
+                            Some(_) => {}
+                        }
+                    }
+                    _ => {}
+                }
                 if !last && !tools::fits(context, used, &outcomes) {
                     last = true;
                     outcomes = tools::refuse_found(&calls, outcomes, tools::FULL);
                 }
-                for (call, outcome) in calls.drain(..).zip(outcomes) {
+                let waits = outcomes.iter().position(|o| o.asks.is_some());
+                if let Some(place) = waits {
+                    let question = outcomes[place].asks.clone().unwrap_or_default();
+                    doing = Some(Doing::Agreeing);
+                    if let Err(error) = terminal.ask(&question, &send) {
+                        eprintln!("[no terminal to ask you: {error}]");
+                        let _ = send.send(Next::Agreed(None));
+                    }
+                    continue;
+                }
+                for (call, outcome) in calls.drain(..).zip(outcomes.drain(..)) {
                     if let Some(change) = &outcome.change {
                         eprintln!("[change in {}:{}]", printable(&change.name), change.line);
                         for line in &change.shown {
@@ -629,6 +767,7 @@ pub fn ask_each_line(
             reply.clear();
             thinking.clear();
             calls.clear();
+            outcomes.clear();
         }
         writeln!(out)?;
         eprintln!("[{ended}]");
@@ -706,6 +845,11 @@ mod tests {
             ("[ollama]\naddress = 'jebel'", "not an address"),
             ("[ollama]\nnum-ctx = 0", "num-ctx must be"),
             ("[ollama]\ntools = true", "tools must be"),
+            ("[external-llm]\nport = 1", "no setting \"port\""),
+            (
+                "[external-llm]\naddress = 'http://example.com:8081'",
+                "external-llm: address must be on this machine",
+            ),
         ] {
             let error = Settings::parse(text).unwrap_err();
             assert!(error.contains(expected), "{error}");
