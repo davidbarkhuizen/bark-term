@@ -47,6 +47,8 @@ pub struct Preview {
 pub struct Page {
     pub sheet: Sheet,
     pub top: usize,
+    /// By the user, and not to follow a source.
+    pub scrolled: bool,
     pub area: Rect,
     /// The column of its scroll bar, if it has one.
     pub bar: Option<Rect>,
@@ -57,11 +59,31 @@ pub struct Page {
 }
 
 impl Preview {
-    /// Scrolls along with the source.
+    /// Scrolls along with the source, unless the user has scrolled the
+    /// preview since that last moved.
     pub fn follow(&mut self, line: usize) {
-        if self.at != Some(line) && self.page.sheet.width > 0 {
+        if self.page.sheet.width == 0 {
+            return;
+        }
+        if self.at != Some(line) {
             self.at = Some(line);
+            self.page.scrolled = false;
+        }
+        if !self.page.scrolled {
             self.page.top = self.page.sheet.row_of(line);
+        }
+    }
+
+    /// It has not scrolled to any line yet.
+    pub fn is_new(&self) -> bool {
+        self.at.is_none()
+    }
+
+    /// The source got other lines on screen because its area changed. The
+    /// user did not scroll it, so that is no reason to follow.
+    pub fn source_moved(&mut self, from: usize, to: usize) {
+        if self.page.scrolled && self.at == Some(from) {
+            self.at = Some(to);
         }
     }
 }
@@ -120,11 +142,13 @@ impl Page {
         let start = y.saturating_sub(self.area.y);
         if let Some(above) = self.extent().above_at(self.area.height, start) {
             self.top = above.round() as usize;
+            self.scrolled = true;
         }
     }
 
     pub fn scroll(&mut self, rows: isize) {
         self.top = self.top.saturating_add_signed(rows);
+        self.scrolled = true;
         self.keep_inside();
     }
 
@@ -336,17 +360,11 @@ impl App {
         if let Some(preview) = &mut self.documents[index].preview
             && sheet.version >= preview.page.sheet.version
         {
-            if sheet.width != preview.page.sheet.width {
-                let page = &mut preview.page;
-                let followed = |line| page.sheet.row_of(line).min(page.last_top());
-                let scrolled = preview.at.is_some_and(|line| followed(line) != page.top);
-                if focused || scrolled {
-                    page.top = sheet.same_place(&page.sheet, page.top);
-                } else {
-                    preview.at = None;
-                }
+            let page = &mut preview.page;
+            if sheet.width != page.sheet.width && (focused || page.scrolled) {
+                page.top = sheet.same_place(&page.sheet, page.top);
             }
-            preview.page.show(sheet);
+            page.show(sheet);
         }
     }
 
@@ -362,7 +380,7 @@ impl App {
                 Movement::Down => page.scroll(1),
                 Movement::PageUp => page.scroll(-far),
                 Movement::PageDown => page.scroll(far),
-                Movement::Step(Motion::LineStart | Motion::FileStart) => page.top = 0,
+                Movement::Step(Motion::LineStart | Motion::FileStart) => page.scroll(isize::MIN),
                 Movement::Step(Motion::LineEnd | Motion::FileEnd) => page.scroll(isize::MAX),
                 Movement::Step(_) => {}
             },
@@ -374,6 +392,7 @@ impl App {
                     let row = sheet.row_of_link(link).unwrap_or(top);
                     if !(top..top + height).contains(&row) {
                         page.top = row.saturating_sub(height / 2);
+                        page.scrolled = true;
                         page.keep_inside();
                     }
                 }
@@ -387,8 +406,9 @@ impl App {
     pub(super) fn click_in_preview(&mut self, x: u16, y: u16) {
         self.focus = Focus::Preview;
         if let Some(page) = self.document().page() {
-            let row = page.top + usize::from(y - page.area.y);
-            let column = usize::from(x - page.area.x);
+            // The area is that of the last drawing, perhaps of another tab.
+            let row = page.top + usize::from(y.saturating_sub(page.area.y));
+            let column = usize::from(x.saturating_sub(page.area.x));
             if let Some(link) = page.sheet.link_at(row, column) {
                 page.link = Some(link);
                 self.follow_link();

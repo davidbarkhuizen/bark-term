@@ -143,6 +143,7 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         (Some(text), None)
     };
     let text = source.unwrap_or(text);
+    let (area_before, line_before) = (document.view.area(), document.view.top_line());
     document
         .view
         .follow(&document.buffer, text, document.follow);
@@ -162,8 +163,12 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
     }
     let mut link = None;
     if let Some(preview) = &mut document.preview {
-        if !focused {
-            preview.follow(document.view.top_line());
+        let line = document.view.top_line();
+        if text != area_before {
+            preview.source_moved(line_before, line);
+        }
+        if !focused || preview.is_new() {
+            preview.follow(line);
         }
         if let Some(mut area) = beside {
             if source.is_some() {
