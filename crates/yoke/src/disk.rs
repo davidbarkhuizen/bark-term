@@ -218,6 +218,13 @@ pub fn start_disk(
     sender
 }
 
+/// Reads a file, and finds how it is laid out.
+pub fn load(path: &Path) -> Result<(Loaded, Format), LoadError> {
+    let loaded = yoke_project::load(path)?;
+    let format = Format::of(&loaded.text);
+    Ok((loaded, format))
+}
+
 fn work(job: Job, store: Option<&Store>) -> Option<Done> {
     Some(match job {
         Job::Open {
@@ -244,10 +251,7 @@ fn work(job: Job, store: Option<&Store>) -> Option<Done> {
         Job::Reload { id, path, contents } => Done::Reloaded {
             id,
             contents,
-            result: yoke_project::load(&path).map(|loaded| {
-                let format = Format::of(&loaded.text);
-                (loaded, format)
-            }),
+            result: load(&path),
             path,
         },
         Job::Save(save) => run_save(save, store),
@@ -365,6 +369,7 @@ fn open_file(
     let copies = store.map(Store::abandoned).unwrap_or_default();
     let here = |copy: &Copy| copy.details.path.as_deref() == Some(path);
     Opened::Loaded {
+        // A template may have taken the place of the text.
         format: Format::of(&loaded.text),
         loaded: Box::new(loaded),
         copies: copies.into_iter().filter(here).collect(),

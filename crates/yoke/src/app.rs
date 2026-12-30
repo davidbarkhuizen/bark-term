@@ -900,12 +900,8 @@ impl App {
     }
 
     fn loaded(&self, id: Id, path: PathBuf, loaded: Loaded, format: Format) -> Document {
-        let mut document = Document::new(id, loaded.text, self.settings.indent);
-        document.print = loaded.print;
-        document.bom = loaded.bom;
-        document.lossy = loaded.lossy;
-        document.crlf = format.crlf;
-        document.indent = format.indent.unwrap_or(self.settings.indent);
+        let mut document = Document::new(id, loaded.text.clone(), self.settings.indent);
+        document.describe(&loaded, format);
         document.path = Some(path);
         document
     }
@@ -959,9 +955,7 @@ impl App {
         document.lossy = false;
         document.follow = true;
         if id.is_none() {
-            let format = Format::of(&text);
-            document.crlf = format.crlf;
-            document.indent = format.indent.unwrap_or(document.indent);
+            document.lay_out(Format::of(&text));
         }
         let same = document.print.same_text(&copy.details.print);
         self.notice = if id.is_none() || same {
@@ -1090,11 +1084,7 @@ impl App {
         }
         document.buffer.replace_all(&loaded.text);
         document.saved = Some(document.buffer.contents());
-        document.print = loaded.print;
-        document.bom = loaded.bom;
-        document.lossy = loaded.lossy;
-        document.crlf = format.crlf;
-        document.indent = format.indent.unwrap_or(document.indent);
+        document.describe(&loaded, format);
         document.gone = false;
         document.conflict = false;
         document.keep_soon(Instant::now());

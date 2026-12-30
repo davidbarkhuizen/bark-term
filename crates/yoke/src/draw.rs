@@ -282,11 +282,7 @@ fn draw_menu(screen: &mut Screen, within: Rect, menu: &mut Menu, theme: &Theme) 
     let shown = menu.items.iter().enumerate().skip(menu.top);
     for ((index, item), y) in shown.zip(items.top()..items.bottom()) {
         let (style, mark) = row_style(index == menu.chosen, true, theme);
-        let row = Rect {
-            y,
-            height: 1,
-            ..items
-        };
+        let row = line_at(items, y);
         let name = format!("{mark}{:names$}{:>keys$}", item.name, item.keys);
         fill(screen, row, &name, style);
     }
@@ -303,11 +299,7 @@ fn draw_find(
     theme: &Theme,
 ) -> Option<(u16, u16)> {
     let first = if bar.replacement.is_some() && above.height > 0 {
-        Rect {
-            y: above.bottom() - 1,
-            height: 1,
-            ..above
-        }
+        line_at(above, above.bottom() - 1)
     } else {
         bottom
     };
@@ -365,18 +357,9 @@ fn draw_tree(screen: &mut Screen, area: Rect, tree: &mut Tree, focused: bool, th
         width: area.width.saturating_sub(1),
         ..area
     };
-    for y in area.top()..area.bottom() {
-        fill(
-            screen,
-            Rect {
-                y,
-                height: 1,
-                ..area
-            },
-            "",
-            theme.text,
-        );
-        if area.width > 0 {
+    blank(screen, area, theme.text);
+    if area.width > 0 {
+        for y in area.top()..area.bottom() {
             screen.set_string(area.right() - 1, y, "│", theme.dim);
         }
     }
@@ -395,16 +378,7 @@ fn draw_tree(screen: &mut Screen, area: Rect, tree: &mut Tree, focused: bool, th
         let link = if row.link { " →" } else { "" };
         let indent = "  ".repeat(row.depth);
         let line = format!("{mark}{indent}{sign}{}{link}", row.name);
-        fill(
-            screen,
-            Rect {
-                y,
-                height: 1,
-                ..inside
-            },
-            &line,
-            style,
-        );
+        fill(screen, line_at(inside, y), &line, style);
     }
 }
 
@@ -418,11 +392,7 @@ fn draw_results(
     results.height = usize::from(area.height).max(1);
     keep_visible(&mut results.top, results.chosen, results.height);
     for (row, y) in (results.top..).zip(area.top()..area.bottom()) {
-        let line = Rect {
-            y,
-            height: 1,
-            ..area
-        };
+        let line = line_at(area, y);
         let (style, mark) = row_style(row == results.chosen, focused, theme);
         if let Some(outcome) = &results.outcome {
             let text = outcome
@@ -530,6 +500,21 @@ fn status(document: &Document, notice: &str) -> String {
         status += &format!("  {notice}");
     }
     status
+}
+
+/// One row of an area.
+fn line_at(area: Rect, y: u16) -> Rect {
+    Rect {
+        y,
+        height: 1,
+        ..area
+    }
+}
+
+fn blank(screen: &mut Screen, area: Rect, style: Style) {
+    for y in area.top()..area.bottom() {
+        fill(screen, line_at(area, y), "", style);
+    }
 }
 
 fn fill(screen: &mut Screen, area: Rect, text: &str, style: Style) {
@@ -646,20 +631,6 @@ fn draw_prompt(
             ..text
         }
     };
-    let blank = |screen: &mut Screen, area: Rect| {
-        for y in area.top()..area.bottom() {
-            fill(
-                screen,
-                Rect {
-                    y,
-                    height: 1,
-                    ..area
-                },
-                "",
-                theme.bar,
-            );
-        }
-    };
     let field = match prompt {
         Prompt::Choice { .. } => {
             let looks = prompt.is_about_tools();
@@ -684,11 +655,7 @@ fn draw_prompt(
                     } else {
                         format!(" {row}")
                     };
-                    let line = Rect {
-                        y,
-                        height: 1,
-                        ..area
-                    };
+                    let line = line_at(area, y);
                     fill(screen, line, &row, theme.bar);
                 }
                 fill(screen, bottom, &format!(" {options}"), theme.bar);
@@ -702,23 +669,14 @@ fn draw_prompt(
         Prompt::Find(bar) => &mut bar.pattern,
         Prompt::Open(path) | Prompt::SaveAs(_, path) | Prompt::Move(_, path) => {
             let area = above(path.names.len());
-            blank(screen, area);
+            blank(screen, area, theme.bar);
             let more = path.names.len().saturating_sub(area.height.into());
             for (name, y) in path.names.iter().zip(area.top()..area.bottom()) {
                 let mut row = format!(" {}", printable(name));
                 if more > 0 && y + 1 == area.bottom() {
                     row = format!(" and {} more", more + 1);
                 }
-                fill(
-                    screen,
-                    Rect {
-                        y,
-                        height: 1,
-                        ..area
-                    },
-                    &row,
-                    theme.bar,
-                );
+                fill(screen, line_at(area, y), &row, theme.bar);
             }
             &mut path.field
         }
@@ -726,7 +684,7 @@ fn draw_prompt(
             let items = list.matching();
             let chosen = list.chosen();
             let area = above(items.len().max(1));
-            blank(screen, area);
+            blank(screen, area, theme.bar);
             if items.is_empty() {
                 fill(screen, area, " nothing matches", theme.bar);
             }
@@ -740,11 +698,7 @@ fn draw_prompt(
                 };
                 // The mark shows the choice without colours.
                 let mark = if index == chosen { '>' } else { ' ' };
-                let row = Rect {
-                    y,
-                    height: 1,
-                    ..area
-                };
+                let row = line_at(area, y);
                 fill(screen, row, &format!("{mark}{}", item.title), style);
                 let width = item.note.width() as u16 + 1;
                 if width > 1 && width + item.title.width() as u16 + 3 < area.width {

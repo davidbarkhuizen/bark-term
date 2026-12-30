@@ -11,6 +11,14 @@ const BLOCK: usize = 1 << 20;
 
 pub type SearchError = grep_regex::Error;
 
+/// What is wrong with a pattern, in one line.
+pub fn explain(error: &SearchError) -> String {
+    // The last line says what is wrong. The others draw it.
+    let error = error.to_string();
+    let last = error.lines().last().unwrap_or_default();
+    last.trim_start_matches("error: ").to_owned()
+}
+
 /// A compiled pattern. Matches never span lines.
 pub struct Query {
     matcher: RegexMatcher,

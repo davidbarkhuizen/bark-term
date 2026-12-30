@@ -9,7 +9,6 @@ use super::dialog::ONLY_IN_DIALOG;
 use super::preview::Page;
 use super::{App, Focus};
 use crate::command::{self, Command, Movement};
-use crate::prompt::{Action, Menu, MenuItem};
 
 /// Where the user is in a page.
 #[derive(Clone, Copy, Debug, Default)]
@@ -227,18 +226,7 @@ impl App {
             ("Copy", Command::Copy, page.selection().is_some()),
             ("Copy All", Command::CopyDialog, !dialog.is_empty()),
         ];
-        let items = items.into_iter().filter(|(_, _, applies)| *applies);
-        let items = items.map(|(name, command, _)| MenuItem {
-            name,
-            keys: self.keys.keys(command),
-            action: Action::Run(command),
-        });
-        let items: Vec<_> = items.collect();
-        if items.is_empty() {
-            self.notice = "nothing to do here".into();
-        } else {
-            self.show_menu(Menu::new((x, y), items));
-        }
+        self.show_commands((x, y), &items);
     }
 
     pub(super) fn copy_dialog(&mut self) {

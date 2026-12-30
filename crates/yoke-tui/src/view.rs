@@ -107,10 +107,7 @@ impl View {
             width: (area.width - gutter).saturating_sub(self.bar.into()),
             ..area
         };
-        let rope = buffer.rope();
-        let line = self.top.min(rope.len_lines() - 1);
-        let top = (rope.line_to_char(line) + self.top_offset).min(buffer.line_end(line));
-        let mut top = self.row_at(buffer, top);
+        let mut top = self.top_row(buffer);
         if follow {
             let head = buffer.primary().head;
             let row = self.row_at(buffer, head);
@@ -258,8 +255,7 @@ impl View {
         let line_end = buffer.line_end(line);
         // Leave a column for a cursor at the end of a line.
         let width = self.width().saturating_sub(1).max(1);
-        // Combining marks take no columns, so read more than fits.
-        let most = start + 4 * width + 8;
+        let most = start.saturating_add(enough(width));
         let mut next = line_start + ((start - line_start) / SEGMENT + 1) * SEGMENT;
         if next <= most {
             next = buffer.boundary(next);
@@ -377,7 +373,7 @@ impl View {
 
     /// The position in a row at some column, counted from `start`.
     fn at_column(&self, buffer: &Buffer, row: Row, start: usize, target: usize) -> usize {
-        let limit = start.saturating_add(4 * target + 8).min(row.end);
+        let limit = start.saturating_add(enough(target)).min(row.end);
         let text = buffer.rope().slice(start..limit).to_string();
         // The end of a wrapped row belongs to the next one.
         let wrapped = row.end < buffer.line_end(row.line);
@@ -481,8 +477,7 @@ impl View {
         let rope = buffer.rope();
         let width = usize::from(self.text.width);
         let start = (row.start + self.left).min(row.end);
-        // Combining marks take no columns, so read more than fits.
-        let limit = (start + 4 * width + 8).min(row.end);
+        let limit = start.saturating_add(enough(width)).min(row.end);
         let text = rope.slice(start..limit).to_string();
         let first_byte = rope.char_to_byte(start);
         let mut styles = vec![Style::new(); text.len()];
@@ -566,6 +561,12 @@ impl View {
         text.graphemes(true)
             .fold(0, |c, g| c + self.shown(g, c).width())
     }
+}
+
+/// How many characters to read to fill some columns. More than fits, as
+/// combining marks take no columns.
+fn enough(columns: usize) -> usize {
+    columns.saturating_mul(4).saturating_add(8)
 }
 
 /// The start of the segment of a line that holds a position.
