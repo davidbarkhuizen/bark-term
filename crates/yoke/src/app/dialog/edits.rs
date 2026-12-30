@@ -11,9 +11,10 @@ use yoke_llm::Call;
 use yoke_tui::printable;
 use yoke_workspace::{LoadError, Loaded};
 
-use super::steps::{About, REFUSED};
+use super::steps::REFUSED;
 use super::{App, AppMessage, Update};
 use crate::app::workspace::count;
+use crate::approval::About;
 use crate::disk::{Id, load};
 use crate::document::Document;
 use crate::prompt::Action;

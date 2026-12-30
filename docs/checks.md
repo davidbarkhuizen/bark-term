@@ -1,6 +1,6 @@
 # Checks
 
-How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md), in [that of line ends and copying](archive/spec-clipboard.md), in [that of toolboxes](spec-llm-toolboxes.md), in [that of the first boxes](spec-llm-first-boxes.md) in [that of the system prompt](spec-llm-system-prompt.md) and in [that of workspaces](spec-workspace.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
+How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md), in [that of line ends and copying](archive/spec-clipboard.md), in [that of toolboxes](spec-llm-toolboxes.md), in [that of the first boxes](spec-llm-first-boxes.md) in [that of the system prompt](spec-llm-system-prompt.md), in [that of workspaces](spec-workspace.md) and in [that of approval](spec-llm-approval.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
 
 ## Requirements
 
@@ -134,6 +134,8 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | WORK-2 | `mistakes_are_explained` | |
 | WORK-3 | `files_that_are_no_dialog_are_refused` | |
 | WORK-4 | `only_files_that_git_tracks_are_reached` | |
+| APPR-1, APPR-2 | `the_settings_decide_about_every_action` | |
+| APPR-7 | The tests for TOOL-3, TOOL-11, TOOL-12 and TOOL-41 | |
 | Web links in dialogs that used tools | `a_web_link_asks_if_tools_were_used` | |
 | Endings, errors and settings of dialogs | `replies_that_are_not_whole_say_why`, `servers_that_cannot_be_reached_are_named`, `a_dead_server_is_noticed`, `mistakes_in_the_settings_can_be_corrected`, `the_settings_begin_as_a_template_and_apply_when_saved` | |
 

@@ -11,6 +11,7 @@ use yoke_llm::{Call, Stop, Usage, ask};
 
 use super::{App, AppMessage, Dialog, ONLY_IN_DIALOG, Update, like_a_key, size};
 use crate::app::workspace::count;
+use crate::approval::{About, Decision, Policy};
 use crate::dialogs::{End, Exchange, Step};
 use crate::disk::Id;
 use crate::llm::{Start, Tools};
@@ -63,16 +64,6 @@ enum Doing {
     },
 }
 
-/// What the user has to agree to, in this order.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum About {
-    /// That what the tools found is sent to the model.
-    Results,
-    /// That a question goes to a third party. Each is asked about alone.
-    Question,
-    Changes,
-}
-
 /// Stops the tools when it is dropped.
 struct Cancel(Arc<AtomicBool>);
 
@@ -114,6 +105,12 @@ impl Running {
 
     pub fn may_go_on(&self) -> bool {
         !self.last
+    }
+
+    /// Whether something may be done, as it is set now.
+    fn decides(&self, about: About) -> Decision {
+        let (tools, edits) = (self.start.tools, self.start.edits);
+        Policy::Settings { tools, edits }.decide(about)
     }
 
     fn is_waiting(&self) -> bool {
@@ -306,7 +303,7 @@ impl App {
         running.number = number;
         let why = if !tools::may_go_on(steps) {
             Some(tools::NO_MORE)
-        } else if running.start.tools == Tools::Off {
+        } else if running.decides(About::Results) == Decision::Refuse {
             Some(REFUSED)
         } else {
             None
@@ -363,9 +360,9 @@ impl App {
             sent: false,
         });
         dialog.version += 1;
-        match running.start.tools {
-            Tools::Off => self.refuse(id),
-            Tools::Ask if found => self.wait_for_user(id, About::Results),
+        match running.decides(About::Results) {
+            Decision::Refuse => self.refuse(id),
+            Decision::Ask if found => self.wait_for_user(id, About::Results),
             _ => self.ask_outside(id),
         }
     }
@@ -387,22 +384,21 @@ impl App {
         Some(running.number)
     }
 
-    /// Goes on with the questions for a third party, one after the other. None
-    /// is sent before the user has agreed to it, whatever the setting for
-    /// tools is.
+    /// Goes on with the questions for a third party, one after the other.
     fn ask_outside(&mut self, id: Id) {
         let Some(dialog) = self.dialog(id) else {
             return;
         };
-        let off = dialog.running.as_ref().map(|r| r.start.tools) == Some(Tools::Off);
+        let decision = dialog.running.as_ref().map(|r| r.decides(About::Question));
         let step = dialog.exchanges.last().and_then(|e| e.steps.last());
         if !step.is_some_and(|step| step.calls.iter().any(|(_, o)| o.asks.is_some())) {
             self.ask_for_changes(id);
-        } else if off {
+            return;
+        }
+        match decision {
             // The user has turned off tools meanwhile.
-            self.refuse(id);
-        } else {
-            self.wait_for_user(id, About::Question);
+            Some(Decision::Refuse) => self.refuse(id),
+            _ => self.wait_for_user(id, About::Question),
         }
     }
 
@@ -478,15 +474,16 @@ impl App {
         let Some(dialog) = self.dialog(id) else {
             return;
         };
-        let allowed = dialog.running.as_ref().is_some_and(|r| r.start.edits);
+        let decision = dialog.running.as_ref().map(|r| r.decides(About::Changes));
         let step = dialog.exchanges.last().and_then(|e| e.steps.last());
         if !step.is_some_and(|step| step.calls.iter().any(|(_, o)| o.change.is_some())) {
             self.send_step(id);
-        } else if allowed {
-            self.wait_for_user(id, About::Changes);
-        } else {
+            return;
+        }
+        match decision {
             // The user has stopped edits meanwhile.
-            self.refuse_changes(id, REFUSED);
+            None | Some(Decision::Refuse) => self.refuse_changes(id, REFUSED),
+            _ => self.wait_for_user(id, About::Changes),
         }
     }
 
