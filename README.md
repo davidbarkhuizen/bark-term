@@ -193,7 +193,7 @@ To paste from your desktop, use the terminal's own paste command.
 
 ## More
 
-- [Specification](docs/spec-v0.1.md), with details of [the project pane](docs/spec-project-pane.md), [the menu in the text](docs/spec-editor-menu.md), and [settings and themes](docs/spec-settings.md)
+- [Specification](docs/spec-v0.1.md), with details of [the project pane](docs/spec-project-pane.md), [the menu in the text](docs/spec-editor-menu.md), [settings and themes](docs/spec-settings.md), and [line ends and copying](docs/spec-clipboard.md)
 - [Specification of dialogs with language models](docs/spec-llm-dialog.md)
 - [Checks and their results](docs/checks.md)
 - [Prototype results](docs/m0-results.md)
