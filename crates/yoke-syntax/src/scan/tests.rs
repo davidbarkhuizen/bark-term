@@ -316,6 +316,19 @@ let a = `</p>
 }
 
 #[test]
+fn the_shortest_comments_end_where_they_begin() {
+    for language in [Language::Markdown, Language::Html] {
+        for comment in ["<!-->", "<!--->", "<!---->"] {
+            check(
+                language,
+                &format!("{comment} text\nmore"),
+                &[(comment, Some(Comment)), (" text", None), ("more", None)],
+            );
+        }
+    }
+}
+
+#[test]
 fn markdown() {
     check(
         Language::Markdown,

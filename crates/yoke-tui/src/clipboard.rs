@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::clipboard::CopyToClipboard;
 use crossterm::execute;
-use yoke_core::join;
+use yoke_core::{join, with_line_ends};
 
 /// More than this could hold up a slow connection for a long time.
 const LARGEST_FOR_TERMINAL: usize = 1 << 20;
@@ -28,11 +28,7 @@ pub enum LineEnds {
 impl LineEnds {
     /// The text with only this kind. A lone CR is not a line end.
     fn of(self, text: &str) -> String {
-        let text = text.replace("\r\n", "\n");
-        match self {
-            Self::Linux => text,
-            Self::Windows => text.replace('\n', "\r\n"),
-        }
+        with_line_ends(text, self == Self::Windows)
     }
 }
 

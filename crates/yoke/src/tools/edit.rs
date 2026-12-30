@@ -4,7 +4,7 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use yoke_core::{Format, Rope};
+use yoke_core::{Format, Rope, with_line_ends};
 use yoke_project::Fingerprint;
 
 /// Larger files are not changed.
@@ -98,7 +98,7 @@ pub fn replace(
     if rope.len_bytes() > LARGEST {
         return Err(format!("{name} is too large to be changed"));
     }
-    let (old, new) = (old.replace("\r\n", "\n"), new.replace("\r\n", "\n"));
+    let (old, new) = (with_line_ends(old, false), with_line_ends(new, false));
     if old == new {
         return Err("old_text and new_text are the same".into());
     }
@@ -136,11 +136,7 @@ pub fn replace(
     let place = |at| rope.byte_to_char(flat.original(at));
     let range = place(changed.start)..place(changed.end);
     text.remove(range.clone());
-    let new = if Format::of(rope).crlf {
-        new.replace('\n', "\r\n")
-    } else {
-        new.to_owned()
-    };
+    let new = with_line_ends(new, Format::of(rope).crlf);
     text.insert(range.start, &new);
     Ok(Change {
         path,

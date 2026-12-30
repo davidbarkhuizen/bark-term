@@ -6,6 +6,7 @@ use std::io;
 use std::thread;
 use std::time::Instant;
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub use parser::Event;
 use parser::Parser;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -21,6 +22,28 @@ pub enum Input {
     Resized,
     /// The program was asked to stop, or lost its terminal.
     Stop,
+}
+
+/// What a key is called, such as `Ctrl+S`.
+pub fn key_name(key: KeyEvent) -> String {
+    let mut name = String::new();
+    for (modifier, label) in [
+        (KeyModifiers::CONTROL, "Ctrl+"),
+        (KeyModifiers::ALT, "Alt+"),
+        (KeyModifiers::SHIFT, "Shift+"),
+    ] {
+        if key.modifiers.contains(modifier) {
+            name.push_str(label);
+        }
+    }
+    match key.code {
+        KeyCode::Char(' ') => name.push_str("Space"),
+        KeyCode::Char(c) => name.extend(c.to_uppercase()),
+        // This is Shift+Tab, and has Shift as well.
+        KeyCode::BackTab => name.push_str("Tab"),
+        code => name.push_str(&code.to_string()),
+    }
+    name
 }
 
 /// Sends input until `send` returns false or the terminal goes away.
@@ -83,6 +106,24 @@ fn read(send: &impl Fn(Input) -> bool) -> rustix::io::Result<()> {
             if !send(Input::Event(event)) {
                 return Ok(());
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_have_readable_names() {
+        let (ctrl, shift) = (KeyModifiers::CONTROL, KeyModifiers::SHIFT);
+        for (code, modifiers, name) in [
+            (KeyCode::Char(' '), ctrl, "Ctrl+Space"),
+            (KeyCode::Char('s'), ctrl | KeyModifiers::ALT, "Ctrl+Alt+S"),
+            (KeyCode::BackTab, shift, "Shift+Tab"),
+            (KeyCode::F(4), KeyModifiers::NONE, "F4"),
+        ] {
+            assert_eq!(key_name(KeyEvent::new(code, modifiers)), name);
         }
     }
 }

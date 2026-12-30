@@ -4,7 +4,7 @@ use ratatui::buffer::Buffer as Screen;
 use ratatui::layout::Rect;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
-use yoke_core::Motion;
+use yoke_core::{Motion, is_word};
 
 use super::{Row, Sheet};
 use crate::Theme;
@@ -191,10 +191,7 @@ impl Sheet {
     fn is_word(&self, at: Place) -> bool {
         let mut cells = self.rows[at.row].cells();
         let cell = cells.find(|cell| cell.column == at.column);
-        cell.is_some_and(|c| {
-            c.text
-                .starts_with(|c: char| c.is_alphanumeric() || c == '_')
-        })
+        cell.is_some_and(|c| c.text.starts_with(is_word))
     }
 
     /// Marks what is selected, on rows that are drawn already.
