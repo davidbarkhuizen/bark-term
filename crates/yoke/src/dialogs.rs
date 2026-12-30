@@ -18,7 +18,7 @@ use yoke_llm::{Call, Kind, Usage};
 
 use crate::disk::Id;
 use crate::llm::{self, Tools};
-use crate::tools::Outcome;
+use crate::tools::{Outcome, is_edit};
 
 const EXTENSION: &str = "jsonl";
 
@@ -127,7 +127,7 @@ impl Exchange {
     pub fn made_changes(&self) -> bool {
         let steps = self.steps.iter().filter(|step| step.sent);
         let mut calls = steps.flat_map(|step| &step.calls);
-        calls.any(|(call, outcome)| call.name == "edit_file" && !outcome.failed)
+        calls.any(|(call, outcome)| is_edit(call) && !outcome.failed)
     }
 
     /// The question as the model gets it, after what is attached.

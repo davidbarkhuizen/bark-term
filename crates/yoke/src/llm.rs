@@ -36,6 +36,15 @@ pub struct Settings {
     context: Option<u32>,
 }
 
+/// What a server is doing before a reply begins.
+pub fn phase_text(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Sent => "waiting",
+        Phase::LoadingModel => "loading the model",
+        Phase::ReadingMessages => "reading the messages",
+    }
+}
+
 /// Whether a model may use tools.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tools {
@@ -464,18 +473,17 @@ pub fn ask_each_line(server: &str, project: Option<&Path>, edits: bool) -> io::R
             Next::Results(_, mut outcomes) => {
                 if !last && !tools::fits(context, used, &outcomes) {
                     last = true;
-                    let all = calls.iter();
-                    outcomes = all.map(|c| Outcome::refused(c, tools::FULL)).collect();
+                    outcomes = tools::refuse_all(&calls, tools::FULL);
                 }
                 for (call, outcome) in calls.drain(..).zip(outcomes) {
-                    if let Some(change) = outcome.change {
+                    if let Some(change) = &outcome.change {
                         eprintln!("[change in {}:{}]", printable(&change.name), change.line);
                         for line in &change.shown {
                             eprintln!("{}", printable(line));
                         }
-                        changed.insert(change.path, change.text);
+                        changed.insert(change.path.clone(), change.text.clone());
                     }
-                    let why = outcome.why.map(|why| format!(" ({why})"));
+                    let why = outcome.why.as_ref().map(|why| format!(" ({why})"));
                     let size = outcome.result.chars().count();
                     let what = if outcome.failed {
                         printable(outcome.result.trim_end()) + &why.unwrap_or_default()
@@ -483,11 +491,7 @@ pub fn ask_each_line(server: &str, project: Option<&Path>, edits: bool) -> io::R
                         format!("{size} characters")
                     };
                     eprintln!("[{}: {what}]", printable(&outcome.label));
-                    dialog.push(Message::Result {
-                        id: call.id,
-                        name: call.name,
-                        text: outcome.result,
-                    });
+                    dialog.push(outcome.message(&call));
                 }
                 doing = Some(ask(&dialog, last));
                 continue;
@@ -496,12 +500,7 @@ pub fn ask_each_line(server: &str, project: Option<&Path>, edits: bool) -> io::R
         };
         let ended = match event {
             Event::Waiting(phase) => {
-                let phase = match phase {
-                    Phase::Sent => "waiting",
-                    Phase::LoadingModel => "loading the model",
-                    Phase::ReadingMessages => "reading the messages",
-                };
-                eprintln!("[{phase}]");
+                eprintln!("[{}]", phase_text(phase));
                 continue;
             }
             // Not part of the reply, so it can be left out with 2>/dev/null.
@@ -546,8 +545,8 @@ pub fn ask_each_line(server: &str, project: Option<&Path>, edits: bool) -> io::R
                 } else {
                     writeln!(out)?;
                     eprintln!("[{count}]");
+                    last = !tools::may_go_on(steps);
                     steps += 1;
-                    last = steps > tools::STEPS;
                     let cancel = Arc::new(AtomicBool::new(false));
                     doing = Some(Doing::Running(Arc::clone(&cancel)));
                     let (send, calls) = (send.clone(), calls.clone());
@@ -556,13 +555,12 @@ pub fn ask_each_line(server: &str, project: Option<&Path>, edits: bool) -> io::R
                         _ => None,
                     };
                     thread::spawn(move || {
-                        let refused = |call: &Call| Outcome::refused(call, tools::NO_MORE);
                         let outcomes = match project {
                             Some(project) if edits => {
                                 project.with_edits(Vec::new()).run(&calls, &cancel)
                             }
                             Some(project) => project.run(&calls, &cancel),
-                            None => calls.iter().map(refused).collect(),
+                            None => tools::refuse_all(&calls, tools::NO_MORE),
                         };
                         let _ = send.send(Next::Results(number, outcomes));
                     });

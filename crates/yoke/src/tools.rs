@@ -14,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 
 use serde_json::{Map, Value, json};
 use yoke_core::{Query, Rope};
-use yoke_llm::{Call, Tool, Usage};
+use yoke_llm::{Call, Message, Tool, Usage};
 use yoke_project::{LoadError, OpenText, Search, SearchEvent, files, is_writable, load};
 
 pub use self::edit::{Change, Seen, together, visible};
@@ -22,13 +22,17 @@ pub use self::edit::{Change, Seen, together, visible};
 /// How often a model may use tools for one question.
 pub const STEPS: usize = 20;
 
-/// The most characters of one result.
+/// The names of tools that are treated differently.
+const EDIT: &str = "edit_file";
+const SEARCH: &str = "search_files";
+
+/// The most characters of one result. The model is told this.
 const LONGEST: usize = 16_000;
 
 /// Beyond this many files, a list has only what is directly in the folder.
 const FILES: usize = 300;
 
-/// The most lines that a search returns.
+/// The most lines that a search returns. The model is told this.
 const LINES: usize = 100;
 
 pub const NO_MORE: &str = "no more tools for this question: answer with what you have";
@@ -68,7 +72,7 @@ pub fn all(edits: bool) -> Vec<Tool> {
             &["path"],
         ),
         tool(
-            "search_files",
+            SEARCH,
             "Find lines in the files of the user's project. Returns at most 100 lines, each \
              as path:line: text.",
             json!({
@@ -82,7 +86,7 @@ pub fn all(edits: bool) -> Vec<Tool> {
     ];
     if edits {
         tools.push(tool(
-            "edit_file",
+            EDIT,
             "Change a text file in the user's project, by replacing one piece of it. The user \
              sees the change and may refuse it. Read the file first. For several changes, call \
              this several times.",
@@ -99,6 +103,19 @@ pub fn all(edits: bool) -> Vec<Tool> {
         ));
     }
     tools
+}
+
+pub fn is_edit(call: &Call) -> bool {
+    call.name == EDIT
+}
+
+pub fn is_search(call: &Call) -> bool {
+    call.name == SEARCH
+}
+
+/// Whether a model may use tools again, after this many steps.
+pub fn may_go_on(steps: usize) -> bool {
+    steps < STEPS
 }
 
 /// What came of a call.
@@ -132,6 +149,15 @@ impl Outcome {
         }
     }
 
+    /// What the model gets for its call.
+    pub fn message(&self, call: &Call) -> Message {
+        Message::Result {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            text: self.result.clone(),
+        }
+    }
+
     /// For a call that is not run, or whose result is not sent.
     pub fn refused(call: &Call, why: &str) -> Self {
         Self {
@@ -145,12 +171,28 @@ impl Outcome {
     }
 }
 
+/// For calls that are not run, or whose results are not sent.
+pub fn refuse_all(calls: &[Call], why: &str) -> Vec<Outcome> {
+    let refused = |call| Outcome::refused(call, why);
+    calls.iter().map(refused).collect()
+}
+
+pub fn used(usage: Usage) -> u64 {
+    usage.read + usage.written
+}
+
+/// How many tokens to use of a context of this size. Ollama drops the oldest
+/// messages without a word when it is full.
+pub fn room(size: u64) -> u64 {
+    size / 5 * 4
+}
+
 /// Whether some results leave room in the context. Three characters are taken
 /// for one token, which is on the safe side.
 pub fn fits(context: Option<u64>, usage: Usage, outcomes: &[Outcome]) -> bool {
     let new: usize = outcomes.iter().map(|o| o.result.chars().count()).sum();
-    let used = usage.read + usage.written + new as u64 / 3;
-    context.is_none_or(|size| used <= size / 5 * 4)
+    let used = used(usage) + new as u64 / 3;
+    context.is_none_or(|size| used <= room(size))
 }
 
 /// A project as it is when a step begins.
@@ -231,7 +273,7 @@ impl Project {
         let mut outcomes: Vec<_> = calls
             .iter()
             .map(|call| match Arguments::of(call, self.edits) {
-                Ok(arguments) if call.name == "edit_file" => {
+                Ok(arguments) if is_edit(call) => {
                     let change = self.edit(&arguments, &mut texts, cancel);
                     changed(call, change)
                 }
@@ -239,7 +281,7 @@ impl Project {
             })
             .collect();
         let edits = calls.iter().zip(&mut outcomes);
-        let edits = edits.filter(|(call, _)| call.name == "edit_file");
+        let edits = edits.filter(|(call, _)| is_edit(call));
         let edits: Vec<_> = edits.collect();
         if edits.iter().any(|(_, outcome)| outcome.failed) {
             for (call, outcome) in edits.into_iter().filter(|(_, o)| !o.failed) {
@@ -339,7 +381,7 @@ impl Project {
         let total = names.len();
         let (mut list, shown) = lines(names.into_iter().take(FILES));
         if shown < total {
-            list += &format!("[the first {shown} of {total}. Use search_files, or a folder]");
+            list += &format!("[the first {shown} of {total}. Use {SEARCH}, or a folder]");
         } else if found.len() > FILES {
             list += &format!(
                 "[{} files in all. Use a folder to see what is in it]",

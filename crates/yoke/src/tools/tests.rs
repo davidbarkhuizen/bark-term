@@ -346,6 +346,18 @@ fn calls_have_short_labels() {
 }
 
 #[test]
+fn the_model_is_told_the_real_limits() {
+    let tools = all(true);
+    let told = |name| {
+        let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+        tool.description
+    };
+    assert!(told("read_file").contains(&format!("most {LONGEST} characters")));
+    assert!(told(SEARCH).contains(&format!("most {LINES} lines")));
+    assert!(may_go_on(STEPS - 1) && !may_go_on(STEPS));
+}
+
+#[test]
 fn results_must_leave_room_in_the_context() {
     let outcome = Outcome {
         label: String::new(),

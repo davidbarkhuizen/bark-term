@@ -256,7 +256,7 @@ impl App {
             return;
         }
         running.number = number;
-        let why = if steps >= tools::STEPS {
+        let why = if !tools::may_go_on(steps) {
             Some(tools::NO_MORE)
         } else if running.start.tools == Tools::Off {
             Some(REFUSED)
@@ -265,15 +265,12 @@ impl App {
         };
         let edits = edits && running.start.edits;
         let calls = running.calls.clone();
-        let refused = move |calls: &[Call], why| -> Vec<_> {
-            calls.iter().map(|c| Outcome::refused(c, why)).collect()
-        };
         if let Some(why) = why {
             running.last = true;
-            self.tools_ran(id, refused(&calls, why));
+            self.tools_ran(id, tools::refuse_all(&calls, why));
             return;
         }
-        let searches = calls.iter().any(|call| call.name == "search_files");
+        let searches = calls.iter().any(tools::is_search);
         let what = if searches {
             "searching"
         } else {
@@ -286,7 +283,7 @@ impl App {
             let outcomes = match project() {
                 Some(project) if !edits => project.without_edits().run(&calls, &cancel),
                 Some(project) => project.run(&calls, &cancel),
-                None => refused(&calls, "there is no project open"),
+                None => tools::refuse_all(&calls, "there is no project open"),
             };
             let update = Update::Results(number, outcomes);
             let _ = sender.send(AppMessage::Dialog(id, update));
@@ -304,8 +301,7 @@ impl App {
         let calls = std::mem::take(&mut running.calls);
         if !running.last && !tools::fits(running.context, running.usage, &outcomes) {
             running.last = true;
-            let all = calls.iter();
-            outcomes = all.map(|c| Outcome::refused(c, tools::FULL)).collect();
+            outcomes = tools::refuse_all(&calls, tools::FULL);
         }
         // Most errors have nothing in them that the model did not say itself.
         let found = |o: &Outcome| o.change.is_none() && (!o.failed || o.tells);
