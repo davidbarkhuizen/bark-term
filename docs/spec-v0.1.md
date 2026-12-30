@@ -9,7 +9,7 @@
 
 ## 1. Summary
 
-yoke is a small, fast text editor for the Linux terminal, written in Rust. It brings the feel of Sublime Text to the console: modeless editing, tabs, a project tree, strong search, multiple cursors, and settings kept in plain text files. It also previews Markdown, using placeholders for anything a terminal cannot show.
+yoke is a small, fast, LLM-integrated work environment for the Linux terminal, written in Rust. A user and a language model work there on the same files. It brings the feel of Sublime Text to the console: modeless editing, tabs, a project tree, strong search, multiple cursors, and settings kept in plain text files. It also previews Markdown, using placeholders for anything a terminal cannot show.
 
 v0.1 delivers file handling, editing, find and replace (in a file and across a project), the project tree, syntax highlighting, and Markdown preview. Dialogs with language models are part of v0.1 too ([section 4.10](#410-dialogs-with-language-models)).
 
@@ -346,7 +346,7 @@ Highlighting works at every supported file size, but lines over 100 KB are left 
 
 The first screen never waits for the terminal to answer a query, such as which features it supports. Some terminals do not reply, and `crossterm` can wait up to 2 seconds.
 
-**Safety and privacy.** Our own crates forbid `unsafe` code, except in small, documented modules where a platform requires it. The editor collects no telemetry. It makes no network request unless the user starts [an LLM dialog](archive/spec-llm-dialog.md).
+**Safety and privacy.** Our own crates forbid `unsafe` code, except in small, documented modules where a platform requires it. yoke collects no telemetry. It makes no network request unless the user starts [an LLM dialog](archive/spec-llm-dialog.md).
 
 **Accessibility.** All v0.1 functions work from the keyboard. Colour is never the only signal. Text size is set in the terminal. Full-screen terminal programs work poorly with screen readers, and v0.1 does not solve this.
 

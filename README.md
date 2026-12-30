@@ -1,6 +1,6 @@
 # yoke
 
-A lightweight, fast text editor for the Linux terminal, written in Rust. It works like a desktop editor: type to insert, `Shift` and the arrows to select, `Ctrl+S` to save.
+A lightweight, fast, LLM-integrated work environment for the Linux terminal, written in Rust. Edit, search and preview the files of a project, and work on them together with a language model: on your own machine or network with Ollama, or with DeepSeek. Editing works as on the desktop: type to insert, `Shift` and the arrows to select, `Ctrl+S` to save.
 
 ## Quick install
 
@@ -115,7 +115,7 @@ What the model thought before a reply is folded into one row, such as `▸ think
 
 Drag the bar on the right of the messages to scroll them. At the end, they follow a reply as it arrives.
 
-**Tools** let the model list, read and search the files of the open project. They are off until you turn them on, with **Change LLM Tools** for one dialog or in the settings:
+**Tools** let the model list, read and search the files of the open project, and look at the clock. They are off until you turn them on, with **Change LLM Tools** for one dialog or in the settings:
 
 | | |
 |---|---|
@@ -128,6 +128,25 @@ Each call is a row that shows, when you open it, exactly what the model got. Too
 **Allow or Stop LLM Edits** lets the model also propose changes to those files, if tools are on. It does so for one dialog, and is off at first. You see each change in full, and nothing happens until you agree: `c` makes all changes of the step, `r` refuses them, and `Esc` lets you look first. There is no way to agree in advance.
 
 Changes are made in tabs and are **not saved**. `Ctrl+Z` in the tab takes them back, one step for each file. If you stop a reply after a change was made and ask again, a small model may propose the same change once more: refuse it, or a line may be there twice. The path in a row opens the file at the change. Look closely at files that are run later, such as build scripts: a file that the model has read can mislead it. Files that tools cannot reach cannot be changed, and neither can `.gitignore`, which says what the model may see. Nothing can be created, moved, deleted or run.
+
+### Toolboxes
+
+Tools come in toolboxes. If tools are on or set to `ask`, each box is `off`, on `offer`, so that the model can open it when it needs it, or `open` from the start:
+
+| | | At first |
+|---|---|---|
+| `project` | List, read and search files, and propose changes | `open`, if a project is |
+| `time` | The date and time, and sums with dates | `offer` |
+
+`[toolboxes]` in the settings changes that, in general or for single projects. A dialog keeps the boxes that it began with, and those that the model opened. The top row names the open ones besides `project`. What `time` finds is sent without a question, as nothing of yours is in it.
+
+### What the model is told
+
+Each dialog begins with one line: "You are working with a user in yoke, an LLM-integrated work environment." Under `[prompt]` in the settings, you can add instructions of your own, for every dialog or for single projects. **Show LLM System Prompt** in the palette opens all of it in a tab, as it is sent.
+
+An older yoke refuses an `llm.toml` with these settings.
+
+### Copying, and dialogs from before
 
 To copy a part of the messages, drag over it and press `Ctrl+C`, or right-click for a menu with **Copy** and **Copy All**. By keyboard, press `F9`, move with `Left` and `Right`, and select with `Shift` and the arrows. **Copy All**, or **Copy LLM Dialog** in the palette, takes the whole dialog without what is folded.
 
@@ -159,9 +178,9 @@ edits = "off"
 
 The key for DeepSeek comes from the variable `DEEPSEEK_API_KEY`, or from the file `~/.config/yoke/deepseek.key`, which only you may be able to read (`chmod 600`).
 
-`yoke --ask ollama` or `--ask deepseek` asks each line that you type, without the editor. With a folder after it, the model may list, read and search the files there, except those that Git ignores. What it finds is sent to the server without asking.
+`yoke --ask ollama` or `--ask deepseek` asks each line that you type, without the interface. With a folder after it, the model may list, read and search the files there, except those that Git ignores. What it finds is sent to the server without asking.
 
-With `--ask` only at first, the model's tools come in toolboxes. `--boxes time` gives it the clock and sums with dates, and `--offer time` lets it open that box by itself. The time zone then tells the server roughly where you are.
+`--boxes NAME,...` opens [toolboxes](#toolboxes), and `--offer NAME,...` lets the model open them. `--prompt FILE` replaces the system prompt by the text of a file.
 
 ## Settings
 
@@ -198,7 +217,7 @@ keyword = { fg = 176, bold = true }
 
 ## Unsaved text
 
-Unsaved text is copied to `~/.local/state/yoke/` within about a second of the last edit, readable only by you. If the editor is killed or a connection drops, yoke offers the copy when you open the file again. Text that never had a file is under **Recover Unsaved Text** in the palette.
+Unsaved text is copied to `~/.local/state/yoke/` within about a second of the last edit, readable only by you. If yoke is killed or a connection drops, yoke offers the copy when you open the file again. Text that never had a file is under **Recover Unsaved Text** in the palette.
 
 ## Line ends of copied text
 

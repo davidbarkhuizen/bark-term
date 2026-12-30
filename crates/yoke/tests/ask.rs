@@ -41,7 +41,14 @@ fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
     let body = String::from_utf8(body).unwrap();
-    let wait = body.contains("wait");
+    // The system prompt has words that mean something here.
+    let mut dialog: serde_json::Value = serde_json::from_str(&body).unwrap();
+    if let Some(messages) = dialog["messages"].as_array_mut() {
+        messages.retain(|message| message["role"] != "system");
+    }
+    let dialog = dialog.to_string();
+    let has = |text| dialog.contains(text);
+    let wait = has("wait");
     // What the model can do. This is not a question.
     if !heading.starts_with("POST /api/chat ") {
         let shown = r#"{"capabilities":["tools"],"serving_context_length":100000}"#;
@@ -52,13 +59,15 @@ fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
         );
         return;
     }
-    let edits = body.contains("change it") && !body.contains("tool_name");
-    let calls =
-        edits || body.contains("for ever") || body.contains("look") && !body.contains("tool_name");
+    let edits = has("change it") && !has("tool_name");
+    let opens = has("which day") && !has("tool_name");
+    let calls = edits || opens || has("for ever") || has("look") && !has("tool_name");
     asked(body);
     if calls {
         let function = if edits {
             r#"{"name":"edit_file","arguments":{"path":"a.txt","old_text":"from","new_text":"by"}}"#
+        } else if opens {
+            r#"{"name":"open_toolbox","arguments":{"name":"time"}}"#
         } else {
             r#"{"name":"read_file","arguments":{"path":"a.txt"}}"#
         };
@@ -225,6 +234,27 @@ fn a_model_can_read_a_project() {
     let shown = "[change in a.txt:1]\n- from the file\n+ by the file\n";
     assert!(errors.contains(shown), "{errors}");
     assert!(sent[0].contains("edit_file") && sent[1].contains("changed a.txt at line 1"));
+
+    // A toolbox that the model opened stays open.
+    let (_, errors, sent) = ask_with("which day\nnext\n", &["--offer", "time"]);
+    assert!(errors.contains("[open_toolbox time: "), "{errors}");
+    assert!(sent[0].contains("open_toolbox") && !sent[0].contains("time_span"));
+    assert_eq!(sent.len(), 3);
+    for later in &sent[1..] {
+        assert!(later.contains(r#""name":"time_span""#), "{later}");
+    }
+    let system = |body: &str| {
+        let body: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(body["messages"][0]["role"], "system");
+        body["messages"][0]["content"].as_str().unwrap().to_owned()
+    };
+    let (_, _, sent) = ask_with("hello\n", &[]);
+    assert!(system(&sent[0]).starts_with("You are working with a user in yoke"));
+    let own = folder.path().join("own.txt");
+    fs::write(&own, "be kind").unwrap();
+    let (_, _, sent) = ask_with("hello\n", &["--prompt", own.to_str().unwrap()]);
+    assert_eq!(system(&sent[0]), "be kind");
+
     let kept = fs::read_to_string(project.join("a.txt")).unwrap();
     assert_eq!(kept, "from the file\n");
 }

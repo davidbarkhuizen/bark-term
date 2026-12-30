@@ -39,7 +39,10 @@ impl Asked {
 
 /// A dialog in an open project that is a Git repository, with these settings.
 fn project(more: &str) -> (Run, Receiver<Asked>) {
-    let (mut run, asked) = dialog_with(more);
+    in_project(dialog_with(more))
+}
+
+fn in_project((mut run, asked): (Run, Receiver<Asked>)) -> (Run, Receiver<Asked>) {
     fs::create_dir(run.path(".git")).unwrap();
     run.app.open(run.place.clone(), false);
     run.until("project", |app| app.tree.is_some());
@@ -474,4 +477,125 @@ fn a_question_that_changed_files_is_sent_even_if_it_was_stopped() {
         run.press("esc");
         run.quiet();
     }
+}
+
+const OPEN_TIME: (&str, &str) = ("open_toolbox", r#"{"name":"time"}"#);
+const DAY: (&str, &str) = ("get_day_of_week", r#"{"date":"2026-12-30"}"#);
+
+/// The names of the tools in a request.
+fn names(asked: &Asked) -> Vec<String> {
+    let body = asked.json();
+    let tools = body["tools"].as_array().cloned().unwrap_or_default();
+    let name = |tool: &Value| tool["function"]["name"].as_str().unwrap().to_owned();
+    tools.iter().map(name).collect()
+}
+
+#[test]
+fn a_model_opens_a_toolbox_without_a_project() {
+    let (mut run, asked) = dialog_set("tools = 'ask'");
+    run.header("(tools: ask, but no project)");
+    run.send("which day?");
+    let first = run.next(&asked);
+    assert_eq!(names(&first), ["open_toolbox"]);
+    // Nothing of the user's is in these results, so nobody is asked.
+    first.call(&[OPEN_TIME]);
+    let second = run.next(&asked);
+    assert!(second.results()[0].starts_with("Opened time."));
+    assert_eq!(names(&second).len(), 6);
+    second.call(&[DAY]);
+    let mut third = run.next(&asked);
+    assert_eq!(third.results()[1], "Wednesday");
+    third.reply("Wednesday");
+    third.end();
+    run.header("(tools: ask, but no project, time)");
+    run.until("reply", |app| !front(app).is_replying());
+
+    // It stays open, also after a question that failed.
+    run.send("and now?");
+    drop(run.next(&asked));
+    run.until("failed", |app| !front(app).is_replying());
+    run.app.run_command(Command::SelectAll);
+    run.send("again");
+    let last = run.next(&asked);
+    assert_eq!(names(&last).len(), 6);
+    let lines = run.kept();
+    assert_eq!(
+        lines[1]["boxes"],
+        json!({ "project": "off", "time": "offer" })
+    );
+    let asked_last = lines.iter().rfind(|line| line["from"] == "user").unwrap();
+    assert_eq!(asked_last["boxes"]["time"], "open");
+}
+
+#[test]
+fn only_what_is_from_files_is_asked_about() {
+    let (mut run, asked) = in_project(dialog_set("tools = 'ask'\n[toolboxes]\ntime = 'open'"));
+    run.header("(tools: ask, time)");
+    run.send("why?");
+    let first = run.next(&asked);
+    assert_eq!(names(&first).len(), 9);
+    first.call(&[DAY, READ]);
+    run.asks_to_send();
+    assert!(
+        run.question().starts_with("Send 1 result "),
+        "{}",
+        run.question()
+    );
+    run.answer("r");
+    let second = run.next(&asked);
+    assert_eq!(second.results(), ["Wednesday", "error: the user refused"]);
+}
+
+#[test]
+fn the_model_is_told_what_the_user_wants() {
+    let (mut run, asked) = dialog_set("[prompt]\ninstructions = 'Be brief.'");
+    run.send("one");
+    let mut first = run.next(&asked);
+    let told = first.system.clone();
+    assert!(told.ends_with("environment.\n\nInstructions of the user:\nBe brief."));
+    first.reply("yes");
+    first.end();
+    run.header("7 tokens");
+    run.send("two");
+    let mut second = run.next(&asked);
+    assert_eq!(second.system, told);
+    second.reply("yes");
+    second.end();
+    run.until("reply", |app| !front(app).is_replying());
+    // Kept once, and shown as it was sent.
+    let lines = run.kept();
+    assert_eq!(lines[1]["system"], told.as_str());
+    assert_eq!(lines[3]["system"], "");
+    run.app.run_command(Command::ShowSystem);
+    assert_eq!(run.text(), told);
+}
+
+#[test]
+fn a_model_is_told_where_it_is() {
+    let (mut run, asked) = dialog_set("tools = 'ask'");
+    run.header("(tools: ask, but no project)");
+    run.app.run_command(Command::ShowSystem);
+    let place = "You are working with a user in yoke, an LLM-integrated work environment.";
+    assert_eq!(run.text(), place);
+    run.app.run_command(Command::CloseTab);
+    run.send("one");
+    let first = run.next(&asked);
+    assert_eq!(first.system, place);
+}
+
+#[test]
+fn without_any_toolbox_there_are_no_tools() {
+    let boxes = "tools = 'ask'\n[toolboxes]\ntime = 'off'\nproject = 'off'";
+    let (mut run, asked) = in_project(dialog_set(boxes));
+    run.header("(tools: ask, but no files)");
+    run.send("why?");
+    let first = run.next(&asked);
+    assert!(names(&first).is_empty());
+    drop(first);
+    run.until("failed", |app| !front(app).is_replying());
+    run.app.use_tools(Tools::On);
+    assert_eq!(
+        run.app.notice,
+        "all toolboxes are off: see Open LLM Settings"
+    );
 }

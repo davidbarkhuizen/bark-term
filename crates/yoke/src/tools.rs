@@ -19,7 +19,7 @@ use yoke_core::{Query, Rope, explain};
 use yoke_llm::{Call, Message, Tool, Usage};
 use yoke_project::{LoadError, OpenText, Search, SearchEvent, files, is_writable, load};
 
-pub use self::boxes::{Allowed, State, Toolbox, is_opening};
+pub use self::boxes::{Allowed, Boxes, State, Toolbox, is_opening};
 pub use self::edit::{Change, Seen, together, visible};
 
 /// How often a model may use tools for one question.
@@ -116,6 +116,12 @@ pub fn is_edit(call: &Call) -> bool {
 
 pub fn is_search(call: &Call) -> bool {
     call.name == SEARCH
+}
+
+/// Whether what comes of a call has nothing of the user's in it. It is sent
+/// without a question.
+pub fn is_harmless(call: &Call) -> bool {
+    is_opening(call) || time::has(&call.name)
 }
 
 /// Whether a model may use tools again, after this many steps.
@@ -341,11 +347,6 @@ impl Project {
             unsaved: Vec::new(),
             edits: false,
         })
-    }
-
-    pub fn without_edits(mut self) -> Self {
-        self.edits = false;
-        self
     }
 
     /// The model may propose changes, but not to files with unsaved text from

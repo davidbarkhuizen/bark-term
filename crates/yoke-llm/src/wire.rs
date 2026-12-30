@@ -28,7 +28,10 @@ pub fn path(kind: Kind) -> &'static str {
 
 pub fn body(request: &Request) -> Value {
     let kind = request.server.kind();
+    let system = Some(&request.system).filter(|text| !text.is_empty());
+    let system = system.map(|text| json!({ "role": "system", "content": text }));
     let messages = request.messages.iter().map(|m| message(kind, m));
+    let messages = system.into_iter().chain(messages);
     let mut body = json!({
         "model": request.model,
         "messages": messages.collect::<Vec<_>>(),

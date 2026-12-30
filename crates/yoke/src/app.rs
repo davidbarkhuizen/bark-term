@@ -392,7 +392,7 @@ impl App {
         let summary = self.find_summary();
         let drag = self.tree.as_ref().and_then(Tree::drag_status);
         let notice = drag.unwrap_or(&self.notice).to_owned();
-        let project = self.tree.is_some();
+        let project = self.tree.as_ref().map(|tree| tree.root.clone());
         self.places = draw(
             frame,
             Scene {
@@ -406,7 +406,7 @@ impl App {
                 current: self.current,
                 prompt: self.prompt.as_mut(),
                 notice: &notice,
-                project,
+                project: project.as_deref(),
                 request: &request,
                 theme: &self.theme,
             },
@@ -1795,6 +1795,12 @@ impl App {
                 }
             }
             Command::CopyDialog => self.copy_dialog(),
+            Command::ShowSystem => {
+                if let Some(prompt) = self.system_prompt() {
+                    self.add_untitled(Rope::from_str(&prompt));
+                    self.focus = Focus::Editor;
+                }
+            }
             Command::OpenReply => {
                 if let Some(reply) = self.last_reply() {
                     self.add_untitled(Rope::from_str(&reply));
