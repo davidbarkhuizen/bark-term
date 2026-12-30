@@ -9,7 +9,7 @@ The source is a dialog of 29 December 2026 between the owner and a language mode
 - **The tools stay as fine as in the dialog.** A competent model needs that control. Fewer and coarser tools would be wasteful
 - **A live debugger session is essential**
 - **Models may run programs,** which earlier decisions had ruled out
-- **Building, running and debugging belong to a service of its own**, `debug-sandbox-service`, with an HTTP interface, in a repository of its own. It may be an MCP server as well. [Its specification](spec-debug-sandbox-service.md) follows from the needs of this document, made more general. It is handed over and developed there
+- **Building, running and debugging belong to a service of its own**, `debug-sandbox-service`, with an HTTP interface, in a repository of its own. It may be an MCP server as well. **In practice it will run on another machine in the network,** so that it can be isolated further. [Its specification](spec-debug-sandbox-service.md) follows from the needs of this document, made more general. It is handed over and developed there
 - **Asking once** for each dialog, and not before each run; a harder sandbox; the GNU assembler first; profiling later
 - **Nothing is built yet.** Both documents are reviewed again first
 
@@ -31,7 +31,7 @@ Everything else is a proposal.
 With [tools](spec-llm-tools.md), a model can read a project, and with [edits](spec-llm-edits.md) propose changes to it. It cannot find out whether the assembler code that it wrote works. These tools let it assemble, link, run and step through a program.
 
 ```
- model ◄── tools ──► yoke ◄── HTTP, 127.0.0.1 ──► the service ──► sandbox: as, ld, gdb, the program
+ model ◄── tools ──► yoke ◄── HTTPS or HTTP ──► the service ──► sandbox: as, ld, gdb, the program
                       │
                       └─ asks the user, reads the project, shows what happens
 ```
@@ -174,7 +174,7 @@ yoke's results are text, and errors begin with `error: ` [V]. The dialog's `Resu
 
 | Error | When |
 |---|---|
-| `error: PROGRAM_not_installed: PROGRAM is not on this machine` | It is missing. The form is that of `perf_not_installed` and `valgrind_not_installed` in the dialog |
+| `error: PROGRAM_not_installed: PROGRAM is not on the machine of the service` | It is missing. The form is that of `perf_not_installed` and `valgrind_not_installed` in the dialog |
 | `error: no_sandbox: programs cannot be run safely here` | The service has no working sandbox |
 | `error: no_service: debug-sandbox-service does not answer` | It is not running, or yoke has no secret for it. The user sees what to do; the model is told not to try again |
 | `error: the user refused` | As today |
@@ -722,7 +722,7 @@ An example, after the workflow in the dialog. Each line is one step of the loop:
 - A model can stay with `source_code` and never touch the project. The user then takes the source from the reply.
 - The dialog's workflow begins with `generate_assembly`, which it never defines. No tool is needed: the model writes the text itself.
 - Its workflow checks the ABI before anything is assembled, but `abi_compliance_checker` needs a compiled file.
-- **20 steps for one question is too few for a debugger** that goes one instruction at a time. While a session is open, a question may have 100 [N]. `Esc` works as before, and the header shows the count. The other limits of the tools specification stay, also that on the size of what is sent.
+- **20 steps for one question is too few for a debugger** that goes one instruction at a time. While a session is open, a question may have 100 [N]. This number is a guess, and a setting until it has been tested ([section 13](#13-trying-it-first)). `Esc` works as before, and the header shows the count. The other limits of the tools specification stay, also that on the size of what is sent.
 
 ## 8. Safety
 
@@ -734,12 +734,12 @@ An example, after the workflow in the dialog. Each line is one step of the loop:
 | A program sends something away | No network | Service |
 | `.incbin` or `#include` of a private file | Building is in the sandbox too, and yoke sends only files that the tools may read | Both |
 | It changes or deletes files, never ends, fills the memory | The sandbox and its limits | Service |
-| It uses a defect of Linux to get out | **This remains.** The service makes it harder ([its section 8](spec-debug-sandbox-service.md#8-the-sandbox)) | Service |
+| It uses a defect of Linux to get out | **This remains.** The service makes it harder ([its section 8](spec-debug-sandbox-service.md#8-the-sandbox)), and on a machine of its own there is little to find | Service, and the one who sets it up |
 | Its output misleads the model, or has control characters | The same as for files: results are not trusted, and are shown with visible symbols | yoke |
 | A model runs programs without the user knowing | The question, the header and the rows | yoke |
-| Another program or a web page uses the service | A secret, `127.0.0.1` only, no requests from web pages ([its section 9](spec-debug-sandbox-service.md#9-who-may-use-it)) | Service |
+| Others use the service, or listen on the way | A secret, HTTPS with a certificate that yoke knows, no requests from web pages ([its section 9](spec-debug-sandbox-service.md#9-where-it-runs-and-who-may-use-it)) | Both |
 
-The rule of the tools specification holds: reading private files, reading hostile text and sending to any address must not come together. Without the network, results leave the machine only to the model's server, by the setting for tools.
+The rule of the tools specification holds: reading private files, reading hostile text and sending to any address must not come together. The program has no network. Results come back to yoke, and go to the model's server by the setting for tools.
 
 ### What yoke sends to the service
 
@@ -747,7 +747,7 @@ The rule of the tools specification holds: reading private files, reading hostil
 - **What it may include:** the files in its own folder and in `include_paths`, without the folders below them, that `reach` allows. At most 300 files and 10 MB
 - **Nothing else.** The service never learns where the project is, and has no key
 
-yoke accepts only a service at `127.0.0.1` or `localhost`. Elsewhere, sources would leave the machine without a word.
+**On another machine,** these sources leave the user's machine. So the user has to name the service in the settings, yoke accepts only HTTPS with the known certificate there, and the question to the user names the machine. Without HTTPS, yoke accepts only `127.0.0.1` and `localhost`.
 
 ### Agreeing [O]
 
@@ -765,7 +765,7 @@ yoke accepts only a service at `127.0.0.1` or `localhost`. Elsewhere, sources wo
    ▾ execute_binary seven
        built from source_code, 6 lines
  ──────────────────────────────────────────────────────────────
- Let this dialog run programs in the sandbox?  [x] Allow  [r] Refuse  [Esc] Look first
+ Let this dialog run programs on sandbox-host?  [x] Allow  [r] Refuse  [Esc] Look first
 ```
 
 - It comes before any call of the step runs. Refusing gives those that run a program `error: the user refused`, and the others go on. The next one asks again.
@@ -785,7 +785,9 @@ yoke accepts only a service at `127.0.0.1` or `localhost`. Elsewhere, sources wo
 ## 9. The service
 
 - **The user starts it,** as with Ollama. yoke does not start, install or update it.
-- **yoke finds it** by the file that it writes at its start, with its address and secret. A setting can name another file.
+- **Where it runs:** normally on another machine in the network, or on the user's own.
+- **yoke finds it** by a file with its address, secret and certificate. On the same machine, the service writes it at each start. For another machine, the user copies it once, and names it in the settings. yoke refuses a file that others can read, never shows the secret, and never gives it to a model.
+- **Architecture and tools** are those of the service's machine, which may differ from the user's.
 - **What it needs** (`bwrap`, `as`, `ld`, `gdb`, `strace`, `cc`; `nasm` for NASM) is its own matter. `GET /v1/info` says what is there. On the machine that was looked at, all of them were there but `nasm`.
 - **A missing program does not change the list of tools,** which must stay the same for the server's cache. The call gives the error of section 5, and the row tells the user the same.
 - **Versions.** yoke needs `/v1`, and says so if the service is older or has none of the tools of part 2.
@@ -801,7 +803,8 @@ In `llm.toml`:
 programs = "off"
 
 [programs]
-# Where the service says how to reach it. This is the default.
+# How to reach the service: address, secret and certificate. This is the default,
+# for a service on this machine. For another machine, name the file copied from it.
 # service = "$XDG_RUNTIME_DIR/debug-sandbox-service/service.json"
 ```
 
@@ -829,7 +832,7 @@ The header says `tools: ask, edits, programs`. While something runs, it says `bu
 | `yoke/src/llm.rs`, `main.rs` | The settings, and `--programs` for `--ask` |
 | `yoke/src/command.rs` | The command |
 
-- **HTTP.** `yoke-llm` has `ureq` for the models' servers [V]. The client uses the same, so no new crate is expected. The size of the program is measured.
+- **HTTP.** `yoke-llm` has `ureq` for the models' servers [V]. The client uses the same, so no new crate is expected; that it can accept one given certificate is to be checked [A]. The size of the program is measured.
 - **Threads.** `Project::run` works on a thread already, with a flag that cancels it [V]. A request waits for a short time only, and then looks at the flag.
 - **No sandbox, no GDB and no process handling in yoke.** This is the main gain from the service.
 
@@ -854,7 +857,8 @@ A tool looks like this to the model, as the others do:
 **With a fake service** in CI, as there is a fake server for models: every argument, limit and error of sections 5 and 6; the exact requests; no service, a wrong secret, one that goes away in the middle; an answer that is lost after a step; a session that was ended.
 
 - **Sources:** `source_path` with unsaved text; files that may not be read, through `include_paths` and links; the error does not reveal that a file exists
-- **Address:** anything but this machine is refused
+- **Address:** another machine without HTTPS, or with another certificate, is refused, and the secret is not sent to it
+- **Connections** that break before, during and after a step
 - **Agreeing:** nothing runs before the answer, with `ask` and with `on`; refusing; taking it back while something runs; a dialog that is opened again
 - **Ending:** `Esc`, closing the tab and quitting, in each state. The workspace is deleted
 - **A session across questions,** and across 100 steps
@@ -869,7 +873,14 @@ As for edits, `yoke --ask SERVER FOLDER --programs` comes first. It prints each 
 
 At least 20 small tasks for each server: write a program with known output, repair one that does not assemble, one that crashes, one with a wrong result that shows only after many rounds of a loop. Recorded are the right results, the requests to the model, the wrong calls, the time, and the tokens, also those that the list of tools takes in each request.
 
-**The proposed limit** is that of edits: 80% right. The same tasks are also tried with part 1 alone. This shows what the live session adds, and whether a small local model can use the fine tools. If it cannot, they stay for the models that can.
+**How many steps a question needs** is measured, as nobody can judge it beforehand:
+
+- First, look up what limits others use for agents with debuggers, and how many steps they report
+- Then run the debugging tasks with a limit of 300, and record for each: the steps up to the right answer, whether the model went in circles, the tokens, and the time. Once with `report_registers` and `count`, and once without
+- The limit becomes what 95% of the solved tasks needed, with some room. It may differ between a local model and a large one, so it stays a setting of the server
+- Count or cost? If long sessions fail by the size of what is sent before they reach the limit of steps, then that is the limit to work on
+
+**The proposed limit for the result** is that of edits: 80% right. The same tasks are also tried with part 1 alone. This shows what the live session adds, and whether a small local model can use the fine tools. If it cannot, they stay for the models that can.
 
 ## 14. Order of work
 
@@ -892,8 +903,8 @@ Open. The text above assumes the recommendations.
 | | Question | Recommendation |
 |---|---|---|
 | 1 | Are the tools off until the user sets `programs = "ask"`? | **Yes,** as with edits at their start |
-| 2 | Is a shared kernel safe enough? | **Yes** for programs that a model writes for its user. Not for programs that are known to be hostile |
-| 3 | 100 steps for a question while a session is open? | **Yes,** and look at it again after section 13 |
+| 2 | Is a shared kernel safe enough? | **On a machine of its own, yes,** which is the plan. On the user's own machine, only for programs that a model writes for its user |
+| 3 | How many steps may a question have while a session is open? | **To be found out** by research and tests ([section 13](#13-trying-it-first)). 100 is only the value to begin with |
 | 4 | Add `continue_execution`, `run_gdb_command` and `close_gdb_session`, which the dialog does not have? | **Yes.** Debugging does not work without the first. The second replaces a tool for each feature of GDB |
 | 5 | `source_path` for assemblers, and `source_code` for C? | **Yes, both** |
 | 6 | Link with `cc` if the C library is used, in a tool that is named after `ld`? | **Yes.** The description says so |
