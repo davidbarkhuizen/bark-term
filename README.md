@@ -9,13 +9,13 @@ yoke runs on Linux only. Download it, build it, or copy it from a machine that h
 **Download.** For x86-64 with glibc 2.39 or newer (as in Ubuntu 24.04). `ldd --version` shows what you have.
 
 ```
-curl -LO https://github.com/davidbarkhuizen/yoke/releases/download/v0.1.2/yoke-0.1.2-x86_64-linux.tar.gz
-tar xzf yoke-0.1.2-x86_64-linux.tar.gz
+curl -LO https://github.com/davidbarkhuizen/yoke/releases/download/v0.1.3/yoke-0.1.3-x86_64-linux.tar.gz
+tar xzf yoke-0.1.3-x86_64-linux.tar.gz
 mkdir -p ~/.local/bin
-cp yoke-0.1.2-x86_64-linux/yoke ~/.local/bin/
+cp yoke-0.1.3-x86_64-linux/yoke ~/.local/bin/
 ```
 
-**From GitHub.** This needs [Rust](https://rustup.rs) 1.96 or newer, git and a C compiler (`build-essential` on Debian and Ubuntu). It builds the newest code. Run it again to update. For the release, add `--tag v0.1.2`.
+**From GitHub.** This needs [Rust](https://rustup.rs) 1.96 or newer, git and a C compiler (`build-essential` on Debian and Ubuntu). It builds the newest code. Run it again to update. For the release, add `--tag v0.1.3`.
 
 ```
 cargo install --locked --git https://github.com/davidbarkhuizen/yoke yoke-interface
@@ -44,7 +44,7 @@ Then run `yoke --version`. If the command is not found, add `~/.cargo/bin` (or `
 
 ## Use
 
-Status: every feature in the [specification](docs/spec-v0.1.md) works, and so do [dialogs with language models](docs/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026, and 0.1.1, with small fixes, and 0.1.2, with scroll bars and a movable edge for the preview, on the same day. [The checks](docs/checks.md) say what was tested, and how.
+Status: every feature in the [specification](docs/spec-v0.1.md) works, and so do [dialogs with language models](docs/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026, and on the same day 0.1.1, with small fixes, 0.1.2, with scroll bars and a movable edge for the preview, and 0.1.3, with a movable edge for the project tree. [The checks](docs/checks.md) say what was tested, and how.
 
 ```
 yoke                # start with an empty file
