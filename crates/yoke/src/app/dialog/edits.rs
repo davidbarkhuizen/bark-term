@@ -8,13 +8,13 @@ use std::thread;
 
 use yoke_core::{Format, Selection};
 use yoke_llm::Call;
-use yoke_project::{LoadError, Loaded, load};
+use yoke_project::{LoadError, Loaded};
 use yoke_tui::printable;
 
 use super::steps::REFUSED;
 use super::{App, AppMessage, Update};
 use crate::app::project::count;
-use crate::disk::Id;
+use crate::disk::{Id, load};
 use crate::document::Document;
 use crate::prompt::Action;
 use crate::tools::{self, Change, Outcome, Project, Seen};
@@ -82,10 +82,7 @@ impl App {
         };
         thread::spawn(move || {
             let files = closed.into_iter().map(|path| {
-                let loaded = load(&path).map(|loaded| {
-                    let format = Format::of(&loaded.text);
-                    (loaded, format)
-                });
+                let loaded = load(&path);
                 (path, loaded)
             });
             let update = Update::Loaded(number, files.collect());

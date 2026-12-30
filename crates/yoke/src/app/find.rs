@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use yoke_core::{NextMatch, Query, Rope, Selection, find_all, replace_all};
+use yoke_core::{NextMatch, Query, Rope, Selection, explain, find_all, replace_all};
 use yoke_project::{CHANGED, NOT_UTF8};
 use yoke_tui::Field;
 
@@ -58,12 +58,7 @@ pub struct Find {
 impl Find {
     pub fn query(&self) -> Result<Query, String> {
         let Options { case, word, regex } = self.options;
-        Query::new(&self.pattern, regex, case, word).map_err(|error| {
-            // The last line says what is wrong. The others draw it.
-            let error = error.to_string();
-            let last = error.lines().last().unwrap_or_default();
-            last.trim_start_matches("error: ").to_owned()
-        })
+        Query::new(&self.pattern, regex, case, word).map_err(|error| explain(&error))
     }
 }
 

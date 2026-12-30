@@ -68,6 +68,26 @@ impl App {
         }
     }
 
+    /// A menu of the commands that apply.
+    pub(super) fn show_commands(
+        &mut self,
+        at: (u16, u16),
+        items: &[(&'static str, Command, bool)],
+    ) {
+        let items = items.iter().filter(|(_, _, applies)| *applies);
+        let items = items.map(|&(name, command, _)| MenuItem {
+            name,
+            keys: self.keys.keys(command),
+            action: Action::Run(command),
+        });
+        let items: Vec<_> = items.collect();
+        if items.is_empty() {
+            self.notice = "nothing to do here".into();
+        } else {
+            self.show_menu(Menu::new(at, items));
+        }
+    }
+
     pub(super) fn open_text_menu(&mut self, at: (u16, u16), answer: Answer) {
         self.wait = None;
         let can_paste = match answer {
@@ -88,18 +108,7 @@ impl App {
             ("Paste", Command::Paste, can_paste && may_edit),
             ("Select All", Command::SelectAll, !empty),
         ];
-        let items = items.into_iter().filter(|(_, _, applies)| *applies);
-        let items = items.map(|(name, command, _)| MenuItem {
-            name,
-            keys: self.keys.keys(command),
-            action: Action::Run(command),
-        });
-        let items: Vec<_> = items.collect();
-        if items.is_empty() {
-            self.notice = "nothing to do here".into();
-        } else {
-            self.show_menu(Menu::new(at, items));
-        }
+        self.show_commands(at, &items);
         self.release();
     }
 }

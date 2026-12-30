@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use yoke_core::{Buffer, Indent, Rope, Selection};
-use yoke_project::{Contents, Details, Fingerprint};
+use yoke_core::{Buffer, Format, Indent, Rope, Selection};
+use yoke_project::{Contents, Details, Fingerprint, Loaded};
 use yoke_syntax::{Highlights, Language, Request};
 use yoke_tui::{View, printable};
 
@@ -99,6 +99,19 @@ impl Document {
             kept: None,
             columns: None,
         }
+    }
+
+    /// Takes over what is known of a file, but not its text.
+    pub fn describe(&mut self, loaded: &Loaded, format: Format) {
+        self.print = loaded.print;
+        self.bom = loaded.bom;
+        self.lossy = loaded.lossy;
+        self.lay_out(format);
+    }
+
+    pub fn lay_out(&mut self, format: Format) {
+        self.crlf = format.crlf;
+        self.indent = format.indent.unwrap_or(self.indent);
     }
 
     pub fn modified(&self) -> bool {

@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
 use serde_json::{Map, Value, json};
-use yoke_core::{Query, Rope};
+use yoke_core::{Query, Rope, explain};
 use yoke_llm::{Call, Message, Tool, Usage};
 use yoke_project::{LoadError, OpenText, Search, SearchEvent, files, is_writable, load};
 
@@ -478,12 +478,7 @@ impl Project {
         let pattern = arguments.needed("pattern")?;
         let regex = arguments.flag("regex")?;
         let query = Query::new(pattern, regex, arguments.flag("match_case")?, false);
-        let query = query.map_err(|error| {
-            // The last line says what is wrong. The others draw it.
-            let error = error.to_string();
-            let last = error.lines().last().unwrap_or_default();
-            last.trim_start_matches("error: ").to_owned()
-        })?;
+        let query = query.map_err(|error| explain(&error))?;
         let (_, seen) = self.folder(arguments, cancel)?;
         // The search takes in a tab whose file is gone, and nothing then says
         // whether Git ignores it.
