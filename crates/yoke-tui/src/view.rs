@@ -8,7 +8,7 @@ use unicode_width::UnicodeWidthStr;
 use yoke_core::{Buffer, Rope};
 use yoke_syntax::Highlights;
 
-use crate::Theme;
+use crate::{Extent, Theme};
 
 /// Beyond this, a line is scrolled by characters without measuring it all.
 const LONG_LINE: usize = 10_000;
@@ -92,6 +92,10 @@ impl View {
         usize::from(self.text.width).max(1)
     }
 
+    pub fn area(&self) -> Rect {
+        self.area
+    }
+
     pub fn contains(&self, x: u16, y: u16) -> bool {
         self.area.contains((x, y).into())
     }
@@ -168,7 +172,7 @@ impl View {
 
     /// How many lines are above, on and below the screen. Wrapped lines count
     /// in part, as finding all their rows would mean measuring the whole text.
-    fn extent(&self, buffer: &Buffer) -> (f64, f64, f64) {
+    fn extent(&self, buffer: &Buffer) -> Extent {
         let rope = buffer.rope();
         let first = self.top_row(buffer);
         let last = self.rows(buffer, first).last().unwrap_or(first);
@@ -183,36 +187,33 @@ impl View {
         } else {
             lines(last.line, last.end)
         };
-        (above, end - above, rope.len_lines() as f64 - end)
+        Extent {
+            above,
+            on: end - above,
+            below: rope.len_lines() as f64 - end,
+        }
     }
 
     /// The handle of the scroll bar, or none if all the text is visible.
     pub fn handle(&self, buffer: &Buffer) -> Option<Rect> {
-        let (above, on, below) = self.extent(buffer);
-        if above + below <= 0.0 || self.area.is_empty() {
+        if self.area.is_empty() {
             return None;
         }
-        let height = f64::from(self.area.height);
-        let size = (height * on / (above + on + below)).round();
-        let size = size.min(height - 1.0).max(1.0);
-        let start = (above / (above + below) * (height - size)).round();
+        let (start, height) = self.extent(buffer).handle(self.area.height)?;
         Some(Rect {
             x: self.area.right() - 1,
-            y: self.area.y + start as u16,
+            y: self.area.y + start,
             width: 1,
-            height: size as u16,
+            height,
         })
     }
 
     /// Scrolls so that the handle starts at a row of the screen.
     pub fn move_handle(&mut self, buffer: &Buffer, y: u16) {
-        let Some(handle) = self.handle(buffer) else {
+        let start = y.saturating_sub(self.area.y);
+        let Some(above) = self.extent(buffer).above_at(self.area.height, start) else {
             return;
         };
-        let free = self.area.height - handle.height;
-        let down = y.saturating_sub(self.area.y).min(free);
-        let (above, _, below) = self.extent(buffer);
-        let above = (above + below) * f64::from(down) / f64::from(free.max(1));
         let line = (above as usize).min(buffer.rope().len_lines() - 1);
         let start = buffer.rope().line_to_char(line);
         let length = (buffer.line_end(line) - start) as f64;

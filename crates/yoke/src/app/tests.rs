@@ -773,11 +773,32 @@ fn the_scroll_bar_shows_the_place_and_can_be_dragged() {
     let mut run = start(&[("a", "all of it\n")], &["a"]);
     assert_eq!(handle(&mut run), None);
 
-    // A preview in place of the text has none.
+    // A preview in place of the text hides it.
     let mut run = start(&[("a.md", &"line\n\n".repeat(20))], &["a.md"]);
     assert!(handle(&mut run).is_some());
     run.press("f8");
     assert_eq!(handle(&mut run), None);
+}
+
+#[test]
+fn pressing_the_handle_of_the_text_scrolls_nothing() {
+    let mut run = start(&[("a", &"line\n".repeat(1000))], &["a"]);
+    run.screen();
+    for _ in 0..17 {
+        run.mouse(MouseEventKind::ScrollDown, 5, 5);
+    }
+    let top = run.app.document().view.top_line();
+    run.screen();
+    let handle = run.app.places.handle.unwrap();
+    run.mouse(LEFT, 69, handle.y);
+    run.mouse(DRAG, 60, handle.y);
+    assert_eq!((top, run.app.document().view.top_line()), (51, 51));
+    // A key ends it.
+    run.press("down");
+    run.screen();
+    let top = run.app.document().view.top_line();
+    run.mouse(DRAG, 69, 10);
+    assert_eq!(run.app.document().view.top_line(), top);
 }
 
 #[test]
@@ -1485,16 +1506,18 @@ fn a_preview_scrolls_with_the_source_and_by_itself() {
     run.press("ctrl+end");
     let screen = run.wide(100);
     assert!(
-        screen.iter().any(|row| row.ends_with("│ para 59")),
+        screen
+            .iter()
+            .any(|row| without_bar(row).ends_with("│ para 59")),
         "{screen:?}"
     );
     run.press("f9");
     run.press("home");
-    assert!(run.wide(100)[1].ends_with("│ para 0"));
+    assert!(without_bar(&run.wide(100)[1]).ends_with("│ para 0"));
     run.press("pagedown");
     run.press("down");
     let screen = run.wide(100);
-    assert!(screen[1].ends_with("│ para 5"), "{screen:?}");
+    assert!(without_bar(&screen[1]).ends_with("│ para 5"), "{screen:?}");
 }
 
 impl Run {
@@ -1664,6 +1687,221 @@ fn a_preview_in_use_keeps_its_place_when_it_gets_wider() {
     }
     let after = run.app.document().page().unwrap().top;
     assert!((before + 1..=before + 3).contains(&after));
+}
+
+/// A row without the handle of the scroll bar at its end.
+fn without_bar(row: &str) -> &str {
+    row.trim_end_matches('│').trim_end()
+}
+
+impl Run {
+    /// The column, start and height of the preview's handle, from a drawing
+    /// of some width.
+    fn bar_of(&mut self, width: u16) -> Option<(u16, u16, u16)> {
+        self.wide(width);
+        let handle = self.app.document().page()?.handle()?;
+        Some((handle.x, handle.y, handle.height))
+    }
+
+    fn top_of_page(&mut self) -> usize {
+        self.app.document().page().unwrap().top
+    }
+}
+
+/// Twenty paragraphs, which are 39 rows of a preview.
+fn twenty() -> Run {
+    let text: String = (0..20).map(|n| format!("para {n}\n\n")).collect();
+    let mut run = start(&[("a.md", &text), ("b.md", "b")], &["a.md"]);
+    run.wide(100);
+    run.press("f8");
+    run.wide(100);
+    run
+}
+
+#[test]
+fn a_preview_has_a_scroll_bar() {
+    let mut run = twenty();
+    assert_eq!(run.bar_of(100), Some((99, 1, 3)));
+    let screen = run.wide(100);
+    let ends: Vec<_> = (1..11).map(|y| screen[y].matches('│').count()).collect();
+    assert_eq!(ends, [2, 2, 2, 1, 1, 1, 1, 1, 1, 1]);
+    // Its middle comes to a click.
+    run.mouse_of(100, LEFT, 99, 6);
+    assert_eq!((run.top_of_page(), run.bar_of(100)), (17, Some((99, 5, 3))));
+    // In place of the text too.
+    run.press("f9");
+    assert_eq!(run.bar_of(60), Some((59, 5, 3)));
+    run.mouse_of(60, LEFT, 59, 10);
+    assert_eq!((run.top_of_page(), run.bar_of(60)), (29, Some((59, 8, 3))));
+
+    // A short page has no handle, but the same width.
+    let mut run = start(&[("a.md", "short\n")], &["a.md"]);
+    run.wide(100);
+    run.press("f8");
+    assert_eq!(run.bar_of(100), None);
+    assert!(run.wide(100)[1].ends_with("│ short"));
+    assert_eq!(run.app.document().page().unwrap().area.width, 47);
+    run.press("f9");
+    for width in 0..4 {
+        run.wide(width);
+    }
+}
+
+#[test]
+fn the_scroll_bar_of_a_preview_can_be_dragged() {
+    let mut run = twenty();
+    run.press("f9");
+    for _ in 0..7 {
+        run.press("down");
+    }
+    run.press("esc");
+    let (x, y, _) = run.bar_of(100).unwrap();
+    // Taking the handle scrolls nothing.
+    run.mouse_of(100, LEFT, x, y + 1);
+    run.mouse_of(100, DRAG, 5, y + 1);
+    assert_eq!(run.top_of_page(), 7);
+    for (to, top) in [(11, 29), (0, 0), (6, 17)] {
+        run.mouse_of(100, DRAG, 5, to);
+        assert_eq!(run.top_of_page(), top);
+    }
+    run.mouse_of(100, UP, 5, 6);
+    run.mouse_of(100, DRAG, x, 1);
+    assert_eq!(run.top_of_page(), 17);
+    let document = run.app.document();
+    assert_eq!(document.view.top_line(), 0);
+    assert_eq!(document.buffer.selections(), [Selection::at(0)]);
+    assert_eq!(run.app.focus, Focus::Editor);
+    // The page follows again when the text scrolls, but not while typing.
+    run.typed("x");
+    run.wide(100);
+    assert_eq!(run.top_of_page(), 17);
+    run.mouse_of(100, MouseEventKind::ScrollDown, 5, 5);
+    run.wide(100);
+    assert!(run.top_of_page() < 5);
+}
+
+#[test]
+fn dragging_the_bar_of_a_preview_ends_without_a_release_too() {
+    for end in ["moved", "key", "prompt", "closed", "tab", "narrow", "wheel"] {
+        let mut run = twenty();
+        run.mouse_of(100, LEFT, 99, 1);
+        run.mouse_of(100, DRAG, 99, 5);
+        let top = run.top_of_page();
+        assert_eq!(top, 17);
+        match end {
+            "moved" => run.mouse_of(100, MouseEventKind::Moved, 99, 6),
+            "key" => run.press("right"),
+            "prompt" => {
+                run.press("ctrl+g");
+                run.press("esc");
+            }
+            "closed" => {
+                run.press("f8");
+                run.wide(100);
+                run.mouse_of(100, DRAG, 99, 9);
+                assert_eq!(run.app.document().view.top_line(), 0);
+                continue;
+            }
+            "tab" => {
+                let other = run.path("b.md");
+                run.app.open(other, false);
+                run.until("open", |app| app.documents.len() == 2);
+                run.mouse_of(100, DRAG, 99, 9);
+                run.app.show(0);
+            }
+            "narrow" => run.mouse_of(70, DRAG, 69, 9),
+            _ => {
+                run.mouse_of(100, MouseEventKind::ScrollUp, 99, 5);
+                assert_eq!(run.top_of_page(), top - 3);
+                run.mouse_of(100, DRAG, 99, 8);
+                assert_eq!(run.top_of_page(), 29);
+                continue;
+            }
+        }
+        run.mouse_of(100, DRAG, 99, 9);
+        assert_eq!(run.top_of_page(), top, "{end}");
+    }
+}
+
+#[test]
+fn the_bars_the_edge_and_a_selection_stay_apart() {
+    let mut run = twenty();
+    // None of these is released.
+    run.mouse_of(100, LEFT, 99, 1);
+    run.mouse_of(100, DRAG, 99, 5);
+    run.mouse_of(100, LEFT, 49, 1);
+    run.mouse_of(100, DRAG, 49, 2);
+    let text = run.app.document().view.top_line();
+    assert!(text > 0);
+    run.wide(100);
+    run.mouse_of(100, LEFT, 50, 1);
+    let page = run.top_of_page();
+    run.mouse_of(100, DRAG, 60, 9);
+    assert_eq!(run.edge(100), Some(60));
+    assert_eq!(run.app.document().view.top_line(), text);
+    run.mouse_of(100, LEFT, 99, 10);
+    assert_ne!(run.top_of_page(), page);
+    run.mouse_of(100, DRAG, 50, 10);
+    assert_eq!(run.edge(100), Some(60));
+    // A selection goes on over the bar.
+    let page = run.top_of_page();
+    run.mouse_of(100, LEFT, 5, 1);
+    run.mouse_of(100, DRAG, 99, 3);
+    assert!(!run.app.document().buffer.primary().range().is_empty());
+    assert_eq!(run.top_of_page(), page);
+}
+
+#[test]
+fn a_new_layout_does_not_let_go_of_the_bar() {
+    let mut run = twenty();
+    run.mouse_of(100, LEFT, 99, 2);
+    run.mouse_of(120, DRAG, 119, 4);
+    assert_eq!(run.bar_of(120), Some((119, 3, 3)));
+    run.app.documents[0].buffer.insert(&"more\n\n".repeat(100));
+    run.wide(100);
+    run.mouse_of(100, DRAG, 99, 11);
+    let page = run.app.document().page().unwrap();
+    assert!(page.is_at_end() && page.sheet.height() > 200);
+}
+
+#[test]
+fn a_scrolled_preview_keeps_its_place_when_its_width_changes() {
+    // By the bar, by the wheel, and by keys before going back to the text.
+    for way in ["bar", "wheel", "keys"] {
+        let mut run = twenty();
+        match way {
+            "bar" => run.mouse_of(100, LEFT, 99, 6),
+            "wheel" => run.mouse_of(100, MouseEventKind::ScrollDown, 80, 6),
+            _ => {
+                run.press("f9");
+                run.press("pagedown");
+            }
+        }
+        let top = run.top_of_page();
+        assert!(top > 0);
+        run.press("alt+.");
+        run.wide(100);
+        run.press("esc");
+        run.wide(100);
+        assert_eq!(run.top_of_page(), top, "{way}");
+    }
+    // One that was not scrolled still follows.
+    let words = "word ".repeat(60);
+    let text: String = (0..30).map(|n| format!("start{n} {words}\n\n")).collect();
+    let mut run = start(&[("a.md", &text)], &["a.md"]);
+    run.wide(100);
+    run.press("f8");
+    run.wide(100);
+    for _ in 0..20 {
+        run.mouse_of(100, MouseEventKind::ScrollDown, 5, 5);
+    }
+    for _ in 0..5 {
+        run.press("alt+,");
+        run.wide(100);
+        let line = run.app.document().view.top_line();
+        let page = run.app.document().page().unwrap();
+        assert_eq!(page.top, page.sheet.row_of(line));
+    }
 }
 
 #[test]

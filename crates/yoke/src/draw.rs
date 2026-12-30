@@ -179,8 +179,8 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
                 area.width -= 2;
             }
             places.preview = Some(area);
-            preview.page.area = area;
-            preview.page.keep_inside();
+            preview.page.place(area);
+            draw_bar(screen, &preview.page, theme);
             link = draw_page(screen, &preview.page, focused, theme);
         }
     }
@@ -238,6 +238,19 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         frame.set_cursor_position(at);
     }
     places
+}
+
+/// The line makes the handle visible without colours too.
+fn draw_bar(screen: &mut Screen, page: &Page, theme: &Theme) {
+    let Some(bar) = page.bar else { return };
+    // The text may have been drawn here.
+    for y in bar.top()..bar.bottom() {
+        screen.set_string(bar.x, y, " ", theme.text);
+    }
+    let handle = page.handle().unwrap_or_default();
+    for y in handle.top()..handle.bottom() {
+        screen.set_string(handle.x, y, "│", theme.bar);
+    }
 }
 
 /// Returns the address of the chosen link.

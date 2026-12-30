@@ -1,5 +1,6 @@
 //! Terminal input and drawing.
 
+mod bar;
 mod check;
 mod clipboard;
 mod dialog;
@@ -10,6 +11,7 @@ mod terminal;
 mod theme;
 mod view;
 
+pub use bar::Extent;
 pub use check::check;
 pub use clipboard::{Clipboard, ClipboardReply, LineEnds, is_remote, send_to_terminal};
 pub use dialog::{DialogRequest, Part, Show, folded, start_dialog};

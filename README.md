@@ -98,6 +98,8 @@ Project search covers the files that Git would track, and uses the unsaved text 
 
 Drag the line between the text and the preview to make one of them wider; it gets thicker where you can. `Alt+,` and `Alt+.` do the same, and **Split Preview in Half** in the palette puts it back in the middle.
 
+Drag the bar on the right of the preview to scroll it by itself. It follows the text again when the text scrolls.
+
 Images, diagrams, mathematics and HTML blocks appear as labels such as `[image: A cat (cat.png)]`.
 
 ## Dialogs with a language model

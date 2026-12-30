@@ -12,7 +12,7 @@ use std::thread;
 use yoke_core::Motion;
 use yoke_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use yoke_tui::ratatui::layout::Rect;
-use yoke_tui::{PageRequest, Sheet, Theme, folded, is_remote, printable, start_preview};
+use yoke_tui::{Extent, PageRequest, Sheet, Theme, folded, is_remote, printable, start_preview};
 
 use super::messages::Mark;
 use super::project::Destination;
@@ -48,6 +48,8 @@ pub struct Page {
     pub sheet: Sheet,
     pub top: usize,
     pub area: Rect,
+    /// The column of its scroll bar, if it has one.
+    pub bar: Option<Rect>,
     /// The link that `Enter` follows.
     pub link: Option<usize>,
     /// Only in the messages of a dialog.
@@ -74,6 +76,51 @@ impl Page {
         self.mark = self.mark.filter(same);
         self.sheet = sheet;
         self.link = self.link.filter(|l| *l < self.sheet.links.len());
+    }
+
+    /// Puts it in a pane, with a scroll bar in the last column. That is there
+    /// even if all rows fit, as they could need it in one column less.
+    pub fn place(&mut self, pane: Rect) {
+        let width = u16::from(pane.width > 1);
+        self.area = Rect {
+            width: pane.width - width,
+            ..pane
+        };
+        self.bar = (width > 0).then_some(Rect {
+            x: self.area.right(),
+            width,
+            ..pane
+        });
+        self.keep_inside();
+    }
+
+    fn extent(&self) -> Extent {
+        let last = self.last_top();
+        let above = self.top.min(last);
+        Extent {
+            above: above as f64,
+            on: f64::from(self.area.height),
+            below: (last - above) as f64,
+        }
+    }
+
+    /// The handle of the scroll bar, or none if all rows are visible.
+    pub fn handle(&self) -> Option<Rect> {
+        let bar = self.bar?;
+        let (start, height) = self.extent().handle(bar.height)?;
+        Some(Rect {
+            y: bar.y + start,
+            height,
+            ..bar
+        })
+    }
+
+    /// Scrolls so that the handle starts at a row of the screen.
+    pub fn move_handle(&mut self, y: u16) {
+        let start = y.saturating_sub(self.area.y);
+        if let Some(above) = self.extent().above_at(self.area.height, start) {
+            self.top = above.round() as usize;
+        }
     }
 
     pub fn scroll(&mut self, rows: isize) {
@@ -135,6 +182,7 @@ impl Edge {
 
     pub fn let_go(&mut self) {
         self.held = None;
+        self.pointed = false;
     }
 
     /// Whether to show that it can be moved.
@@ -229,9 +277,8 @@ impl App {
             (MouseEventKind::Down(MouseButton::Left), _) => {
                 let Some(edge) = over else { return false };
                 self.edge.held = Some(mouse.column - edge.x);
-                // Their ends may not have been reported either.
+                // Its end may not have been reported either.
                 self.selecting = false;
-                self.held_row = None;
             }
             (MouseEventKind::Drag(MouseButton::Left), Some(column)) if edge.is_some() => {
                 let area = self.places.text;
@@ -290,10 +337,13 @@ impl App {
             && sheet.version >= preview.page.sheet.version
         {
             if sheet.width != preview.page.sheet.width {
-                preview.at = None;
-                if focused {
-                    let page = &mut preview.page;
+                let page = &mut preview.page;
+                let followed = |line| page.sheet.row_of(line).min(page.last_top());
+                let scrolled = preview.at.is_some_and(|line| followed(line) != page.top);
+                if focused || scrolled {
                     page.top = sheet.same_place(&page.sheet, page.top);
+                } else {
+                    preview.at = None;
                 }
             }
             preview.page.show(sheet);

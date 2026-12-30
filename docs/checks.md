@@ -37,7 +37,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | EDIT-18 | `a_window_that_is_too_small_is_mentioned_once`, `edits_saves_resizes_and_quits` | |
 | EDIT-19 | `a_right_click_in_the_text_offers_what_applies`, `the_text_menu_leaves_out_what_is_not_allowed`, `a_right_click_elsewhere_changes_to_the_other_menu` | 12 |
 | EDIT-20 | `the_text_menu_waits_a_moment_for_the_clipboard` | 12 |
-| EDIT-21 | `the_scroll_bar_shows_the_place_and_can_be_dragged` | |
+| EDIT-21 | `the_scroll_bar_shows_the_place_and_can_be_dragged`, `pressing_the_handle_of_the_text_scrolls_nothing` | |
 | EDIT-22 | `tmux_knows_what_it_has_pasted`, `the_newest_buffer_that_fits_is_taken`, `a_tmux_that_fails_or_hangs_is_given_up`, `tmux_is_asked_only_if_line_ends_may_be_doubled`, `a_paste_that_tmux_knows_better_waits_for_it`, `a_paste_in_tmux_gets_the_line_ends_that_were_copied` | 15 |
 | EDIT-23 | `other_programs_get_one_kind_of_line_end`, `copies_have_the_line_ends_of_the_setting`, `a_command_changes_the_line_ends_of_copies`, `mistakes_are_explained` | 16 |
 | EDIT-24 | `copying_nothing_keeps_the_clipboard` | |
@@ -60,6 +60,8 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | TREE-10 | `paths_are_copied_from_the_tree`, `commands_in_the_tree_say_what_is_missing` | |
 | MD-1, MD-3 | `a_preview_beside_the_source_follows_edits`, `a_preview_in_a_narrow_window_replaces_the_source`, `a_preview_scrolls_with_the_source_and_by_itself` | |
 | MD-6 | `the_edge_of_a_preview_can_be_dragged`, `dragging_the_edge_ends_without_a_release_too`, `the_edge_leaves_its_neighbours_alone`, `commands_move_the_edge_of_a_preview`, `a_preview_in_use_keeps_its_place_when_it_gets_wider` | 18 |
+| MD-7 | `a_handle_reaches_both_ends_and_stays_where_it_is_put`, `a_preview_has_a_scroll_bar`, `the_scroll_bar_of_a_preview_can_be_dragged`, `dragging_the_bar_of_a_preview_ends_without_a_release_too`, `the_bars_the_edge_and_a_selection_stay_apart`, `a_new_layout_does_not_let_go_of_the_bar` | 19 |
+| MD-8 | `a_scrolled_preview_keeps_its_place_when_its_width_changes` | |
 | MD-2, MD-5 | `the_page_looks_as_stored`, `styles`, `commonmark_examples`, `tabs_are_as_wide_as_the_setting_says` | |
 | MD-4 | `links_open_files_beside_the_document`, `web_links_open_in_the_browser_or_show_their_address` | 6 |
 | CONF-1, CONF-2 | `configuration_files_have_templates_however_they_are_named`, `settings_and_keys_apply_when_saved`, `mistakes_are_explained`, `a_settings_file_that_cannot_be_read_gives_a_message` | |
@@ -148,6 +150,7 @@ Do these in Ptyxis, and again in tmux.
 16. Choose Windows line ends, copy, and run `wl-paste | od -c`. Each line ends with `\r\n`. Change back, and copy again. Each line ends with `\n`.
 17. Over SSH, copy from a dialog in a terminal that accepts OSC 52. The text arrives. In Ptyxis nothing is copied, as the README says.
 18. Show the preview of a Markdown file, and drag its left edge. The line gets thicker, and both sides follow. In tmux, release over another pane and move back: the edge stays. Then use `Alt+,` and `Alt+.`.
+19. Show the preview of a long Markdown file, and drag the handle on its right to both ends, with each theme. The text stays. Scroll the text: the preview follows again. In tmux, release over another pane and move back: the page stays.
 
 ### Results on 29 December 2026
 

@@ -140,7 +140,7 @@ theme = "mine"
 | `current-line` | The current line |
 | `selection` | Selected text. Extra cursors are shown by reversing the colours under them, which a theme does not change |
 | `found` | Search matches |
-| `bar` | The status bar, the tab bar and its marker, tabs that are not in front, questions, and lists such as the palette |
+| `bar` | The status bar, the tab bar and its marker, tabs that are not in front, the handles of scroll bars, questions, and lists such as the palette |
 | `current-tab` | The tab in front |
 | `chosen` | The chosen row of a list, and the chosen link in the preview |
 | `code` | Code in the preview |
