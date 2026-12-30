@@ -1646,6 +1646,30 @@ fn the_edge_leaves_its_neighbours_alone() {
 }
 
 #[test]
+fn a_long_line_stays_when_its_width_changes() {
+    let words: String = (0..800).map(|n| format!("w{n} ")).collect();
+    let mut run = start(&[("a.md", &words)], &["a.md"]);
+    run.wide(100);
+    run.press("f8");
+    for _ in 0..15 {
+        run.mouse_of(100, MouseEventKind::ScrollDown, 5, 5);
+    }
+    let before = run.wide(100);
+    for _ in 0..5 {
+        for key in ["alt+.", "alt+.", "alt+,", "alt+,"] {
+            run.press(key);
+            run.wide(100);
+        }
+        // Another width of the window does the same.
+        run.wide(73);
+        run.wide(100);
+    }
+    let first = |screen: &[String]| screen[1][..40].to_owned();
+    assert_eq!(first(&run.wide(100)), first(&before));
+    assert!(first(&before).contains('w') && !first(&before).contains(" w0 "));
+}
+
+#[test]
 fn commands_move_the_edge_of_a_preview() {
     let mut run = with_preview(60);
     run.press("alt+.");
