@@ -11,6 +11,9 @@ use super::*;
 
 /// One question to the server.
 struct Asked {
+    /// What the model was told before the dialog.
+    system: String,
+    /// All the rest.
     body: String,
     stream: TcpStream,
 }
@@ -42,8 +45,13 @@ fn dialog() -> (Run, Receiver<Asked>) {
     dialog_with("")
 }
 
-/// The same with more settings for Ollama.
+/// The same with more settings for Ollama, and with the tools for files only.
 fn dialog_with(more: &str) -> (Run, Receiver<Asked>) {
+    dialog_set(&format!("{more}\n[toolboxes]\ntime = 'off'\n"))
+}
+
+/// The same with all settings after the model.
+fn dialog_set(more: &str) -> (Run, Receiver<Asked>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let (send, asked) = channel();
@@ -64,7 +72,9 @@ fn dialog_with(more: &str) -> (Run, Receiver<Asked>) {
     run.header("think: default");
     run.until("details", |app| {
         let dialog = app.documents[0].dialog.as_ref().unwrap();
-        !dialog.header(app.tree.is_some()).contains("remote")
+        !dialog
+            .header(app.tree.as_ref().map(|tree| tree.root.as_path()))
+            .contains("remote")
     });
     (run, asked)
 }
@@ -95,8 +105,20 @@ fn serve(mut stream: TcpStream, asked: &Sender<Asked>) {
         };
         write!(stream, "{details}").unwrap();
     } else if first.starts_with("POST /api/chat") {
-        let body = String::from_utf8(body).unwrap();
-        asked.send(Asked { body, stream }).unwrap();
+        let mut body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let messages = body["messages"].as_array_mut().unwrap();
+        // A dialog from an older yoke has none.
+        let first = if messages[0]["role"] == "system" {
+            messages.remove(0)
+        } else {
+            Default::default()
+        };
+        let asks = Asked {
+            system: first["content"].as_str().unwrap_or("").to_owned(),
+            body: body.to_string(),
+            stream,
+        };
+        asked.send(asks).unwrap();
     } else {
         write!(stream, "{{\"models\":[]}}").unwrap();
     }
@@ -108,7 +130,11 @@ impl Run {
     fn header(&mut self, text: &str) {
         self.until(text, |app| {
             let dialog = app.documents[app.current].dialog.as_ref();
-            dialog.is_some_and(|dialog| dialog.header(app.tree.is_some()).contains(text))
+            dialog.is_some_and(|dialog| {
+                dialog
+                    .header(app.tree.as_ref().map(|tree| tree.root.as_path()))
+                    .contains(text)
+            })
         });
     }
 

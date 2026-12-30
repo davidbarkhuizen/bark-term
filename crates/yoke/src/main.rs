@@ -73,7 +73,7 @@ fn main() -> ExitCode {
                 .map_err(io::Error::other)
                 .and_then(|(allowed, prompt)| {
                     let system = match prompt {
-                        Prompt::Own | Prompt::Show => system::prompt(),
+                        Prompt::Own | Prompt::Show => system::prompt(""),
                         Prompt::None => String::new(),
                         Prompt::File(path) => std::fs::read_to_string(path)?,
                     };

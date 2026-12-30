@@ -1,6 +1,6 @@
 # Toolboxes for LLM dialogs
 
-Proposed on 30 December 2026, for v0.1. Steps 1 and 2 of [the order of work](#10-order-of-work) are built, for `--ask` only. Revised on the same day: the tools that exist are a box too, and an independent review changed how a box is opened, what happens when a dialog is opened again, and the order of work. "Today" means the code at `b9b6a4a`.
+Proposed on 30 December 2026, for v0.1. Steps 1 to 3 of [the order of work](#10-order-of-work) are built. Revised on the same day: the tools that exist are a box too, and an independent review changed how a box is opened, what happens when a dialog is opened again, and the order of work. "Today" means the code at `b9b6a4a`.
 
 **[V]** was read in the code or in documentation. **[T]** was tried on the user's own server. **[A]** is assumed.
 
@@ -30,11 +30,11 @@ Four points shape the design:
 |---|---|
 | TOOL-29 | Every tool is in one toolbox. A model gets only the tools of open boxes |
 | TOOL-30 | Each box is `off`, `offer` or `open`, in general and for single projects. Unless the user changes it, `project` is open, `time` is on offer, and all that need another program are off |
-| TOOL-31 | The user can choose the boxes of a dialog before its first question, and open more at any time |
+| TOOL-31 | The boxes of a dialog are those of the settings when it began. Choosing them for a single dialog is left out until somebody misses it |
 | TOOL-32 | A model sees the name and purpose of each box on offer, and can open one by a call. It never learns of a box that is off |
 | TOOL-33 | A box can be open from the first question on, so that a server never has to read a dialog again because of it |
 | TOOL-34 | An open box stays open until the dialog ends, also after a question that was stopped or failed, and when the dialog is opened again |
-| TOOL-35 | The header names the open boxes, and the messages show when a model opened one |
+| TOOL-35 | The header names the open boxes besides `project`, and the messages show when a model opened one |
 | TOOL-36 | Opening a box gives no permission. Tools ask the user as they would without boxes |
 
 ## 3. The boxes
@@ -81,17 +81,13 @@ assembler = "open"
 
 ### Commands
 
-| Command | Does |
-|---|---|
-| **Choose LLM Toolboxes** | Shows the boxes, each with its state in this dialog. `Space` changes it, `Enter` takes it. An open box cannot be closed once a question was asked. If that makes the server read the dialog again, the list says so. If tools are off: `turn on tools first` |
-
-It has no default key. The choice is for this dialog, and does not change the settings.
+There is none for the boxes of a single dialog, to keep it simple. The settings are for new dialogs, and the model can open what is on offer.
 
 `yoke --ask SERVER FOLDER --boxes assembler` opens boxes, and `--offer assembler` offers them, for scripts and [the trial](#8-trying-it-first).
 
 ### In the dialog
 
-The header: `tools: ask, edits, [assembler]`. `project` is named only if it is not open: `[no project]`. A box on offer that is not open does not show.
+The header: `tools: ask, edits, assembler`. `project` is named only if it cannot be used: `but no project` if none is open, `but no files` if the box is off. A box on offer that is not open does not show.
 
 ```
    ▸ open_toolbox assembler · 15 tools
@@ -143,7 +139,7 @@ It can be added for single models later, if opening in the middle turns out to b
 
 ## 6. Dialogs that are opened again, and changes of server
 
-- The question's line in the dialog's file gets `"boxes": {"open": ["assembler"], "offer": ["time"]}`: what was so when it was asked, as for tools and edits [V]. Boxes that the model opened are added from its calls, also from questions that failed. An older yoke ignores the field [V].
+- The question's line in the dialog's file gets `"boxes": {"project": "open", "time": "offer"}`: what was so when it was asked, as for tools and edits [V]. Boxes that the model opened are added from its calls, also from questions that failed. An older yoke ignores the field [V].
 - **The dialog's own line wins over the settings,** as it does today for tools and edits [V]. So a box that was opened for one dialog is still open there, though it is off in the settings.
 - A box that yoke does not have any more is left out. Its old calls and results stay.
 - **A project that is opened or closed in the middle** adds or removes the box `project`, as its tools come and go today.
@@ -158,7 +154,6 @@ It can be added for single models later, if opening in the middle turns out to b
 | `yoke/src/llm.rs` | The settings, with projects; `--boxes` and `--offer` |
 | `yoke/src/app/dialog.rs`, `dialog/steps.rs` | The boxes of a dialog. Tools without a project: today, several places assume one [V] |
 | `yoke/src/dialogs.rs` | `boxes` in the question's line |
-| `yoke/src/app/`, `command.rs` | The list to choose from, and its command |
 | `yoke-llm` | `Tool::description` becomes a `String`, as that of `open_toolbox` depends on the boxes |
 
 `Allowed` is the same value that the [assembler tools](spec-llm-assembler-tools.md#11-structure) ask for.
@@ -199,10 +194,9 @@ If row 1 fails with the local model, the line for the box and the description ar
 - **Calls:** a box that is off, on offer, open, opened twice; a new tool in the same step; the context nearly full, and refusing, each with `open_toolbox` in the same step
 - **A box that is off is never named** in what is sent in a new dialog
 - **Stopped and failed questions** in which a box was opened: it is open at the next one
-- **The user opens one** before, between and during questions
 - **Opened again:** with the box off in the settings by now, gone from yoke, and with another server
 - **Permission:** a tool in an open box asks the user as it should
-- By hand, in the tab: choosing before the first question, a box that the model opens, and the header
+- By hand, in the tab: a box that the model opens, and the header
 
 ## 10. Order of work
 
@@ -212,7 +206,7 @@ For this and [the first boxes](spec-llm-first-boxes.md) together:
 |---|---|---|
 | 1 | `Allowed` in place of `edits: bool`. Nothing changes for the user | All tests pass as they are |
 | 2 | Boxes, `open_toolbox`, `project` and `time`, with `--ask` only. No settings yet, so that none is accepted without an effect | Section 8 is done with the local model, and the 20 edit tasks are as before |
-| 3 | The settings and the tab: choice, header, files of dialogs, tools without a project | TOOL-29 to TOOL-40, with both servers. **First release** |
+| 3 | The settings and the tab: header, files of dialogs, tools without a project, [the system prompt](spec-llm-system-prompt.md) | TOOL-29 to TOOL-40, with both servers. **First release** |
 | 4 | `external-llm` | TOOL-41 to TOOL-44 |
 | 5 | `assembler`, when its service exists | [Its own specification](spec-llm-assembler-tools.md#14-order-of-work) |
 

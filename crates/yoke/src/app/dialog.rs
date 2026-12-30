@@ -6,7 +6,7 @@ mod steps;
 
 use std::collections::BTreeSet;
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -27,6 +27,7 @@ use crate::disk::Id;
 use crate::document::Document;
 use crate::llm::{self, Start, Tools, Want, Wanted};
 use crate::prompt::{Action, Item, List, Prompt};
+use crate::system;
 use crate::tools::{self, Outcome, visible};
 
 /// The most characters of the first message in the title.
@@ -100,8 +101,8 @@ impl Dialog {
         &self.title
     }
 
-    /// One row above the messages, safe to show. `project` if one is open.
-    pub fn header(&self, project: bool) -> String {
+    /// One row above the messages, safe to show. `project` is the open one.
+    pub fn header(&self, project: Option<&Path>) -> String {
         let start = match &self.start {
             None => return " reading llm.toml".into(),
             Some(Err(error)) => return format!(" {}", printable(error)),
@@ -864,7 +865,7 @@ impl App {
     }
 
     pub(super) fn send_message(&mut self) {
-        let project = self.tree.is_some();
+        let project = self.tree.as_ref().map(|tree| tree.root.clone());
         let document = self.document();
         let id = document.id;
         let Some(dialog) = &mut document.dialog else {
@@ -904,7 +905,13 @@ impl App {
                 return;
             }
         };
-        let tools = dialog.tools(project);
+        let boxes = dialog.boxes(project.as_deref());
+        let tools = dialog.tools(boxes);
+        let system = if dialog.exchanges.is_empty() {
+            system::prompt(&start.instructions.text(project.as_deref()))
+        } else {
+            String::new()
+        };
         let begins = !dialog.exchanges.iter().any(|e| e.tools != Tools::Off);
         if dialog.exchanges.is_empty() {
             dialog.title = title(&question);
@@ -917,6 +924,8 @@ impl App {
             think: start.think.clone(),
             tools,
             edits: start.edits,
+            boxes,
+            system,
             steps: Vec::new(),
             thinking: String::new(),
             reply: String::new(),
@@ -1020,6 +1029,21 @@ impl App {
     }
 
     /// The last reply in the dialog in front, or says why there is none.
+    /// What the model is told before the dialog, or will be told.
+    pub(super) fn system_prompt(&mut self) -> Option<String> {
+        let start = self.llm_start()?;
+        let project = self.tree.as_ref().map(|tree| tree.root.clone());
+        let dialog = self.document().dialog.as_ref()?;
+        let Some(first) = dialog.exchanges.first() else {
+            return Some(system::prompt(&start.instructions.text(project.as_deref())));
+        };
+        if first.system.is_empty() {
+            self.notice = "this dialog is from before there was a system prompt".into();
+            return None;
+        }
+        Some(first.system.clone())
+    }
+
     pub(super) fn last_reply(&mut self) -> Option<String> {
         let Some(dialog) = &self.document().dialog else {
             self.notice = ONLY_IN_DIALOG.into();

@@ -1,6 +1,6 @@
 # The system prompt for LLM dialogs
 
-Proposed on 30 December 2026, for v0.1, and approved by the owner. yoke's line is built for `yoke --ask`. The rest comes with toolboxes in the interface.
+Proposed on 30 December 2026, for v0.1, and approved by the owner. Built, for dialogs in the interface and for `yoke --ask`. The user's instructions are for the interface only.
 
 ## What the model is told
 
@@ -48,6 +48,8 @@ instructions = "Intel syntax."
 
 The general ones come first, then those of the project. `folder` works as for [toolboxes](spec-llm-toolboxes.md#settings). At most 8,000 characters together.
 
-## Trying it
+## Seeing and trying it
+
+**Show LLM System Prompt** opens it in a tab: as it was sent or, before the first question, as it would be. It is kept with the first question in the dialog's file. A dialog from before there was one goes on without.
 
 `yoke --ask SERVER --show-prompt` shows it, `--no-prompt` leaves it out, and `--prompt FILE` takes another text.

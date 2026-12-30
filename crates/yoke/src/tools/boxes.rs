@@ -1,10 +1,10 @@
 //! Toolboxes: named sets of tools. A model has the tools of those that are
 //! open, and can open those that are on offer.
 
-use serde_json::json;
+use serde_json::{Value, json};
 use yoke_llm::{Call, Tool};
 
-use super::{Failure, project_tools, time, tool};
+use super::{Failure, Outcome, project_tools, time, tool};
 
 const OPEN: &str = "open_toolbox";
 
@@ -55,12 +55,107 @@ pub enum State {
     Open,
 }
 
+impl State {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Offer, Self::Open];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Offer => "offer",
+            Self::Open => "open",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|state| state.name() == name)
+    }
+}
+
+/// The state of each toolbox.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Boxes([State; ALL.len()]);
+
+impl Default for Boxes {
+    /// Unless the user has said something else.
+    fn default() -> Self {
+        let mut boxes = Self::NONE;
+        boxes.set(Toolbox::Project, State::Open);
+        boxes.set(Toolbox::Time, State::Offer);
+        boxes
+    }
+}
+
+impl Boxes {
+    pub const NONE: Self = Self([State::Off; ALL.len()]);
+
+    pub fn state(&self, toolbox: Toolbox) -> State {
+        self.0[toolbox as usize]
+    }
+
+    pub fn set(&mut self, toolbox: Toolbox, state: State) {
+        self.0[toolbox as usize] = state;
+    }
+
+    /// Those that the model has opened in these calls are open.
+    pub fn open_as_in<'a>(&mut self, calls: impl IntoIterator<Item = &'a (Call, Outcome)>) {
+        let opened = calls
+            .into_iter()
+            .filter(|(call, o)| is_opening(call) && !o.failed);
+        for (call, _) in opened {
+            if let Some(toolbox) = named_in(call) {
+                self.set(toolbox, State::Open);
+            }
+        }
+    }
+
+    /// The names of those that are open.
+    pub fn open(&self) -> impl Iterator<Item = &'static str> {
+        let open = ALL
+            .into_iter()
+            .filter(|toolbox| self.state(*toolbox) == State::Open);
+        open.map(Toolbox::name)
+    }
+
+    /// For the file of a dialog.
+    pub fn to_json(self) -> Value {
+        let states =
+            ALL.map(|toolbox| (toolbox.name().to_owned(), self.state(toolbox).name().into()));
+        Value::Object(states.into_iter().collect())
+    }
+
+    /// What is not in the file is off. That can be a toolbox from a later yoke.
+    pub fn from_json(value: &Value) -> Self {
+        let mut boxes = Self::NONE;
+        for toolbox in ALL {
+            let state = value[toolbox.name()].as_str().and_then(State::parse);
+            boxes.set(toolbox, state.unwrap_or_default());
+        }
+        boxes
+    }
+}
+
+/// The toolbox that a call wants to open.
+fn named_in(call: &Call) -> Option<Toolbox> {
+    let arguments: Value = serde_json::from_str(&call.arguments).ok()?;
+    Toolbox::named(arguments["name"].as_str()?)
+}
+
 /// What a model may use.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Allowed {
-    boxes: [State; ALL.len()],
+    pub boxes: Boxes,
     /// The model may propose changes, if the box for the project is open.
     pub edits: bool,
+}
+
+impl Default for Allowed {
+    /// Nothing.
+    fn default() -> Self {
+        Self {
+            boxes: Boxes::NONE,
+            edits: false,
+        }
+    }
 }
 
 impl Allowed {
@@ -68,23 +163,23 @@ impl Allowed {
     pub fn project(edits: bool) -> Self {
         let mut allowed = Self {
             edits,
-            ..Self::default()
+            boxes: Boxes::NONE,
         };
         allowed.set(Toolbox::Project, State::Open);
         allowed
     }
 
     pub fn state(&self, toolbox: Toolbox) -> State {
-        self.boxes[toolbox as usize]
+        self.boxes.state(toolbox)
     }
 
     pub fn set(&mut self, toolbox: Toolbox, state: State) {
-        self.boxes[toolbox as usize] = state;
+        self.boxes.set(toolbox, state);
     }
 
     /// Whether there is anything that a model could use.
     pub fn any(&self) -> bool {
-        self.boxes.iter().any(|state| *state != State::Off)
+        self.boxes != Boxes::NONE
     }
 
     /// Whether the model has heard of toolboxes. If it has opened the last one,

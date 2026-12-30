@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::path::Path;
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use yoke_tui::ratatui::Frame;
@@ -26,7 +27,7 @@ pub struct Scene<'a> {
     pub prompt: Option<&'a mut Prompt>,
     pub notice: &'a str,
     /// One is open in the tree, even if that is hidden.
-    pub project: bool,
+    pub project: Option<&'a Path>,
     /// Comes first in the status bar while there is no notice, or is empty.
     pub request: &'a str,
     pub theme: &'a Theme,

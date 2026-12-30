@@ -1,5 +1,7 @@
 //! The settings and the key for language models, and `--ask`.
 
+mod projects;
+
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, Write, stdin, stdout};
 use std::os::unix::fs::PermissionsExt;
@@ -18,6 +20,7 @@ use yoke_llm::{Details, ask, details, models};
 use yoke_project::{OpenText, Store};
 use yoke_tui::printable;
 
+use self::projects::{Instructions, Toolboxes};
 use crate::config;
 use crate::tools::{self, Allowed, Outcome, Project};
 
@@ -34,6 +37,8 @@ pub struct Settings {
     ollama: Choice,
     address: String,
     context: Option<u32>,
+    toolboxes: Toolboxes,
+    instructions: Instructions,
 }
 
 /// What a server is doing before a reply begins.
@@ -95,6 +100,8 @@ impl Default for Settings {
             ollama: Choice::default(),
             address: "http://localhost:11434".into(),
             context: None,
+            toolboxes: Toolboxes::default(),
+            instructions: Instructions::default(),
         }
     }
 }
@@ -118,6 +125,14 @@ impl Settings {
                 return Err(format!("there is no setting \"{section}\""));
             };
             match section.as_str() {
+                "toolboxes" => {
+                    let read = Toolboxes::read(values);
+                    settings.toolboxes = read.map_err(|e| format!("toolboxes: {e}"))?;
+                }
+                "prompt" => {
+                    let read = Instructions::read(values);
+                    settings.instructions = read.map_err(|e| format!("prompt: {e}"))?;
+                }
                 "deepseek" => settings
                     .deepseek
                     .set(values, |name, _| Err(unknown(name)))?,
@@ -168,6 +183,9 @@ pub struct Start {
     pub think: Option<String>,
     pub tools: Tools,
     pub edits: bool,
+    /// For the first question of a dialog, which then keeps what they say.
+    pub toolboxes: Toolboxes,
+    pub instructions: Instructions,
     context: Option<u32>,
 }
 
@@ -228,6 +246,8 @@ pub fn start(folder: &Path, want: Option<Want>) -> Result<Start, String> {
         think: wanted.think,
         tools: wanted.tools,
         edits: wanted.edits,
+        toolboxes: settings.toolboxes,
+        instructions: settings.instructions,
         context,
     })
 }
@@ -263,6 +283,27 @@ address = \"http://localhost:11434\"
 # The same as above, for this server.
 tools = \"off\"
 edits = \"off\"
+
+# The tools come in toolboxes: off, offer (the model opens it when it needs it)
+# or open.
+[toolboxes]
+# List, read and search the files of the open project
+project = \"open\"
+# The clock, and sums with dates
+time = \"offer\"
+
+# Other states for a project, or for all below a folder
+# [[toolboxes.projects]]
+# folder = \"~/code/example\"
+# time = \"open\"
+
+# What you want every model to know, or every model in a project. The model is
+# also told when the dialog began, and your time zone.
+# [prompt]
+# instructions = \"Use British spelling.\"
+# [[prompt.projects]]
+# folder = \"~/code/example\"
+# instructions = \"Explain each change.\"
 ";
 
 pub fn check(text: &str) -> Result<(), String> {
@@ -622,13 +663,17 @@ fn lines(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::Boxes;
 
     #[test]
     fn the_settings_for_models_are_read_and_mistakes_explained() {
         assert_eq!(Settings::parse(""), Ok(Settings::default()));
-        assert_eq!(Settings::parse(TEMPLATE), Ok(Settings::default()));
+        let mut template = Settings::parse(TEMPLATE).unwrap();
+        assert_eq!(template.toolboxes.boxes(None), Boxes::default());
+        template.toolboxes = Toolboxes::default();
+        assert_eq!(template, Settings::default());
         let text = "[deepseek]\nmodel = 'x'\nthink = 'off'\n\
-            [ollama]\naddress = 'http://jebel.local:11434'\nmodel = 'y'\nthink = 'on'\nnum-ctx = 8192";
+            [ollama]\naddress = 'http://server.local:11434'\nmodel = 'y'\nthink = 'on'\nnum-ctx = 8192";
         let settings = Settings::parse(text).unwrap();
         let choice = |model: &str, think: &str| Choice {
             model: model.into(),
@@ -638,7 +683,7 @@ mod tests {
         };
         assert_eq!(settings.deepseek, choice("x", "off"));
         assert_eq!(settings.ollama, choice("y", "on"));
-        assert_eq!(settings.address, "http://jebel.local:11434");
+        assert_eq!(settings.address, "http://server.local:11434");
         assert_eq!(settings.context, Some(8192));
         assert_eq!(settings.server, Kind::DeepSeek);
         let text = "[deepseek]\ntools = 'ask'\n[ollama]\ntools = 'on'";

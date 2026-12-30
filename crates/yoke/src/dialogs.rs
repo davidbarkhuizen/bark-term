@@ -18,7 +18,7 @@ use yoke_llm::{Call, Kind, Usage};
 
 use crate::disk::Id;
 use crate::llm::{self, Tools};
-use crate::tools::{Outcome, is_edit};
+use crate::tools::{Allowed, Boxes, Outcome, is_edit};
 
 const EXTENSION: &str = "jsonl";
 
@@ -44,6 +44,10 @@ pub struct Exchange {
     pub tools: Tools,
     /// The model could propose changes.
     pub edits: bool,
+    /// The toolboxes when it was asked.
+    pub boxes: Boxes,
+    /// The system prompt of the dialog. Only the first question has it.
+    pub system: String,
     /// What came before the reply, if the model used tools.
     pub steps: Vec<Step>,
     pub thinking: String,
@@ -123,6 +127,13 @@ pub enum End {
 }
 
 impl Exchange {
+    /// The toolboxes, with those that the model has opened since.
+    pub fn boxes_now(&self) -> Boxes {
+        let mut boxes = self.boxes;
+        boxes.open_as_in(self.steps.iter().flat_map(|step| &step.calls));
+        boxes
+    }
+
     /// Whether the model has changed files, and knows it.
     pub fn made_changes(&self) -> bool {
         let steps = self.steps.iter().filter(|step| step.sent);
@@ -154,6 +165,8 @@ impl Exchange {
             "think": self.think,
             "tools": self.tools.name(),
             "edits": self.edits,
+            "boxes": self.boxes.to_json(),
+            "system": self.system,
             "text": self.question,
             "attached": attached.collect::<Vec<_>>(),
         });
@@ -200,6 +213,12 @@ impl Exchange {
                 name => Tools::parse(name.as_str()?)?,
             },
             edits: line["edits"].as_bool().unwrap_or(false),
+            boxes: match &line["boxes"] {
+                // From before there were any.
+                Value::Null => Allowed::project(false).boxes,
+                boxes => Boxes::from_json(boxes),
+            },
+            system: line["system"].as_str().unwrap_or("").to_owned(),
             steps: Vec::new(),
             thinking: String::new(),
             reply: String::new(),
@@ -536,6 +555,8 @@ mod tests {
             think: Some("low".into()),
             tools: Tools::Off,
             edits: false,
+            boxes: Boxes::default(),
+            system: "be kind".into(),
             steps: Vec::new(),
             thinking: "hm".into(),
             reply: reply.into(),

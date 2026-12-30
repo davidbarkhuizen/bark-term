@@ -1,6 +1,7 @@
 //! What happens between a question and its reply. If the model may use tools,
 //! that can be several requests, and what the tools find goes with the next.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -10,11 +11,11 @@ use yoke_llm::{Call, Stop, Usage, ask};
 
 use super::{App, AppMessage, Dialog, ONLY_IN_DIALOG, Update, size};
 use crate::app::project::count;
-use crate::dialogs::{End, Step};
+use crate::dialogs::{End, Exchange, Step};
 use crate::disk::Id;
 use crate::llm::{Start, Tools};
 use crate::prompt::{Action, Item, List, Prompt, ToolAnswer};
-use crate::tools::{self, Outcome};
+use crate::tools::{self, Allowed, Boxes, Outcome, State, Toolbox};
 
 pub(super) const REFUSED: &str = "the user refused";
 
@@ -147,17 +148,34 @@ impl Dialog {
         running.is_none_or(|running| running.number != number)
     }
 
+    /// The toolboxes for the next question. The first one decides, and the
+    /// model may have opened more since.
+    pub(super) fn boxes(&self, project: Option<&Path>) -> Boxes {
+        let set = match &self.start {
+            Some(Ok(start)) => start.toolboxes.boxes(project),
+            _ => Boxes::NONE,
+        };
+        let mut boxes = self.exchanges.last().map_or(set, Exchange::boxes_now);
+        // A project can be opened or closed in the middle.
+        if project.is_none() {
+            boxes.set(Toolbox::Project, State::Off);
+        } else if boxes.state(Toolbox::Project) == State::Off {
+            boxes.set(Toolbox::Project, set.state(Toolbox::Project));
+        }
+        boxes
+    }
+
     /// Whether the model may use tools for the next question.
-    pub(super) fn tools(&self, project: bool) -> Tools {
+    pub(super) fn tools(&self, boxes: Boxes) -> Tools {
         let able = self.details.as_ref().and_then(|details| details.tools);
         match &self.start {
-            Some(Ok(start)) if project && able != Some(false) => start.tools,
+            Some(Ok(start)) if boxes != Boxes::NONE && able != Some(false) => start.tools,
             _ => Tools::Off,
         }
     }
 
     /// What the header says about tools, or nothing if they are off.
-    pub(super) fn tools_shown(&self, project: bool) -> String {
+    pub(super) fn tools_shown(&self, project: Option<&Path>) -> String {
         let wanted = match &self.start {
             Some(Ok(start)) => start.tools,
             _ => Tools::Off,
@@ -166,15 +184,21 @@ impl Dialog {
             String::new()
         } else if self.details.as_ref().and_then(|d| d.tools) == Some(false) {
             "no tools".into()
-        } else if project {
-            let edits = matches!(&self.start, Some(Ok(start)) if start.edits);
-            format!(
-                "tools: {}{}",
-                wanted.name(),
-                if edits { ", edits" } else { "" }
-            )
         } else {
-            format!("tools: {}, but no project", wanted.name())
+            let boxes = self.boxes(project);
+            let mut shown = format!("tools: {}", wanted.name());
+            if project.is_none() {
+                shown += ", but no project";
+            } else if boxes.state(Toolbox::Project) == State::Off {
+                shown += ", but no files";
+            } else if matches!(&self.start, Some(Ok(start)) if start.edits) {
+                shown += ", edits";
+            }
+            // The one for the project is what everybody expects.
+            for name in boxes.open().filter(|name| *name != Toolbox::Project.name()) {
+                shown += &format!(", {name}");
+            }
+            shown
         }
     }
 
@@ -218,15 +242,18 @@ impl App {
         dialog.runs += 1;
         let number = dialog.runs;
         let messages = dialog.messages();
-        let offered = dialog.exchanges.last().map(|e| (e.tools, e.edits));
+        let offered = dialog.exchanges.last();
+        let offered = offered.map(|e| (e.tools, e.edits, e.boxes_now()));
+        let system = dialog.exchanges.first().map(|e| e.system.clone());
         let Some(running) = &mut dialog.running else {
             return;
         };
         let mut request = running.start.request(messages);
-        if let Some((tools, edits)) = offered
+        request.system = system.unwrap_or_default();
+        if let Some((tools, edits, boxes)) = offered
             && tools != Tools::Off
         {
-            request.tools = tools::Allowed::project(edits).tools();
+            request.tools = Allowed { boxes, edits }.tools();
             request.last = running.last;
         }
         running.number = number;
@@ -246,6 +273,7 @@ impl App {
         };
         let last = dialog.exchanges.last();
         let (steps, edits) = last.map_or((0, false), |e| (e.steps.len(), e.edits));
+        let boxes = last.map_or(Boxes::NONE, Exchange::boxes_now);
         dialog.runs += 1;
         let number = dialog.runs;
         let Some(running) = &mut dialog.running else {
@@ -273,6 +301,8 @@ impl App {
         let searches = calls.iter().any(tools::is_search);
         let what = if searches {
             "searching"
+        } else if calls.iter().all(tools::is_harmless) {
+            "using tools"
         } else {
             "reading files"
         };
@@ -280,11 +310,8 @@ impl App {
         let _cancel = Cancel(Arc::clone(&cancel));
         running.does(Doing::Working { _cancel }, what);
         thread::spawn(move || {
-            let outcomes = match project() {
-                Some(project) if !edits => project.without_edits().run(&calls, &cancel),
-                Some(project) => project.run(&calls, &cancel),
-                None => tools::refuse_all(&calls, "there is no project open"),
-            };
+            let mut allowed = Allowed { boxes, edits };
+            let outcomes = tools::run(project().as_ref(), &mut allowed, &calls, &cancel);
             let update = Update::Results(number, outcomes);
             let _ = sender.send(AppMessage::Dialog(id, update));
         });
@@ -301,11 +328,13 @@ impl App {
         let calls = std::mem::take(&mut running.calls);
         if !running.last && !tools::fits(running.context, running.usage, &outcomes) {
             running.last = true;
-            outcomes = tools::refuse_all(&calls, tools::FULL);
+            outcomes = tools::refuse_found(&calls, outcomes, tools::FULL);
         }
         // Most errors have nothing in them that the model did not say itself.
-        let found = |o: &Outcome| o.change.is_none() && (!o.failed || o.tells);
-        let found = outcomes.iter().any(found);
+        let found = |(call, o): (&Call, &Outcome)| {
+            o.change.is_none() && (!o.failed || o.tells) && !tools::is_harmless(call)
+        };
+        let found = calls.iter().zip(&outcomes).any(found);
         exchange.steps.push(Step {
             thinking: std::mem::take(&mut exchange.thinking),
             text: std::mem::take(&mut exchange.reply),
@@ -382,7 +411,7 @@ impl App {
         let step = dialog.exchanges.last_mut().and_then(|e| e.steps.last_mut());
         for (call, outcome) in step.into_iter().flat_map(|step| &mut step.calls) {
             // About changes there is another question.
-            if all || outcome.change.is_none() {
+            if (all || outcome.change.is_none()) && !tools::is_harmless(call) {
                 *outcome = Outcome::refused(call, REFUSED);
             }
         }
@@ -416,7 +445,8 @@ impl App {
             self.show_question(question, options, expected);
             return;
         }
-        let found = step.calls.iter().filter(|(_, o)| o.change.is_none());
+        let found = step.calls.iter();
+        let found = found.filter(|(call, o)| o.change.is_none() && !tools::is_harmless(call));
         let found: Vec<_> = found.map(|(_, outcome)| outcome.result.len()).collect();
         let bytes: usize = found.iter().sum();
         let results = count(found.len(), "result", "results");
@@ -514,8 +544,10 @@ impl App {
         let item = |tools: Tools| {
             let about = match tools {
                 Tools::Off => "the model sees only what you send",
-                Tools::Ask => "it may read the project's files, and you agree to each step",
-                Tools::On => "it may read the project's files, and what it finds is sent",
+                Tools::Ask => {
+                    "it may use its tools, and you agree before anything of yours is sent"
+                }
+                Tools::On => "it may use its tools, and what it finds in your files is sent",
             };
             let used = if tools == start.tools { "in use: " } else { "" };
             Item {
@@ -529,14 +561,20 @@ impl App {
     }
 
     pub(in crate::app) fn use_tools(&mut self, tools: Tools) {
-        if tools != Tools::Off && self.tree.is_none() {
-            self.notice = "open a project first".into();
-            return;
-        }
+        let project = self.tree.as_ref().map(|tree| tree.root.clone());
         let id = self.document().id;
         let Some(dialog) = self.dialog(id) else {
             return;
         };
+        if tools != Tools::Off && dialog.boxes(project.as_deref()) == Boxes::NONE {
+            self.notice = if project.is_none() {
+                "open a project first"
+            } else {
+                "all toolboxes are off: see Open LLM Settings"
+            }
+            .into();
+            return;
+        }
         dialog.set_tools(tools);
         if tools != Tools::Off {
             self.warn_without_git(id);

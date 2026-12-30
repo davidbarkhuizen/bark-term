@@ -8,7 +8,7 @@ use crate::tools::{now, time_zone};
 
 /// For a dialog that begins now. It stays the same for the whole dialog, as a
 /// server would otherwise have to read all of it again.
-pub fn prompt() -> String {
+pub fn prompt(instructions: &str) -> String {
     let mut prompt = format!(
         "You are working with a user in yoke, an LLM-integrated work environment. \
          This dialog began at {}.",
@@ -16,6 +16,9 @@ pub fn prompt() -> String {
     );
     if let Some(zone) = time_zone() {
         prompt += &format!(" The user's time zone is {zone}.");
+    }
+    if !instructions.is_empty() {
+        prompt += &format!("\n\nInstructions of the user:\n{instructions}");
     }
     prompt
 }
@@ -26,7 +29,8 @@ mod tests {
 
     #[test]
     fn the_prompt_says_where_and_when() {
-        let prompt = prompt();
+        assert!(prompt("Be brief.").ends_with(".\n\nInstructions of the user:\nBe brief."));
+        let prompt = prompt("");
         let place = "You are working with a user in yoke, an LLM-integrated work environment. ";
         let rest = prompt.strip_prefix(place).unwrap();
         let (when, zone) = rest.split_once('.').unwrap();

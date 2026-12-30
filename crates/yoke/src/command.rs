@@ -60,6 +60,7 @@ pub enum Command {
     ChangeTools,
     ToggleEdits,
     LlmSettings,
+    ShowSystem,
     Attach,
     CopyReply,
     CopyDialog,
@@ -387,6 +388,12 @@ pub const COMMANDS: &[Entry] = &[
     entry(C::CopyDialog, "copy-dialog", "Copy LLM Dialog", &[]),
     entry(C::OpenReply, "open-reply", "Open Reply in a Tab", &[]),
     entry(C::LlmSettings, "llm-settings", "Open LLM Settings", &[]),
+    entry(
+        C::ShowSystem,
+        "show-llm-system-prompt",
+        "Show LLM System Prompt",
+        &[],
+    ),
     entry(
         C::ToggleTree,
         "toggle-tree",

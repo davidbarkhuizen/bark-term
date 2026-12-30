@@ -1,6 +1,6 @@
 # Checks
 
-How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md) and in [that of line ends and copying](archive/spec-clipboard.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
+How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md), in [that of line ends and copying](archive/spec-clipboard.md), in [that of toolboxes](spec-llm-toolboxes.md), in [that of the first boxes](spec-llm-first-boxes.md) and in [that of the system prompt](spec-llm-system-prompt.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
 
 ## Requirements
 
@@ -95,6 +95,9 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | LLM-15 | `copied_text_has_no_control_characters`, `copies_from_a_dialog_have_tabs_and_no_control_characters` | Check 14 |
 | LLM-16 | `the_messages_have_a_scroll_bar`, `the_bar_and_a_selection_in_the_messages_stay_apart`, `the_bar_leaves_and_finds_the_end_of_a_growing_reply` | |
 | LLM-17 | `the_messages_keep_their_place_when_their_width_changes`, `rows_are_found_again_in_another_width` | |
+| LLM-18, LLM-19, LLM-21 | `the_prompt_says_where_and_when`, `the_model_is_told_where_and_when_and_what_the_user_wants` | Tab 16 |
+| LLM-20 | `instructions_are_joined`, `the_model_is_told_where_and_when_and_what_the_user_wants` | Tab 16 |
+| LLM-22 | By design: there is one text, and nothing asks which server it is for | |
 | TOOL-1 | `files_are_listed_read_and_searched`, `a_model_can_read_a_project` | Tab 9 |
 | TOOL-2 | `tools_can_be_changed_for_a_dialog`, `another_server_has_a_setting_of_its_own`, `the_settings_for_models_are_read_and_mistakes_explained` | |
 | TOOL-3 | `nothing_that_a_tool_found_is_sent_before_the_user_agrees`, `the_user_can_refuse_or_always_agree`, `a_dialog_behind_another_tab_does_not_interrupt` | Tab 9, 10 |
@@ -112,6 +115,17 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | TOOL-15 | `changes_of_a_step_belong_together`, `a_change_is_made_only_to_the_text_it_was_shown_for` | |
 | TOOL-16 | `what_is_private_or_read_only_is_not_changed`, `a_file_with_unsaved_text_from_earlier_is_not_changed` | |
 | TOOL-17 | `a_question_after_a_stopped_change_knows_of_it`, `a_question_that_changed_files_is_sent_even_if_it_was_stopped`, `a_change_that_was_not_made_never_looks_made` | Tab 15 |
+| TOOL-29 | `edits_are_only_offered_if_they_are_allowed`, `only_what_is_from_files_is_asked_about` | |
+| TOOL-30 | `the_nearest_folder_counts`, `mistakes_are_explained`, `the_settings_for_models_are_read_and_mistakes_explained` | |
+| TOOL-31 | `a_model_opens_a_toolbox_without_a_project`, `without_any_toolbox_there_are_no_tools` | |
+| TOOL-32 | `a_box_on_offer_is_opened_by_the_model`, `a_box_that_is_off_is_not_given_away` | Tab 16 |
+| TOOL-33 | `only_what_is_from_files_is_asked_about` | |
+| TOOL-34 | `a_model_opens_a_toolbox_without_a_project`, `an_opened_box_is_known_also_if_nothing_else_fits` | |
+| TOOL-35 | `a_model_opens_a_toolbox_without_a_project`, `only_what_is_from_files_is_asked_about` | Tab 16 |
+| TOOL-37 | `edits_are_only_offered_if_they_are_allowed`, `nothing_that_a_tool_found_is_sent_before_the_user_agrees` | |
+| TOOL-38 | `a_model_opens_a_toolbox_without_a_project` | Tab 16 |
+| TOOL-39 | `the_current_time_says_where`, `without_a_zone_only_named_ones_work` | |
+| TOOL-36, TOOL-40 | `only_what_is_from_files_is_asked_about` | Tab 16 |
 | Web links in dialogs that used tools | `a_web_link_asks_if_tools_were_used` | |
 | Endings, errors and settings of dialogs | `replies_that_are_not_whole_say_why`, `servers_that_cannot_be_reached_are_named`, `a_dead_server_is_noticed`, `mistakes_in_the_settings_can_be_corrected`, `the_settings_begin_as_a_template_and_apply_when_saved` | |
 
@@ -222,6 +236,7 @@ The tab, for both servers:
 13. Drag over a part of a message that goes over two rows, and copy it with the right-click menu. Then use Copy All.
 14. With tools on `ask`, allow edits, and ask for changes in two files. Look at them, press `c`, look at the tabs, and undo one. Refuse another change.
 15. Stop the reply after a change was made, and send the question again. The model is told about its change. If it proposes the same one again, refuse it.
+16. With tools on `ask`, an instruction under `[prompt]`, and no project, ask for the days until a date. The model opens `time` without a question, the header names it, and the reply follows the instruction. **Show LLM System Prompt** shows it. In a project, ask for the days until a date that is in a file: only the file's result is asked about.
 
 ### Results on 29 December 2026
 
