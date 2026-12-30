@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built, [checked](checks.md), and released on 30 December 2026. 0.1.1 has small fixes. 0.1.2 has scroll bars for the preview and dialogs, and a movable edge for the preview. 0.1.3 has one for the project pane. 0.1.4 drops the keys that moved these edges. 0.1.5 can copy to browsers on GNOME, and dialogs keep their place |
+| Status | Built, [checked](checks.md), and released on 30 December 2026. 0.1.1 has small fixes. 0.1.2 has scroll bars for the preview and dialogs, and a movable edge for the preview. 0.1.3 has one for the project pane. 0.1.4 drops the keys that moved these edges. 0.1.5 can copy to browsers on GNOME, and dialogs keep their place. 0.1.6 has [toolboxes](spec-llm-toolboxes.md) and a [system prompt](spec-llm-system-prompt.md) for dialogs |
 | Date | 2026-12-27 |
 | Owner | David Barkhuizen |
 | Licence | MIT |
