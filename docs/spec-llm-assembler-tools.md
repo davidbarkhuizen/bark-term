@@ -31,7 +31,7 @@ Everything else is a proposal.
 With [tools](archive/spec-llm-tools.md), a model can read a project, and with [edits](archive/spec-llm-edits.md) propose changes to it. It cannot find out whether the assembler code that it wrote works. These tools let it assemble, link, run and step through a program.
 
 ```
- model ◄── tools ──► yoke ◄── HTTPS or HTTP ──► the service ──► sandbox: as, ld, gdb, the program
+ model ◄── tools ──► yoke ◄── HTTP, or by SSH ─► the service ──► sandbox: as, ld, gdb, the program
                       │
                       └─ asks the user, reads the project, shows what happens
 ```
@@ -153,7 +153,7 @@ Each dialog has a **build folder**: its workspace in the service. `output_file`,
 
 - A name has 1 to 100 letters, digits, `.`, `_` and `-`, and begins with a letter or digit. So it can be neither a path nor an option of a program.
 - **[C]** The dialog has full paths such as `/tmp/code.o`, and says that paths should be restricted. A name alone does that.
-- An existing file is replaced, unless a debugger is using it: `error: file_in_use: sort is open in session 1`.
+- An existing file is replaced. A debugger that is using it keeps the old one, and the result says so: `session 1 still has the old sort`.
 - The folder stays for later questions of the dialog. A dialog that is opened again starts with an empty one.
 
 ### Results
@@ -387,7 +387,7 @@ Starts a program under GDB, and stops it before its first instruction.
 - **[C] The program is started.** The dialog says `attached` and does not say whether it runs. Registers and memory exist only once it does. GDB has `starti` for this [H].
 - `startup_command` runs before the program starts. GDB can start a shell [H], but only inside the sandbox, where the model may run what it likes. So its commands are not checked.
 - **One session for each dialog** at first. Another call ends the earlier one, and `note` says so. The service allows more.
-- **The session stays between questions** [O]. The user can read a reply, ask something, and the program still stands where it was. The service ends it after 10 minutes without a request; the next call then gets `session_invalid`, and the model has to start again.
+- **The session stays between questions** [O]. The user can read a reply, ask something, and the program still stands where it was. The service ends it after 2 hours without a request, by default; the next call then gets `session_invalid`, and the model has to start again.
 
 **Result:** `session_id`, `status`: `attached` [D]; `current_instruction_address`, `disassembly_line` [N], as for a step.
 
@@ -570,7 +570,7 @@ It runs for at most 30 seconds. The dialog has the error `timeout`, but no time.
 {"binary_path": "seven", "output_format": "json"}
 ```
 ```json
-{"syscalls": [{"time": "0.000000", "name": "execve", "args": {"pathname": "/build/seven"}, "ret": "0"},
+{"syscalls": [{"time": "0.000000", "name": "execve", "args": {"pathname": "/work/seven"}, "ret": "0"},
               {"time": "0.000310", "name": "exit", "args": {"status": "7"}, "ret": "?"}],
  "exit_code": 7, "signal": null}
 ```
@@ -737,7 +737,7 @@ An example, after the workflow in the dialog. Each line is one step of the loop:
 | It uses a defect of Linux to get out | **This remains.** The service makes it harder ([its section 8](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#8-the-sandbox)), and on a machine of its own there is little to find | Service, and the one who sets it up |
 | Its output misleads the model, or has control characters | The same as for files: results are not trusted, and are shown with visible symbols | yoke |
 | A model runs programs without the user knowing | The question, the header and the rows | yoke |
-| Others use the service, or listen on the way | A secret, HTTPS with a certificate that yoke knows, no requests from web pages ([its section 9](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#9-where-it-runs-and-who-may-use-it)) | Both |
+| Others use the service, or listen on the way | A secret, SSH with certificates between two machines, no requests from web pages ([its section 9](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#9-where-it-runs-and-who-may-use-it)) | Both |
 
 The rule of the tools specification holds: reading private files, reading hostile text and sending to any address must not come together. The program has no network. Results come back to yoke, and go to the model's server by the setting for tools.
 
@@ -747,7 +747,7 @@ The rule of the tools specification holds: reading private files, reading hostil
 - **What it may include:** the files in its own folder and in `include_paths`, without the folders below them, that `reach` allows. At most 300 files and 10 MB
 - **Nothing else.** The service never learns where the project is, and has no key
 
-**On another machine,** these sources leave the user's machine. So the user has to name the service in the settings, yoke accepts only HTTPS with the known certificate there, and the question to the user names the machine. Without HTTPS, yoke accepts only `127.0.0.1` and `localhost`.
+**On another machine,** these sources leave the user's machine. They go through SSH, which the service's own command `connect` keeps up. yoke itself connects only to `127.0.0.1`. The file that `connect` writes has the name of the machine, and the question to the user names it.
 
 ### Agreeing [O]
 
@@ -786,7 +786,7 @@ The rule of the tools specification holds: reading private files, reading hostil
 
 - **The user starts it,** as with Ollama. yoke does not start, install or update it.
 - **Where it runs:** normally on another machine in the network, or on the user's own.
-- **yoke finds it** by a file with its address, secret and certificate. On the same machine, the service writes it at each start. For another machine, the user copies it once, and names it in the settings. yoke refuses a file that others can read, never shows the secret, and never gives it to a model.
+- **yoke finds it** by a file with its address and secret. On the same machine, the service writes it at each start. For another machine, the service's command `connect` writes it to the same place. yoke does not notice a difference, but for the name of the machine in it. yoke refuses a file that others can read, never shows the secret, and never gives it to a model.
 - **Architecture and tools** are those of the service's machine, which may differ from the user's.
 - **What it needs** (`bwrap`, `as`, `ld`, `gdb`, `strace`, `cc`; `nasm` for NASM) is its own matter. `GET /v1/info` says what is there. On the machine that was looked at, all of them were there but `nasm`.
 - **A missing program does not change the list of tools,** which must stay the same for the server's cache. The call gives the error of section 5, and the row tells the user the same.
@@ -803,8 +803,8 @@ In `llm.toml`:
 assembler = "off"
 
 [programs]
-# How to reach the service: address, secret and certificate. This is the default,
-# for a service on this machine. For another machine, name the file copied from it.
+# How to reach the service: a file with its address and secret. This is the default,
+# for a service on this machine, and on another one by `connect`.
 # service = "$XDG_RUNTIME_DIR/debug-sandbox-service/service.json"
 ```
 
@@ -832,7 +832,7 @@ The header says `tools: ask, edits, [assembler]`. While something runs, it says 
 | `yoke/src/llm.rs`, `main.rs` | The settings of the service. `--boxes assembler` for `--ask` comes with toolboxes |
 | `yoke/src/command.rs` | The command |
 
-- **HTTP.** `yoke-llm` has `ureq` for the models' servers [V]. The client uses the same, so no new crate is expected; that it can accept one given certificate is to be checked [A]. The size of the program is measured.
+- **HTTP.** `yoke-llm` has `ureq` for the models' servers [V]. The client uses the same, so no new crate is expected. The size of the program is measured.
 - **Threads.** `Project::run` works on a thread already, with a flag that cancels it [V]. A request waits for a short time only, and then looks at the flag.
 - **No sandbox, no GDB and no process handling in yoke.** This is the main gain from the service.
 
@@ -857,7 +857,7 @@ A tool looks like this to the model, as the others do:
 **With a fake service** in CI, as there is a fake server for models: every argument, limit and error of sections 5 and 6; the exact requests; no service, a wrong secret, one that goes away in the middle; an answer that is lost after a step; a session that was ended.
 
 - **Sources:** `source_path` with unsaved text; files that may not be read, through `include_paths` and links; the error does not reveal that a file exists
-- **Address:** another machine without HTTPS, or with another certificate, is refused, and the secret is not sent to it
+- **Address:** any but `127.0.0.1` is refused, and the secret is not sent to it
 - **Connections** that break before, during and after a step
 - **Agreeing:** nothing runs before the answer, with `ask` and with `on`; refusing; taking it back while something runs; a dialog that is opened again
 - **Ending:** `Esc`, closing the tab and quitting, in each state. The workspace is deleted
