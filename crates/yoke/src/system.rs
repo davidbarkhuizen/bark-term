@@ -1,0 +1,37 @@
+//! The system prompt: what a model is told before a dialog begins.
+//!
+//! It is short on purpose. In trials, a longer one that also said how to work
+//! made no difference but in time. What concerns a tool is in the description
+//! of that tool.
+
+use crate::tools::{now, time_zone};
+
+/// For a dialog that begins now. It stays the same for the whole dialog, as a
+/// server would otherwise have to read all of it again.
+pub fn prompt() -> String {
+    let mut prompt = format!(
+        "You are working with a user in yoke, an LLM-integrated work environment. \
+         This dialog began at {}.",
+        now()
+    );
+    if let Some(zone) = time_zone() {
+        prompt += &format!(" The user's time zone is {zone}.");
+    }
+    prompt
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_prompt_says_where_and_when() {
+        let prompt = prompt();
+        let place = "You are working with a user in yoke, an LLM-integrated work environment. ";
+        let rest = prompt.strip_prefix(place).unwrap();
+        let (when, zone) = rest.split_once('.').unwrap();
+        let when = when.strip_prefix("This dialog began at ").unwrap();
+        assert!(when.len() == 17 && when.ends_with('Z'), "{when}");
+        assert!(zone.is_empty() || zone.starts_with(" The user's time zone is "));
+    }
+}

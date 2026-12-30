@@ -19,6 +19,8 @@ pub struct Request {
     pub think: Option<String>,
     /// The size of the context in tokens, for Ollama. None for the model's own.
     pub context: Option<u32>,
+    /// What the model is told before the dialog. Empty for nothing.
+    pub system: String,
     pub messages: Vec<Message>,
     /// What the model may call. The caller runs the calls, and asks again.
     pub tools: Vec<Tool>,

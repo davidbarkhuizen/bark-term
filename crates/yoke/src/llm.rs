@@ -178,6 +178,7 @@ impl Start {
             model: self.model.clone(),
             think: self.think.clone(),
             context: self.context,
+            system: String::new(),
             messages,
             tools: Vec::new(),
             last: false,
@@ -365,7 +366,13 @@ pub fn private(settings: Option<&Path>, state: Option<&Path>) -> Vec<PathBuf> {
 
 /// Asks each line of the input, as one dialog. This tries a server without the
 /// editor. The model may use what is allowed, in the folder if there is one.
-pub fn ask_each_line(server: &str, project: Option<&Path>, mut allowed: Allowed) -> io::Result<()> {
+/// `system` is the system prompt.
+pub fn ask_each_line(
+    server: &str,
+    project: Option<&Path>,
+    mut allowed: Allowed,
+    system: &str,
+) -> io::Result<()> {
     let kind = kind(server);
     let kind = kind.ok_or_else(|| io::Error::other("the server must be ollama or deepseek"))?;
     let folder = config::folder().ok_or_else(|| io::Error::other("HOME is not set"))?;
@@ -416,6 +423,8 @@ pub fn ask_each_line(server: &str, project: Option<&Path>, mut allowed: Allowed)
 
     let ask = |dialog: &[Message], allowed: &Allowed, last| {
         let mut request = start.request(dialog.to_vec());
+        // The same for the whole dialog, also if the model opens a toolbox.
+        system.clone_into(&mut request.system);
         request.tools = allowed.tools();
         request.last = last && allowed.any();
         let events = send.clone();

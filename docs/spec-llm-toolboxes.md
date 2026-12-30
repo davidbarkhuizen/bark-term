@@ -15,6 +15,8 @@ A **toolbox** is a named set of tools for one kind of work. There are two ways t
 | **Open from the start** | The user knows what the dialog is about | By a setting, for a project or in general, or by a choice before the first question |
 | **Offered** | The dialog is free, and its subject may change | The model sees the name of the box and one line about it. It opens the box when it needs it |
 
+What a model is told besides its tools is in [the specification of the system prompt](spec-llm-system-prompt.md).
+
 Four points shape the design:
 
 1. **What is known at the start is opened at the start.** A server keeps what it has read of a dialog, but only up to the first difference, and tools are at the very beginning. So opening a box in the middle makes it read the dialog again. Presets avoid that, and a model that opens a box early pays little.

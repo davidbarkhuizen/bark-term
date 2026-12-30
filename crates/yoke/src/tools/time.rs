@@ -88,6 +88,17 @@ pub(super) fn tools() -> Vec<Tool> {
     ]
 }
 
+/// The present time in UTC, to the minute.
+pub fn now() -> String {
+    Timestamp::now().strftime("%Y-%m-%dT%H:%MZ").to_string()
+}
+
+/// The name of the computer's time zone, if it has one.
+pub fn zone_name() -> Option<String> {
+    let zone = TimeZone::try_system().ok()?;
+    zone.iana_name().map(str::to_owned)
+}
+
 /// What the time is, and where.
 pub(super) struct Clock {
     now: Timestamp,

@@ -7,6 +7,7 @@ mod document;
 mod draw;
 mod llm;
 mod prompt;
+mod system;
 mod themes;
 mod tools;
 
@@ -29,7 +30,7 @@ use yoke_project::{Search, SearchEvent, Store};
 use yoke_tui::{Clipboard, Session, start_input};
 
 const USAGE: &str = "\
-A text editor for the terminal.
+An LLM-integrated work environment for the terminal.
 
   yoke [FILE]...               open files, or an empty one
   yoke --check                 check this terminal's keys, mouse and clipboard
@@ -40,6 +41,9 @@ A text editor for the terminal.
                                changes are shown and not saved
        --boxes NAME,...        open these toolboxes: project, time
        --offer NAME,...        let the model open these itself
+       --prompt FILE           use the text of a file as the system prompt
+       --no-prompt             leave out the system prompt
+       --show-prompt           show the system prompt, and ask nothing
   yoke --version
 
 Use -- before a file name that starts with a dash.";
@@ -67,7 +71,18 @@ fn main() -> ExitCode {
             let options = &words[2 + usize::from(folder.is_some())..];
             allowed(folder.is_some(), options)
                 .map_err(io::Error::other)
-                .and_then(|allowed| llm::ask_each_line(server, folder, allowed))
+                .and_then(|(allowed, prompt)| {
+                    let system = match prompt {
+                        Prompt::Own | Prompt::Show => system::prompt(),
+                        Prompt::None => String::new(),
+                        Prompt::File(path) => std::fs::read_to_string(path)?,
+                    };
+                    if prompt == Prompt::Show {
+                        println!("{system}");
+                        return Ok(());
+                    }
+                    llm::ask_each_line(server, folder, allowed, &system)
+                })
         }
         ["--", ..] => edit(args[1..].iter().map(PathBuf::from).collect()),
         _ if words.iter().any(|w| w.starts_with('-')) => {
@@ -85,12 +100,23 @@ fn main() -> ExitCode {
     }
 }
 
-/// What a model may use with `--ask`.
-fn allowed(folder: bool, options: &[&str]) -> Result<Allowed, String> {
+/// The system prompt for `--ask`.
+#[derive(PartialEq, Eq)]
+enum Prompt<'a> {
+    Own,
+    File(&'a str),
+    None,
+    /// It is shown, and nothing is asked.
+    Show,
+}
+
+/// What a model may use with `--ask`, and what it is told.
+fn allowed<'a>(folder: bool, options: &[&'a str]) -> Result<(Allowed, Prompt<'a>), String> {
     let mut allowed = Allowed::default();
     if folder {
         allowed.set(Toolbox::Project, State::Open);
     }
+    let mut prompt = Prompt::Own;
     let mut options = options.iter();
     while let Some(option) = options.next() {
         let state = match *option {
@@ -99,6 +125,18 @@ fn allowed(folder: bool, options: &[&str]) -> Result<Allowed, String> {
                 continue;
             }
             "--edits" => return Err("--edits needs a folder".into()),
+            "--no-prompt" => {
+                prompt = Prompt::None;
+                continue;
+            }
+            "--show-prompt" => {
+                prompt = Prompt::Show;
+                continue;
+            }
+            "--prompt" => {
+                prompt = Prompt::File(options.next().ok_or("--prompt needs a file")?);
+                continue;
+            }
             "--boxes" => State::Open,
             "--offer" => State::Offer,
             other => return Err(format!("{other} is not known here")),
@@ -114,7 +152,7 @@ fn allowed(folder: bool, options: &[&str]) -> Result<Allowed, String> {
             allowed.set(toolbox, state);
         }
     }
-    Ok(allowed)
+    Ok((allowed, prompt))
 }
 
 fn require_terminal() -> io::Result<()> {

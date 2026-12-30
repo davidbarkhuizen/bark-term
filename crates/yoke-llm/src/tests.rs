@@ -177,6 +177,7 @@ fn request(kind: Kind, address: &str) -> Request {
         model: "small".into(),
         think: None,
         context: None,
+        system: String::new(),
         messages: vec![
             Message::User("one".into()),
             said("two", "hm", &[]),
@@ -763,4 +764,16 @@ fn servers_describe_their_models() {
     assert_eq!(found, Details::default());
     let (found, _) = ask(Kind::Ollama, json!({ "capabilities": ["tools"] }));
     assert_eq!(found.tools, Some(true));
+}
+
+#[test]
+fn what_is_said_before_the_dialog_comes_first() {
+    for kind in [Kind::Ollama, Kind::DeepSeek] {
+        let (_, body) = sent(kind, |request| request.system = "be kind".into());
+        let system = json!({ "role": "system", "content": "be kind" });
+        assert_eq!(body["messages"][0], system);
+        assert_eq!(body["messages"][1]["role"], "user");
+        let (_, body) = sent(kind, |_| {});
+        assert_eq!(body["messages"][0]["role"], "user");
+    }
 }

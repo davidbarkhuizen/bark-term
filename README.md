@@ -1,6 +1,6 @@
 # yoke
 
-A lightweight, fast text editor for the Linux terminal, written in Rust. It works like a desktop editor: type to insert, `Shift` and the arrows to select, `Ctrl+S` to save.
+A lightweight, fast, LLM-integrated work environment for the Linux terminal, written in Rust. Edit, search and preview the files of a project, and work on them together with a language model: on your own machine or network with Ollama, or with DeepSeek. Editing works as on the desktop: type to insert, `Shift` and the arrows to select, `Ctrl+S` to save.
 
 ## Quick install
 
@@ -159,9 +159,9 @@ edits = "off"
 
 The key for DeepSeek comes from the variable `DEEPSEEK_API_KEY`, or from the file `~/.config/yoke/deepseek.key`, which only you may be able to read (`chmod 600`).
 
-`yoke --ask ollama` or `--ask deepseek` asks each line that you type, without the editor. With a folder after it, the model may list, read and search the files there, except those that Git ignores. What it finds is sent to the server without asking.
+`yoke --ask ollama` or `--ask deepseek` asks each line that you type, without the interface. With a folder after it, the model may list, read and search the files there, except those that Git ignores. What it finds is sent to the server without asking.
 
-With `--ask` only at first, the model's tools come in toolboxes. `--boxes time` gives it the clock and sums with dates, and `--offer time` lets it open that box by itself. The time zone then tells the server roughly where you are.
+New, and with `--ask` only at first: the model is told where it is, when the dialog began and your time zone (`--show-prompt` shows it), and its tools come in toolboxes. `--boxes time` gives it the clock and sums with dates, and `--offer time` lets it open that box by itself. The time zone tells the server roughly where you are, also DeepSeek's.
 
 ## Settings
 
@@ -198,7 +198,7 @@ keyword = { fg = 176, bold = true }
 
 ## Unsaved text
 
-Unsaved text is copied to `~/.local/state/yoke/` within about a second of the last edit, readable only by you. If the editor is killed or a connection drops, yoke offers the copy when you open the file again. Text that never had a file is under **Recover Unsaved Text** in the palette.
+Unsaved text is copied to `~/.local/state/yoke/` within about a second of the last edit, readable only by you. If yoke is killed or a connection drops, yoke offers the copy when you open the file again. Text that never had a file is under **Recover Unsaved Text** in the palette.
 
 ## Line ends of copied text
 
