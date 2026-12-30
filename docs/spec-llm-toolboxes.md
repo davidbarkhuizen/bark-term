@@ -1,6 +1,6 @@
 # Toolboxes for LLM dialogs
 
-Proposed on 30 December 2026, for v0.1. Not built. Revised on the same day: the tools that exist are a box too, and an independent review changed how a box is opened, what happens when a dialog is opened again, and the order of work. "Today" means the code at `b9b6a4a`.
+Proposed on 30 December 2026, for v0.1. Steps 1 and 2 of [the order of work](#10-order-of-work) are built, for `--ask` only. Revised on the same day: the tools that exist are a box too, and an independent review changed how a box is opened, what happens when a dialog is opened again, and the order of work. "Today" means the code at `b9b6a4a`.
 
 **[V]** was read in the code or in documentation. **[T]** was tried on the user's own server. **[A]** is assumed.
 
@@ -132,7 +132,7 @@ It can be added for single models later, if opening in the middle turns out to b
 ### Rules
 
 - **yoke checks each call itself,** by name and arguments, as today.
-- A call of a tool in a box on offer that is not open gets `error: open the toolbox time first`. Any other gets the error of today, `no tool named X; available: …`, with the tools of open boxes only. So a box that is off is not given away.
+- A call of `open_toolbox` when no box was ever on offer gets the error for an unknown tool. A call of a tool in a box on offer that is not open gets `error: open the toolbox time first`. Any other gets the error of today, `no tool named X; available: …`, with the tools of open boxes only. So a box that is off is not given away.
 - `open_toolbox` for an open box: `time is open already`, and the names of its tools.
 - **Other calls in the same step** run as usual. A call of a new tool in the step that opens its box runs too, if it comes after.
 - **Results that are refused or do not fit:** today, all results of a step are then replaced by an error [V]. That of `open_toolbox` is not, as it has nothing of the user's and is short.
@@ -176,6 +176,17 @@ With `--ask`, before anything is built in the tab. `time` serves as the box, as 
 | 5 | A second made-up box on offer beside it | The right one is chosen |
 | 6 | All with both servers | |
 | 7 | Tools with a number, a true or false and a list | Arguments arrive with their types |
+
+**Measured** on 30 December 2026, once each, with `qwen3.6:35b-a3b-nodraft` on Ollama without a GPU [T]:
+
+| | Right | |
+|---|---|---|
+| 10 questions about dates, `time` on offer | 10 | Opened in 9; the tenth needed no tool |
+| The same, `time` open from the start | 6 | It made up the date or time in some, with the tool for it in its list |
+| The same, without the box | 3 | |
+| The 20 edit tasks, `time` on offer | 20 | 18 at the first try, as before. Opened in 1 |
+
+So `offer` does well here, and `open` alone is no guarantee that a tool is used. The descriptions in `time` say since then that the model cannot know the date by itself. That is not measured yet, and neither are rows 4 to 7.
 
 If row 1 fails with the local model, the line for the box and the description are improved first. If that does not help, `open` by project is the recommended way for that model.
 
