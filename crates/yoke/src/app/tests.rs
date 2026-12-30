@@ -124,9 +124,7 @@ impl Run {
     fn screen_of(&mut self, height: u16) -> Vec<String> {
         let mut terminal = Terminal::new(TestBackend::new(70, height)).unwrap();
         terminal.draw(|frame| self.app.draw(frame)).unwrap();
-        let screen = terminal.backend().buffer();
-        let row = |y| (0..70).map(|x| screen[(x, y)].symbol()).collect::<String>();
-        (0..height).map(|y| row(y).trim_end().to_owned()).collect()
+        rows(terminal.backend().buffer())
     }
 
     #[track_caller]
@@ -141,6 +139,23 @@ impl Run {
             _ => "",
         }
     }
+}
+
+/// What is on a screen, without the blanks at the end of each row.
+fn rows(screen: &yoke_tui::ratatui::buffer::Buffer) -> Vec<String> {
+    let area = screen.area;
+    let row = |y| (0..area.width).map(move |x| screen[(x, y)].symbol());
+    let row = |y| row(y).collect::<String>().trim_end().to_owned();
+    (0..area.height).map(row).collect()
+}
+
+fn mouse_event(kind: MouseEventKind, column: u16, row: u16) -> Event {
+    Event::Mouse(MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    })
 }
 
 fn asks(app: &App) -> bool {
@@ -715,14 +730,7 @@ fn the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs() {
     let mut run = start(&[("a", &text), ("b", "b")], &["a", "b"]);
     run.until("both", |app| app.documents.len() == 2);
     run.screen();
-    let mouse = |kind, column, row| {
-        Event::Mouse(MouseEvent {
-            kind,
-            column,
-            row,
-            modifiers: KeyModifiers::NONE,
-        })
-    };
+    let mouse = mouse_event;
     let left = MouseButton::Left;
     // The marker before the tabs is not one of them.
     run.event(mouse(MouseEventKind::Down(left), 1, 0));
@@ -1436,13 +1444,7 @@ impl Run {
             });
             if current {
                 terminal.draw(|frame| self.app.draw(frame)).unwrap();
-                let screen = terminal.backend().buffer();
-                let row = |y| {
-                    (0..width)
-                        .map(|x| screen[(x, y)].symbol())
-                        .collect::<String>()
-                };
-                return (0..12).map(|y| row(y).trim_end().to_owned()).collect();
+                return rows(terminal.backend().buffer());
             }
             assert!(Instant::now() < end, "no preview");
             if let Ok(message) = self.messages.recv_timeout(Duration::from_millis(5)) {
@@ -1524,12 +1526,7 @@ impl Run {
     /// Uses the mouse on a screen that is wide enough for a preview.
     fn mouse_of(&mut self, width: u16, kind: MouseEventKind, column: u16, row: u16) {
         self.wide(width);
-        self.event(Event::Mouse(MouseEvent {
-            kind,
-            column,
-            row,
-            modifiers: KeyModifiers::NONE,
-        }));
+        self.event(mouse_event(kind, column, row));
     }
 
     /// The columns of the text.
@@ -1540,9 +1537,9 @@ impl Run {
     }
 }
 
-/// A long text with its preview.
-fn with_preview() -> Run {
-    let text: String = (0..60).map(|n| format!("para {n}\n\n")).collect();
+/// A text of some paragraphs with its preview.
+fn with_preview(paragraphs: usize) -> Run {
+    let text: String = (0..paragraphs).map(|n| format!("para {n}\n\n")).collect();
     let mut run = start(&[("a.md", &text), ("b.md", "b")], &["a.md"]);
     run.wide(100);
     run.press("f8");
@@ -1552,7 +1549,7 @@ fn with_preview() -> Run {
 
 #[test]
 fn the_edge_of_a_preview_can_be_dragged() {
-    let mut run = with_preview();
+    let mut run = with_preview(60);
     for width in [80, 81, 99, 100, 161] {
         assert_eq!(run.edge(width), Some(width / 2));
     }
@@ -1587,7 +1584,7 @@ fn the_edge_of_a_preview_can_be_dragged() {
 fn dragging_the_edge_ends_without_a_release_too() {
     const MOVED: MouseEventKind = MouseEventKind::Moved;
     for end in ["moved", "key", "prompt", "narrow"] {
-        let mut run = with_preview();
+        let mut run = with_preview(60);
         run.mouse_of(100, LEFT, 50, 3);
         run.mouse_of(100, DRAG, 60, 3);
         match end {
@@ -1604,7 +1601,7 @@ fn dragging_the_edge_ends_without_a_release_too() {
         assert_eq!(run.app.document().buffer.selections().len(), 1);
     }
     // The mouse shows where it is, and the wheel does not let go.
-    let mut run = with_preview();
+    let mut run = with_preview(60);
     run.mouse_of(100, MOVED, 51, 3);
     assert!(run.wide(100)[1].contains('┃'));
     run.mouse_of(100, MOVED, 52, 3);
@@ -1617,7 +1614,7 @@ fn dragging_the_edge_ends_without_a_release_too() {
 
 #[test]
 fn the_edge_leaves_its_neighbours_alone() {
-    let mut run = with_preview();
+    let mut run = with_preview(60);
     // The scroll bar is just beside it.
     run.mouse_of(100, LEFT, 49, 9);
     assert!(run.app.document().view.top_line() > 60);
@@ -1642,7 +1639,7 @@ fn the_edge_leaves_its_neighbours_alone() {
 
 #[test]
 fn commands_move_the_edge_of_a_preview() {
-    let mut run = with_preview();
+    let mut run = with_preview(60);
     run.press("alt+.");
     assert_eq!(run.edge(100), Some(54));
     run.press("f9");
@@ -1708,14 +1705,9 @@ impl Run {
     }
 }
 
-/// Twenty paragraphs, which are 39 rows of a preview.
+/// 39 rows of a preview.
 fn twenty() -> Run {
-    let text: String = (0..20).map(|n| format!("para {n}\n\n")).collect();
-    let mut run = start(&[("a.md", &text), ("b.md", "b")], &["a.md"]);
-    run.wide(100);
-    run.press("f8");
-    run.wide(100);
-    run
+    with_preview(20)
 }
 
 #[test]
@@ -2025,12 +2017,7 @@ fn a_click_after_changing_tabs_does_not_need_a_drawing() {
     }
     run.wide(100);
     run.app.show(0);
-    run.event(Event::Mouse(MouseEvent {
-        kind: LEFT,
-        column: 40,
-        row: 3,
-        modifiers: KeyModifiers::NONE,
-    }));
+    run.event(mouse_event(LEFT, 40, 3));
     assert_eq!(run.app.focus, Focus::Preview);
 }
 
@@ -2061,6 +2048,95 @@ fn nothing_of_the_text_shows_through_a_preview_in_its_place() {
             }
         }
     }
+}
+
+#[test]
+fn a_prompt_that_opens_by_itself_ends_what_the_mouse_holds() {
+    for (x, y) in [(50, 3), (99, 1)] {
+        let mut run = with_preview(60);
+        run.mouse_of(100, LEFT, x, y);
+        run.app.prompt = Some(Prompt::Choice {
+            question: String::new(),
+            options: Vec::new(),
+        });
+        run.app.handle(Message::Input(Input::Resized));
+        run.app.prompt = None;
+        run.mouse_of(100, DRAG, 60, 9);
+        assert_eq!((run.edge(100), run.top_of_page()), (Some(50), 0));
+    }
+}
+
+#[test]
+fn a_held_bar_belongs_to_one_document() {
+    let mut run = twenty();
+    let other = run.path("b.md");
+    run.app.open(other, false);
+    run.until("open", |app| app.documents.len() == 2);
+    run.app.document().buffer.insert(&"more\n\n".repeat(50));
+    run.press("ctrl+home");
+    run.press("f8");
+    run.wide(100);
+    run.app.show(0);
+    run.mouse_of(100, LEFT, 99, 1);
+    run.app.show(1);
+    run.mouse_of(100, DRAG, 99, 9);
+    assert_eq!(run.top_of_page(), 0);
+}
+
+#[test]
+fn a_handle_that_got_smaller_stays_under_the_mouse() {
+    let mut run = twenty();
+    run.mouse_of(100, LEFT, 99, 3);
+    run.app.documents[0].buffer.insert(&"more\n\n".repeat(200));
+    run.mouse_of(100, DRAG, 99, 6);
+    assert_eq!(run.bar_of(100), Some((99, 6, 1)));
+}
+
+#[test]
+fn taking_the_edge_ends_the_other_holds() {
+    let mut run = twenty();
+    run.mouse_of(100, LEFT, 99, 1);
+    run.app.selecting = true;
+    run.mouse_of(100, LEFT, 50, 3);
+    assert!(!run.app.selecting);
+    run.mouse_of(100, UP, 50, 3);
+    run.mouse_of(100, DRAG, 99, 9);
+    assert_eq!(run.top_of_page(), 0);
+}
+
+#[test]
+fn a_scrolled_preview_keeps_its_place_when_its_rows_wrap_anew() {
+    let words = "word ".repeat(30);
+    let text: String = (0..30).map(|n| format!("start{n} {words}\n\n")).collect();
+    let mut run = start(&[("a.md", &text)], &["a.md"]);
+    run.wide(100);
+    run.press("f8");
+    run.mouse_of(100, LEFT, 99, 6);
+    let first = |run: &mut Run| {
+        run.wide(100);
+        let page = run.app.document().page().unwrap();
+        let line = (0..60).rev().find(|n| page.sheet.row_of(*n) <= page.top);
+        (page.top, line)
+    };
+    let (row, line) = first(&mut run);
+    for _ in 0..5 {
+        run.press("alt+.");
+    }
+    let after = first(&mut run);
+    assert!(after.0 > row + 10, "{row} {after:?}");
+    assert_eq!(after.1, line);
+}
+
+#[test]
+fn the_handle_of_a_preview_has_the_colour_of_bars() {
+    let mut run = twenty();
+    run.app.theme = Theme::DARK;
+    run.wide(100);
+    let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
+    terminal.draw(|frame| run.app.draw(frame)).unwrap();
+    let screen = terminal.backend().buffer();
+    assert_eq!(Some(screen[(99, 1)].bg), Theme::DARK.bar.bg);
+    assert_eq!(Some(screen[(99, 9)].bg), Theme::DARK.text.bg);
 }
 
 #[test]
@@ -2097,12 +2173,11 @@ fn links_open_files_beside_the_document() {
     run.app.show(0);
     let screen = run.wide(100);
     let place = screen[1].split("│ ").next().unwrap().chars().count() as u16;
-    run.event(Event::Mouse(MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: place + 2 + 2,
-        row: 1,
-        modifiers: KeyModifiers::NONE,
-    }));
+    run.event(mouse_event(
+        MouseEventKind::Down(MouseButton::Left),
+        place + 2 + 2,
+        1,
+    ));
     run.until("shown", |app| app.current == 1);
 }
 
@@ -2331,12 +2406,7 @@ impl Run {
     /// Draws, so that places are up to date, and then uses the mouse.
     fn mouse(&mut self, kind: MouseEventKind, column: u16, row: u16) {
         self.screen();
-        self.event(Event::Mouse(MouseEvent {
-            kind,
-            column,
-            row,
-            modifiers: KeyModifiers::NONE,
-        }));
+        self.event(mouse_event(kind, column, row));
     }
 
     fn menu(&self) -> Vec<&'static str> {

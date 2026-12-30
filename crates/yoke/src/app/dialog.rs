@@ -20,6 +20,7 @@ use yoke_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, start_d
 use self::edits::{Files, is_open};
 use self::steps::Running;
 use super::preview::Page;
+use super::project::count;
 use super::{App, Focus, Message as AppMessage, Wait, age, shown};
 use crate::dialogs::{Attachment, Done, End, Entry, Exchange, Job, Step};
 use crate::disk::Id;
@@ -447,7 +448,6 @@ fn step_messages(step: &Step) -> impl Iterator<Item = Message> {
     [model].into_iter().chain(results)
 }
 
-/// A call and what came of it, safe to show.
 fn part(show: Show, text: &str) -> Part {
     Part {
         show,
@@ -480,6 +480,7 @@ fn change(call: &Call, outcome: &Outcome) -> Vec<Part> {
     old.chain(new.iter().map(line(Show::Added, '+'))).collect()
 }
 
+/// A call and what came of it, safe to show.
 fn row(call: &Call, outcome: &Outcome) -> String {
     let label = printable(&outcome.label);
     if !outcome.failed && tools::is_edit(call) {
@@ -518,8 +519,8 @@ fn title(question: &str) -> String {
     format!("dialog: {}", first_words(question, TITLE))
 }
 
-fn dialogs(count: usize) -> String {
-    format!("{count} dialog{}", if count == 1 { "" } else { "s" })
+fn dialogs(number: usize) -> String {
+    count(number, "dialog", "dialogs")
 }
 
 /// The first words of a message, safe to show.
