@@ -42,6 +42,16 @@ impl Format {
     }
 }
 
+/// The text with one kind of line end. A lone CR is not a line end.
+pub fn with_line_ends(text: &str, crlf: bool) -> String {
+    let text = text.replace("\r\n", "\n");
+    if crlf {
+        text.replace('\n', "\r\n")
+    } else {
+        text
+    }
+}
+
 fn indent(rope: &Rope) -> Option<Indent> {
     let mut tabs = 0;
     // How often the indentation grows by each number of spaces.

@@ -398,6 +398,45 @@ fn line_endings_are_kept_and_matched() {
 }
 
 #[test]
+fn a_lone_carriage_return_survives_cut_and_paste() {
+    let mut run = start(&[("a", "a\rb\r\nc\r\n")], &["a"]);
+    for key in ["ctrl+a", "ctrl+x", "ctrl+v"] {
+        run.press(key);
+    }
+    run.until("pasted", |app| app.wait.is_none());
+    run.press("end");
+    run.typed("d");
+    run.save();
+    assert_eq!(run.file("a"), "a\rb\r\nc\r\nd");
+}
+
+#[test]
+fn configuration_files_have_templates_however_they_are_named() {
+    let templates = [
+        ("settings.toml", Settings::default().file()),
+        ("keys.toml", config::keys_template()),
+        ("llm.toml", llm::TEMPLATE.to_owned()),
+        ("themes/mine.toml", themes::template()),
+    ];
+    // Goes up from this folder to the root, as tests cannot change folder.
+    let here = env::current_dir().unwrap();
+    let up = "../".repeat(here.components().count() - 1);
+    for (name, template) in templates {
+        let mut run = start(&[], &[]);
+        fs::create_dir_all(run.path("config/themes")).unwrap();
+        std::os::unix::fs::symlink(run.path("config"), run.path("link")).unwrap();
+        for folder in ["config", "link"] {
+            let path = run.path(folder).join(name);
+            let path = Path::new(&up).join(path.strip_prefix("/").unwrap());
+            run.app.open(path, false);
+            run.until("open", |app| app.wait.is_none());
+            assert_eq!(run.text(), template, "{folder}/{name}");
+            run.press("ctrl+w");
+        }
+    }
+}
+
+#[test]
 fn unsaved_text_is_copied_and_the_copy_removed() {
     let mut run = start(&[("a", "text")], &["a"]);
     run.typed("x");

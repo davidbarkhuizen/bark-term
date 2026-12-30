@@ -9,31 +9,10 @@ use ratatui::text::{Line, Text};
 use unicode_width::UnicodeWidthStr;
 
 use crate::clipboard::{Clipboard, ClipboardReply, LineEnds, is_remote, send_to_terminal};
-use crate::input::{self, Event, Input};
+use crate::input::{self, Event, Input, key_name};
 use crate::terminal::Session;
 
 const NONE: KeyModifiers = KeyModifiers::NONE;
-const CTRL: KeyModifiers = KeyModifiers::CONTROL;
-const ALT: KeyModifiers = KeyModifiers::ALT;
-const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
-
-fn name((modifiers, code): (KeyModifiers, KeyCode)) -> String {
-    let mut name = String::new();
-    for (modifier, label) in [(CTRL, "Ctrl+"), (ALT, "Alt+"), (SHIFT, "Shift+")] {
-        if modifiers.contains(modifier) {
-            name.push_str(label);
-        }
-    }
-    match code {
-        KeyCode::Char(c) => name.extend(c.to_uppercase()),
-        // This is Shift+Tab, and has Shift as well.
-        KeyCode::BackTab => name.push_str("Tab"),
-        code => {
-            let _ = write!(name, "{code}");
-        }
-    }
-    name
-}
 
 /// Guides the user through the checks a program cannot make alone, among them
 /// that each shortcut arrives.
@@ -119,6 +98,7 @@ fn keys(
     let mut failed = 0;
     for (i, key) in keys.iter().enumerate() {
         let wanted = (key.modifiers, key.code);
+        let name = key_name(*key);
         let mut seen = Vec::new();
         loop {
             ask(
@@ -126,7 +106,7 @@ fn keys(
                 &[
                     format!("Shortcut {} of {}", i + 1, keys.len()),
                     String::new(),
-                    format!("Press  {}", name(wanted)),
+                    format!("Press  {name}"),
                     String::new(),
                     last.clone(),
                     String::new(),
@@ -135,7 +115,7 @@ fn keys(
             )?;
             let key = press(events)?;
             if (key.modifiers, key.code) == wanted {
-                last = format!("{} works", name(wanted));
+                last = format!("{name} works");
                 break;
             }
             if plain(key, '!') {
@@ -143,11 +123,11 @@ fn keys(
             }
             if plain(key, 'n') {
                 failed += 1;
-                last = format!("{} does not work", name(wanted));
-                let _ = writeln!(report, "FAIL {}  received: {seen:?}", name(wanted));
+                last = format!("{name} does not work");
+                let _ = writeln!(report, "FAIL {name}  received: {seen:?}");
                 break;
             }
-            seen.push(name((key.modifiers, key.code)));
+            seen.push(key_name(key));
             last = format!("received {} instead", seen[seen.len() - 1]);
         }
     }

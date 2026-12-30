@@ -666,8 +666,10 @@ impl Buffer {
 
     fn word_at(&self, pos: usize) -> Selection {
         let back = self.rope.chars_at(pos).reversed();
-        let start = pos - back.take_while(|&c| is_word(c)).count();
-        let end = pos + self.rope.chars_at(pos).take_while(|&c| is_word(c)).count();
+        let start = pos - count_class(back, Some(Class::Word));
+        let end = pos + count_class(self.rope.chars_at(pos), Some(Class::Word));
+        // A mark at the end is not counted.
+        let end = self.boundary(end);
         Selection {
             anchor: start,
             head: end,
@@ -743,26 +745,54 @@ fn window(slice: RopeSlice) -> String {
     slice.to_string()
 }
 
-fn is_word(c: char) -> bool {
+/// Whether a character belongs to a word by itself.
+pub fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Counts the characters to the far edge of the next word.
-fn skip_word(chars: impl Iterator<Item = char>) -> usize {
-    let class = |c: char| match c {
-        c if c.is_whitespace() => 0,
-        c if is_word(c) => 1,
-        _ => 2,
-    };
-    let mut count = 0;
-    let mut current = 0;
-    for c in chars {
-        match (current, class(c)) {
-            (0, next) => current = next,
-            (now, next) if now != next => break,
-            _ => {}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Class {
+    Blank,
+    Word,
+    Other,
+}
+
+impl Class {
+    /// None for a mark that belongs to the character before it.
+    fn of(c: char) -> Option<Self> {
+        if c.is_whitespace() {
+            Some(Self::Blank)
+        } else if is_word(c) {
+            Some(Self::Word)
+        } else if !c.is_ascii() && ['a', c].iter().collect::<String>().graphemes(true).count() == 1
+        {
+            None
+        } else {
+            Some(Self::Other)
         }
-        count += 1;
+    }
+}
+
+/// Counts the characters to the far edge of the next word.
+fn skip_word(chars: impl Iterator<Item = char> + Clone) -> usize {
+    let blanks = count_class(chars.clone(), Some(Class::Blank));
+    blanks + count_class(chars.skip(blanks), None)
+}
+
+/// Counts the characters of one class, with their marks. Without a class, it
+/// is that of the first character. Going back, marks come before the character
+/// that they belong to, and then count only if it does.
+fn count_class(chars: impl Iterator<Item = char>, mut class: Option<Class>) -> usize {
+    let (mut count, mut marks) = (0, 0);
+    for c in chars {
+        match Class::of(c) {
+            None => marks += 1,
+            Some(next) if *class.get_or_insert(next) == next => {
+                count += marks + 1;
+                marks = 0;
+            }
+            Some(_) => break,
+        }
     }
     count
 }
@@ -852,6 +882,28 @@ mod tests {
         assert!(b.redo());
         assert_eq!(b.rope().to_string(), "axyz\nbxyz\ncxyz\n");
         assert_eq!(b.selections(), after);
+    }
+
+    #[test]
+    fn a_combining_mark_belongs_to_the_character_before_it() {
+        for (text, right, left) in [
+            ("cafe\u{301}s x", 6, 0),
+            ("a e\u{301}", 1, 2),
+            ("s\u{2764}\u{fe0f}t", 1, 3),
+            ("!\u{301}a", 2, 2),
+        ] {
+            let mut b = buffer(text);
+            b.move_all(Motion::WordRight, false);
+            assert_eq!(b.primary().head, right, "right in {text}");
+            let word = text.trim_end_matches(" x").chars().count();
+            cursors(&mut b, &[word]);
+            b.move_all(Motion::WordLeft, false);
+            assert_eq!(b.primary().head, left, "left in {text}");
+        }
+        assert_eq!(buffer("e\u{301} x").word_at(0).range(), 0..2);
+        for at in [0, 5, 6] {
+            assert_eq!(buffer("cafe\u{301}s x").word_at(at).range(), 0..6, "{at}");
+        }
     }
 
     #[test]

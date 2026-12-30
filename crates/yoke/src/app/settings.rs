@@ -1,11 +1,11 @@
 //! Keeps the settings, the theme and their files alike, whichever changes.
 
-use std::path::{Path, absolute};
+use std::path::{Path, PathBuf, absolute};
 use std::time::Instant;
 
 use yoke_tui::{THEMES, Theme, printable};
 
-use super::{App, CHECK_AFTER, is_file};
+use super::{App, CHECK_AFTER};
 use crate::config::{self, Settings};
 use crate::disk::{Change, Job};
 use crate::prompt::{Action, Item, List, Prompt};
@@ -22,9 +22,31 @@ pub enum Why {
     Followed,
 }
 
+/// A file that configures yoke.
+pub enum ConfigFile {
+    Settings,
+    Keys,
+    Llm,
+    /// With the name of the theme.
+    Theme(String),
+}
+
 pub struct Asked {
     request: u64,
     why: Why,
+}
+
+/// Whether two paths lead to one file, which need not exist yet.
+fn is_file(file: &Option<PathBuf>, path: &Path) -> bool {
+    let resolved = |path: &Path| {
+        path.canonicalize().ok().or_else(|| {
+            let path = absolute(path).ok()?;
+            Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?))
+        })
+    };
+    file.as_ref().is_some_and(|file| {
+        file == path || resolved(file).is_some_and(|file| resolved(path) == Some(file))
+    })
 }
 
 pub fn theme_notice(name: &str, error: &str) -> String {
@@ -34,6 +56,19 @@ pub fn theme_notice(name: &str, error: &str) -> String {
 impl App {
     pub(super) fn is_settings(&self, path: &Path) -> bool {
         is_file(&self.files.settings, path)
+    }
+
+    /// Which configuration file a path is, if it is one.
+    pub(super) fn config_file(&self, path: &Path) -> Option<ConfigFile> {
+        if self.is_settings(path) {
+            Some(ConfigFile::Settings)
+        } else if is_file(&self.files.keys, path) {
+            Some(ConfigFile::Keys)
+        } else if is_file(&self.files.llm, path) {
+            Some(ConfigFile::Llm)
+        } else {
+            self.theme_at(path).map(ConfigFile::Theme)
+        }
     }
 
     /// Writes a setting that a command has changed to the file.
@@ -147,7 +182,7 @@ impl App {
     // ---- themes ----
 
     /// The name of the theme that a file is for, if it is a theme's file.
-    pub(super) fn theme_at(&self, path: &Path) -> Option<String> {
+    fn theme_at(&self, path: &Path) -> Option<String> {
         if self.theme_file.as_deref() == Some(path) {
             return Some(self.settings.theme.clone());
         }

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
-use yoke_core::{Format, Motion, NextMatch, Rope, Selection};
+use yoke_core::{Format, Motion, NextMatch, Rope, Selection, with_line_ends};
 use yoke_project::{
     Contents, Copy, Fingerprint, LoadError, Loaded, SaveError, SearchEvent, Store, absolute_var,
 };
@@ -43,6 +43,7 @@ pub use dialog::Dialog;
 use find::{Edits, Find, Key as FindKey};
 pub use preview::{Page, Preview, split};
 pub use project::{Results, Row};
+use settings::ConfigFile;
 pub use tree::Tree;
 
 /// How long to wait for the desktop's clipboard.
@@ -828,17 +829,12 @@ impl App {
     fn open(&mut self, path: PathBuf, accept_binary: bool) {
         self.last_id += 1;
         let request = self.last_id;
-        let template = if Some(&path) == self.files.settings.as_ref() {
-            Some(self.settings.file())
-        } else if Some(&path) == self.files.keys.as_ref() {
-            Some(config::keys_template())
-        } else if is_file(&self.files.llm, &path) {
-            Some(llm::TEMPLATE.to_owned())
-        } else if self.theme_at(&path).is_some() {
-            Some(themes::template())
-        } else {
-            None
-        };
+        let template = self.config_file(&path).map(|file| match file {
+            ConfigFile::Settings => self.settings.file(),
+            ConfigFile::Keys => config::keys_template(),
+            ConfigFile::Llm => llm::TEMPLATE.to_owned(),
+            ConfigFile::Theme(_) => themes::template(),
+        });
         self.send(Job::Open {
             request,
             path,
@@ -1244,30 +1240,30 @@ impl App {
     }
 
     fn apply_config(&mut self, index: usize, path: &Path) {
+        let Some(file) = self.config_file(path) else {
+            return;
+        };
         let text = || self.documents[index].buffer.rope().to_string();
-        let result = if self.is_settings(path) {
-            let text = text();
-            let result = config::parse_settings(&text).map(|settings| {
-                self.settings = settings.clone();
-                self.settings_in_file = settings;
-            });
-            self.settings_seen = Ok(Some(text));
-            if result.is_ok() && !self.use_theme(settings::Why::Saved) {
-                // The message comes when the theme does.
-                return;
+        let result = match file {
+            ConfigFile::Settings => {
+                let text = text();
+                let result = config::parse_settings(&text).map(|settings| {
+                    self.settings = settings.clone();
+                    self.settings_in_file = settings;
+                });
+                self.settings_seen = Ok(Some(text));
+                if result.is_ok() && !self.use_theme(settings::Why::Saved) {
+                    // The message comes when the theme does.
+                    return;
+                }
+                result
             }
-            result
-        } else if is_file(&self.files.keys, path) {
-            config::parse_keys(&text()).map(|keys| self.keys = keys)
-        } else if is_file(&self.files.llm, path) {
-            llm::check(&text()).map(|()| self.llm_settings_saved())
-        } else if let Some(name) = self.theme_at(path) {
-            match self.theme_saved(&name, &text()) {
+            ConfigFile::Keys => config::parse_keys(&text()).map(|keys| self.keys = keys),
+            ConfigFile::Llm => llm::check(&text()).map(|()| self.llm_settings_saved()),
+            ConfigFile::Theme(name) => match self.theme_saved(&name, &text()) {
                 Some(result) => result,
                 None => return,
-            }
-        } else {
-            return;
+            },
         };
         self.notice = match result {
             Ok(()) => "saved and applied".into(),
@@ -1945,16 +1941,22 @@ impl App {
             self.clipboard_asked += 1;
             self.wait = Some(Wait::Original(Instant::now() + PASTE_WAIT, text));
         } else {
-            self.insert_pieces(&[text]);
+            self.insert_from_terminal(&text);
         }
     }
 
     /// Pastes what tmux says it was, or else what has arrived.
     fn paste_original(&mut self, original: Option<String>) {
         if let Some(Wait::Original(_, arrived)) = self.wait.take() {
-            self.insert_pieces(&[original.unwrap_or(arrived)]);
+            self.insert_from_terminal(&original.unwrap_or(arrived));
         }
         self.release();
+    }
+
+    /// Terminals can paste a line end as a CR.
+    fn insert_from_terminal(&mut self, text: &str) {
+        let text = with_line_ends(text, false).replace('\r', "\n");
+        self.insert_pieces(&[text]);
     }
 
     /// Pastes, with line endings changed to match the document.
@@ -1973,13 +1975,9 @@ impl App {
                     return;
                 }
                 let document = self.document();
-                let ending = document.line_ending();
-                let convert = |text: &String| {
-                    let text = text.replace("\r\n", "\n").replace('\r', "\n");
-                    text.replace('\n', ending)
-                };
+                let convert = |text: &String| with_line_ends(text, document.crlf);
                 let pieces: Vec<_> = pieces.iter().map(convert).collect();
-                document.buffer.paste(&pieces, ending);
+                document.buffer.paste(&pieces, document.line_ending());
             }
         }
     }
@@ -2293,12 +2291,6 @@ fn field(prompt: &mut Prompt) -> Option<&mut Field> {
 
 fn home() -> Option<PathBuf> {
     absolute_var("HOME")
-}
-
-/// Whether a resolved path is this file, which may be a link.
-fn is_file(file: &Option<PathBuf>, path: &Path) -> bool {
-    let file = file.as_ref();
-    file.is_some_and(|f| f == path || f.canonicalize().is_ok_and(|f| f == path))
 }
 
 /// A typed path, where `~` may stand for the home folder.

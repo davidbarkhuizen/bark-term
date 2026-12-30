@@ -14,7 +14,7 @@ pub use check::check;
 pub use clipboard::{Clipboard, ClipboardReply, LineEnds, is_remote, send_to_terminal};
 pub use dialog::{DialogRequest, Part, Show, folded, start_dialog};
 pub use field::Field;
-pub use input::{Event, Input, start as start_input};
+pub use input::{Event, Input, key_name, start as start_input};
 pub use preview::{Look, PageRequest, Place, Sheet, start_preview};
 pub use terminal::Session;
 pub use theme::{THEMES, Theme};

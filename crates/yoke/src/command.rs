@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use yoke_core::Motion;
 use yoke_tui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use yoke_tui::key_name;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Movement {
@@ -628,23 +629,7 @@ impl Key {
     }
 
     pub fn name(self) -> String {
-        let mut name = String::new();
-        for (modifier, label) in [
-            (KeyModifiers::CONTROL, "Ctrl+"),
-            (KeyModifiers::ALT, "Alt+"),
-            (KeyModifiers::SHIFT, "Shift+"),
-        ] {
-            if self.modifiers.contains(modifier) {
-                name.push_str(label);
-            }
-        }
-        match self.code {
-            KeyCode::Char(' ') => name.push_str("Space"),
-            KeyCode::Char(c) => name.extend(c.to_uppercase()),
-            KeyCode::BackTab => name.push_str("Tab"),
-            code => name.push_str(&code.to_string()),
-        }
-        name
+        key_name(self.event())
     }
 }
 

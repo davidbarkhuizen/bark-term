@@ -779,17 +779,22 @@ impl Scanner<'_> {
             match (self.state.mode, self.state.embedded) {
                 (Mode::Tag(quote), _) => self.html_tag(quote),
                 (_, Some(embedded)) => self.html_embedded(embedded),
-                (Mode::Comment(_), None) => {
-                    let end = find(self.rest(), b"-->");
-                    self.at = end.map_or(self.text.len(), |end| from + end + 3);
-                    if end.is_some() {
-                        self.state.mode = Mode::Normal;
-                    }
-                    self.mark(from, Kind::Comment);
-                }
+                (Mode::Comment(_), None) => self.html_comment(from),
                 _ => self.html_text(),
             }
         }
+    }
+
+    /// A comment, or the rest of one, from here. `<!-->` is a whole one.
+    fn html_comment(&mut self, from: usize) {
+        let end = find(self.rest(), b"-->");
+        self.state.mode = if end.is_some() {
+            Mode::Normal
+        } else {
+            Mode::Comment(1)
+        };
+        self.at = end.map_or(self.text.len(), |end| self.at + end + 3);
+        self.mark(from, Kind::Comment);
     }
 
     fn html_text(&mut self) {
@@ -918,7 +923,7 @@ impl Scanner<'_> {
                 self.mark_rest(indent, Kind::String);
                 return;
             }
-            Mode::Comment(_) => self.markdown_comment(0),
+            Mode::Comment(_) => self.html_comment(0),
             _ if ticks >= 3 => {
                 let mark = self.text[indent];
                 // Backticks later in the line make it a code span instead.
@@ -934,17 +939,6 @@ impl Scanner<'_> {
             _ => self.markdown_start(indent),
         }
         self.markdown_inline();
-    }
-
-    fn markdown_comment(&mut self, from: usize) {
-        let end = find(self.rest(), b"-->");
-        self.state.mode = if end.is_some() {
-            Mode::Normal
-        } else {
-            Mode::Comment(1)
-        };
-        self.at = end.map_or(self.text.len(), |end| self.at + end + 3);
-        self.mark(from, Kind::Comment);
     }
 
     /// Headings, quotes, lists and rules.
@@ -1011,10 +1005,7 @@ impl Scanner<'_> {
                         self.mark(from, Kind::String);
                     }
                 }
-                b'<' if self.sees("<!--") => {
-                    self.at += 4;
-                    self.markdown_comment(from);
-                }
+                b'<' if self.sees("<!--") => self.html_comment(from),
                 b'*' | b'_' => {
                     let word = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric());
                     let inside = b == b'_' && from > 0 && word(self.text.get(from - 1));

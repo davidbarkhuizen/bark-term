@@ -12,7 +12,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | FILE-5, FILE-12 | `closing_and_quitting_ask_about_each_modified_buffer` | |
 | FILE-6 | `a_failed_save_keeps_the_buffer_modified`, `a_failed_rename_save_changes_nothing`, `a_failed_save_in_place_never_loses_the_old_contents`, `a_read_only_file_is_not_replaced`, `permissions_links_and_attributes_are_kept`, `hard_links_stay_together` | |
 | FILE-7 | `changes_by_other_programs_are_noticed`, `a_folder_that_returns_is_watched_again`, `a_deleted_file_keeps_its_buffer`, `changes_by_others_are_noticed`, `checking_or_reloading_just_after_a_rename_uses_the_new_path` | |
-| FILE-8 | `bytes_survive_loading_and_saving`, `line_endings_are_kept_and_matched` | |
+| FILE-8 | `bytes_survive_loading_and_saving`, `line_endings_are_kept_and_matched`, `a_lone_carriage_return_survives_cut_and_paste` | |
 | FILE-9 | `text_survives_being_killed_and_is_offered_again`, `two_editors_do_not_lose_each_others_text`, `abandoned_copies_are_offered_when_their_file_opens`, `a_copy_can_be_restored_after_its_file_is_open`, `copies_are_private_and_come_back_whole`, `a_file_that_goes_before_it_is_reloaded_leaves_a_copy` | |
 | FILE-10 | `edits_saves_resizes_and_quits` | 1 |
 | FILE-11 | `signals_restore_the_terminal_and_keep_the_text`, `a_crash_restores_the_terminal_and_keeps_the_text` | |
@@ -25,10 +25,10 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | EDIT-5, EDIT-13 | `the_marker_makes_way_for_the_current_tab`, `closing_and_quitting_ask_about_each_modified_buffer`, `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs` | |
 | EDIT-6 | `long_lines_wrap_or_scroll_sideways`, `rows_cover_a_wrapped_text_once_in_both_directions` | 3 |
 | EDIT-7 | `finds_the_indentation`, `new_lines_keep_the_indentation_and_line_ending`, `tab_fills_to_the_next_stop_or_indents_lines`, `tab_stops_are_counted_in_columns` | |
-| EDIT-8 | `edits_give_the_same_result_as_starting_again`, `a_second_edit_does_not_trust_states_from_before_the_first`, `any_text_is_safe_and_spans_fit`, and one test for each language | 3 |
+| EDIT-8 | `edits_give_the_same_result_as_starting_again`, `a_second_edit_does_not_trust_states_from_before_the_first`, `any_text_is_safe_and_spans_fit`, `the_shortest_comments_end_where_they_begin`, and one test for each language | 3 |
 | EDIT-9 | `moves_over_whole_characters_and_line_endings`, `character_boundaries_do_not_split_joined_emoji`, `rows_with_uncertain_widths_are_drawn_again_in_full` | 4 |
 | EDIT-10 | `the_palette_runs_commands`, `line_numbers` | |
-| EDIT-11 | `moves_over_whole_characters_and_line_endings`, `moving_past_a_short_line_keeps_the_column` | |
+| EDIT-11 | `moves_over_whole_characters_and_line_endings`, `a_combining_mark_belongs_to_the_character_before_it`, `moving_past_a_short_line_keeps_the_column` | |
 | EDIT-12 | `cursor_stays_visible_and_clicks_find_it`, `long_lines_wrap_or_scroll_sideways` | |
 | EDIT-14 | `searches_the_project_and_opens_results`, `a_preview_in_a_narrow_window_replaces_the_source` | |
 | EDIT-15 | `opens_edits_and_saves` | |
@@ -61,7 +61,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | MD-1, MD-3 | `a_preview_beside_the_source_follows_edits`, `a_preview_in_a_narrow_window_replaces_the_source`, `a_preview_scrolls_with_the_source_and_by_itself` | |
 | MD-2, MD-5 | `the_page_looks_as_stored`, `styles`, `commonmark_examples`, `tabs_are_as_wide_as_the_setting_says` | |
 | MD-4 | `links_open_files_beside_the_document`, `web_links_open_in_the_browser_or_show_their_address` | 6 |
-| CONF-1, CONF-2 | `settings_and_keys_apply_when_saved`, `mistakes_are_explained`, `a_settings_file_that_cannot_be_read_gives_a_message` | |
+| CONF-1, CONF-2 | `configuration_files_have_templates_however_they_are_named`, `settings_and_keys_apply_when_saved`, `mistakes_are_explained`, `a_settings_file_that_cannot_be_read_gives_a_message` | |
 | CONF-3 | `each_theme_colours_the_screen` | 3 |
 | CONF-4 | `the_settings_file_is_created_once`, `the_first_start_creates_settings_and_quitting_keeps_a_change` | |
 | CONF-5 | `a_command_changes_one_setting_in_the_file`, `changing_a_setting_changes_nothing_else`, `a_setting_that_cannot_be_kept_says_why`, `a_deleted_settings_file_returns_with_the_settings_in_use`, `quitting_does_not_wait_for_ever_for_a_setting` | |
@@ -69,7 +69,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | CONF-7 | `change_theme_applies_and_keeps_a_valid_theme` | |
 | CONF-8 | `lines_wrap_unless_the_settings_say_otherwise` | |
 | CONF-9 | `a_changed_settings_file_reaches_every_editor`, `a_read_from_before_a_change_does_not_undo_it` | |
-| KEY-1 | `everything_at_once`, `every_default_key_is_checked` | 7 |
+| KEY-1 | `everything_at_once`, `every_default_key_is_checked`, `keys_have_readable_names` | 7 |
 | KEY-2 | `names_and_default_keys_are_unique` | |
 | KEY-3 | `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs`, `the_mouse_uses_the_tree_and_the_results`, `the_move_command_asks_for_a_folder`, `pieces_are_never_typed` | |
 | SSH-1 | | 8 |
