@@ -239,7 +239,9 @@ mod tests {
     impl Server {
         fn start() -> Option<Self> {
             let mut command = Command::new("Xvfb");
-            command.args(["-displayfd", "1", "-nolisten", "tcp"]);
+            // Without the last, it starts anew when nobody is connected, and drops who
+            // connects just then.
+            command.args(["-displayfd", "1", "-nolisten", "tcp", "-noreset"]);
             command.stdout(Stdio::piped()).stderr(Stdio::null());
             let mut child = command.spawn().ok()?;
             let mut number = String::new();

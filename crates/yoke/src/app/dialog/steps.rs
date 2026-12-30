@@ -226,7 +226,7 @@ impl App {
         if let Some((tools, edits)) = offered
             && tools != Tools::Off
         {
-            request.tools = tools::all(edits);
+            request.tools = tools::Allowed::project(edits).tools();
             request.last = running.last;
         }
         running.number = number;

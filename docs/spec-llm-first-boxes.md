@@ -1,6 +1,6 @@
 # The first toolboxes: project, time, external-llm
 
-Proposed on 30 December 2026, for v0.1, and revised on the same day after an independent review. Not built. "Today" means the code at `f73c85c`. How boxes work is in [the specification of toolboxes](spec-llm-toolboxes.md).
+Proposed on 30 December 2026, for v0.1, and revised on the same day after an independent review. `project` and `time` are built, for `yoke --ask` only. "Today" means the code at `f73c85c`. How boxes work is in [the specification of toolboxes](spec-llm-toolboxes.md).
 
 **[V]** was read in the code. **[T]** was tried. **[A]** is assumed.
 

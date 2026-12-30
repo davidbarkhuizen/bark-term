@@ -362,7 +362,7 @@ fn tools_and_results_are_sent_as_each_server_wants_them() {
         let (_, body) = sent(kind, |request| {
             request.tools = vec![Tool {
                 name: "read",
-                description: "Read it",
+                description: "Read it".into(),
                 parameters: json!({ "type": "object" }),
             }];
             request.last = last;

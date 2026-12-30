@@ -1,10 +1,12 @@
-//! What a language model can do in a project: list, read and search its files,
-//! and propose changes. Nothing here changes anything, or knows about servers and the interface.
+//! What a language model can do: list, read and search the files of a project,
+//! propose changes, and ask for the time. Nothing here changes anything, or knows about servers and the interface.
 //!
 //! A model is not trusted, and neither is a file that it has read. So nothing
 //! here reaches a file that project search would leave out.
 
+mod boxes;
 mod edit;
+mod time;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
@@ -17,6 +19,7 @@ use yoke_core::{Query, Rope, explain};
 use yoke_llm::{Call, Message, Tool, Usage};
 use yoke_project::{LoadError, OpenText, Search, SearchEvent, files, is_writable, load};
 
+pub use self::boxes::{Allowed, State, Toolbox, is_opening};
 pub use self::edit::{Change, Seen, together, visible};
 
 /// How often a model may use tools for one question.
@@ -39,18 +42,20 @@ pub const NO_MORE: &str = "no more tools for this question: answer with what you
 const NOT_MADE: &str = "not made, as another change in this step failed";
 pub const FULL: &str = "not sent: the context is nearly full. Answer with what you have";
 
-/// The tools as the model sees them. Always the same, for the server's cache,
-/// unless the user allows edits or stops them.
-pub fn all(edits: bool) -> Vec<Tool> {
+fn tool(name: &'static str, description: &str, properties: Value, required: &[&str]) -> Tool {
+    Tool {
+        name,
+        description: description.to_owned(),
+        parameters: json!({ "type": "object", "properties": properties, "required": required }),
+    }
+}
+
+/// The tools for the files of a project.
+fn project_tools(edits: bool) -> Vec<Tool> {
     let text = |what: &str| json!({ "type": "string", "description": what });
     let number = |what: &str| json!({ "type": "integer", "description": what });
     let flag = |what: &str| json!({ "type": "boolean", "description": what });
     let folder = "Relative to the project folder. Default: the whole project";
-    let tool = |name, description, properties: Value, required: &[&str]| Tool {
-        name,
-        description,
-        parameters: json!({ "type": "object", "properties": properties, "required": required }),
-    };
     let mut tools = vec![
         tool(
             "list_files",
@@ -171,6 +176,19 @@ impl Outcome {
     }
 }
 
+/// For results that are not sent. What was said about a toolbox stays, as the
+/// box is open, and there is nothing of the user's in it.
+pub fn refuse_found(calls: &[Call], outcomes: Vec<Outcome>, why: &str) -> Vec<Outcome> {
+    let refused = |(call, outcome)| {
+        if is_opening(call) {
+            outcome
+        } else {
+            Outcome::refused(call, why)
+        }
+    };
+    calls.iter().zip(outcomes).map(refused).collect()
+}
+
 /// For calls that are not run, or whose results are not sent.
 pub fn refuse_all(calls: &[Call], why: &str) -> Vec<Outcome> {
     let refused = |call| Outcome::refused(call, why);
@@ -235,6 +253,80 @@ fn telling(error: String) -> Failure {
 
 type Found = Result<String, Failure>;
 
+/// Runs the calls of a step. If it is cancelled, the outcomes mean nothing.
+///
+/// Changes to one file build on each other. If one fails, none is made.
+/// Everything else sees the texts as they are now. A toolbox that is opened is
+/// open for the calls after it.
+pub fn run(
+    project: Option<&Project>,
+    allowed: &mut Allowed,
+    calls: &[Call],
+    cancel: &AtomicBool,
+) -> Vec<Outcome> {
+    let mut texts = HashMap::new();
+    let mut outcomes = Vec::new();
+    for call in calls {
+        let arguments = Arguments::of(call, allowed);
+        outcomes.push(match (arguments, project) {
+            (Ok(arguments), Some(project)) if is_edit(call) => {
+                changed(call, project.edit(&arguments, &mut texts, cancel))
+            }
+            (arguments, _) => {
+                let found = arguments.and_then(|a| run_one(project, allowed, call, &a, cancel));
+                outcome(call, found)
+            }
+        });
+    }
+    let edits = calls.iter().zip(&mut outcomes);
+    let edits = edits.filter(|(call, _)| is_edit(call));
+    let edits: Vec<_> = edits.collect();
+    if edits.iter().any(|(_, outcome)| outcome.failed) {
+        for (call, outcome) in edits.into_iter().filter(|(_, o)| !o.failed) {
+            *outcome = Outcome::refused(call, NOT_MADE);
+        }
+    }
+    outcomes
+}
+
+fn run_one(
+    project: Option<&Project>,
+    allowed: &mut Allowed,
+    call: &Call,
+    arguments: &Arguments,
+    cancel: &AtomicBool,
+) -> Found {
+    if is_opening(call) {
+        return allowed.open(arguments.needed("name")?);
+    }
+    let name = call.name.as_str();
+    if time::has(name) {
+        return Ok(time::Clock::system().run(name, arguments)?);
+    }
+    let project = project.ok_or_else(|| "there is no project open".to_owned())?;
+    match name {
+        "list_files" => project.list(arguments, cancel),
+        "read_file" => project.read(arguments, cancel),
+        _ => project.search(arguments, cancel),
+    }
+}
+
+fn outcome(call: &Call, found: Found) -> Outcome {
+    let failed = found.is_err();
+    let (result, why, tells) = match found {
+        Ok(result) => (result, None, false),
+        Err(Failure { error, why, tells }) => (format!("error: {error}"), why, tells),
+    };
+    Outcome {
+        label: label(call),
+        result,
+        failed,
+        why: why.map(str::to_owned),
+        tells,
+        change: None,
+    }
+}
+
 impl Project {
     pub fn new(
         root: &Path,
@@ -264,53 +356,9 @@ impl Project {
         self
     }
 
-    /// Runs the calls of a step. If it is cancelled, the outcomes mean nothing.
-    ///
-    /// Changes to one file build on each other. If one fails, none is made.
-    /// Everything else sees the texts as they are now.
+    /// Runs the calls of a step, for a model that has only the tools for files.
     pub fn run(&self, calls: &[Call], cancel: &AtomicBool) -> Vec<Outcome> {
-        let mut texts = HashMap::new();
-        let mut outcomes: Vec<_> = calls
-            .iter()
-            .map(|call| match Arguments::of(call, self.edits) {
-                Ok(arguments) if is_edit(call) => {
-                    let change = self.edit(&arguments, &mut texts, cancel);
-                    changed(call, change)
-                }
-                _ => self.run_one(call, cancel),
-            })
-            .collect();
-        let edits = calls.iter().zip(&mut outcomes);
-        let edits = edits.filter(|(call, _)| is_edit(call));
-        let edits: Vec<_> = edits.collect();
-        if edits.iter().any(|(_, outcome)| outcome.failed) {
-            for (call, outcome) in edits.into_iter().filter(|(_, o)| !o.failed) {
-                *outcome = Outcome::refused(call, NOT_MADE);
-            }
-        }
-        outcomes
-    }
-
-    fn run_one(&self, call: &Call, cancel: &AtomicBool) -> Outcome {
-        let arguments = Arguments::of(call, self.edits);
-        let found = arguments.and_then(|arguments| match call.name.as_str() {
-            "list_files" => self.list(&arguments, cancel),
-            "read_file" => self.read(&arguments, cancel),
-            _ => self.search(&arguments, cancel),
-        });
-        let failed = found.is_err();
-        let (result, why, tells) = match found {
-            Ok(result) => (result, None, false),
-            Err(Failure { error, why, tells }) => (format!("error: {error}"), why, tells),
-        };
-        Outcome {
-            label: label(call),
-            result,
-            failed,
-            why: why.map(str::to_owned),
-            tells,
-            change: None,
-        }
+        run(Some(self), &mut Allowed::project(self.edits), calls, cancel)
     }
 
     /// Where a path of the model's leads, and the files there that it may see.
@@ -556,7 +604,7 @@ impl Project {
 
 /// The lines of a call that is an edit, as the model wrote them.
 pub fn asked(call: &Call) -> Option<(Vec<String>, Vec<String>)> {
-    let arguments = Arguments::of(call, true).ok()?;
+    let arguments = Arguments::of(call, &Allowed::project(true)).ok()?;
     let lines = |name| {
         let text = arguments.text(name).ok()??;
         Some(text.lines().map(str::to_owned).collect())
@@ -654,13 +702,19 @@ fn numbered(text: &Rope, first: usize, count: usize) -> Option<String> {
 struct Arguments(Map<String, Value>);
 
 impl Arguments {
-    fn of(call: &Call, edits: bool) -> Result<Self, Failure> {
-        let tools = all(edits);
-        let Some(tool) = tools.iter().find(|tool| tool.name == call.name) else {
-            let names: Vec<_> = tools.iter().map(|tool| tool.name).collect();
-            let names = names.join(", ");
-            return Err(format!("no tool named {}; available: {names}", call.name).into());
+    fn of(call: &Call, allowed: &Allowed) -> Result<Self, Failure> {
+        let tools = if is_opening(call) && allowed.has_boxes() {
+            boxes::every()
+        } else {
+            allowed.tools()
         };
+        match tools.iter().find(|tool| tool.name == call.name) {
+            Some(tool) => Self::for_tool(call, tool),
+            None => Err(allowed.missing(&call.name).into()),
+        }
+    }
+
+    fn for_tool(call: &Call, tool: &Tool) -> Result<Self, Failure> {
         // Some models send nothing if there is nothing to say.
         let text = match call.arguments.trim() {
             "" => "{}",
@@ -704,6 +758,21 @@ impl Arguments {
         number.map(|n| Some(n as usize)).ok_or_else(wrong)
     }
 
+    /// A whole number that may be negative.
+    fn signed(&self, name: &str) -> Result<Option<i64>, String> {
+        const MOST: f64 = 1e10;
+        let Some(value) = self.0.get(name) else {
+            return Ok(None);
+        };
+        let number = match value {
+            Value::String(text) => text.trim().parse().ok(),
+            value => value.as_f64(),
+        };
+        let number = number.filter(|n: &f64| n.fract() == 0.0 && n.abs() <= MOST);
+        let wrong = || format!("{name} must be a whole number, not {value}");
+        number.map(|n| Some(n as i64)).ok_or_else(wrong)
+    }
+
     fn flag(&self, name: &str) -> Result<bool, String> {
         match self.0.get(name) {
             None => Ok(false),
@@ -723,7 +792,9 @@ fn label(call: &Call) -> String {
         None => text.to_owned(),
     };
     let mut label = short(&call.name);
-    let Ok(arguments) = Arguments::of(call, true) else {
+    let tools = boxes::every();
+    let tool = tools.iter().find(|tool| tool.name == call.name);
+    let Some(Ok(arguments)) = tool.map(|tool| Arguments::for_tool(call, tool)) else {
         return label;
     };
     let text = |name| arguments.text(name).ok().flatten().map(short);
@@ -732,6 +803,17 @@ fn label(call: &Call) -> String {
     }
     if let Some(path) = text("path").or(text("folder")) {
         label += &format!(" {path}");
+    }
+    for name in ["name", "date", "from", "to", "unit", "time_zone"] {
+        if let Some(value) = text(name) {
+            let word = if name == "to" { "to " } else { "" };
+            label += &format!(" {word}{value}");
+        }
+    }
+    for name in time::PARTS {
+        if let Ok(Some(number)) = arguments.signed(name) {
+            label += &format!(" {number:+} {name}");
+        }
     }
     let first = arguments.number("first_line").ok().flatten();
     let count = arguments.number("line_count").ok().flatten();

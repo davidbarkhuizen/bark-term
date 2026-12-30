@@ -30,7 +30,7 @@ pub struct Request {
 #[derive(Clone, Debug)]
 pub struct Tool {
     pub name: &'static str,
-    pub description: &'static str,
+    pub description: String,
     /// A JSON schema.
     pub parameters: Value,
 }

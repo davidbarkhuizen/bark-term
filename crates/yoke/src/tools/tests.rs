@@ -347,10 +347,10 @@ fn calls_have_short_labels() {
 
 #[test]
 fn the_model_is_told_the_real_limits() {
-    let tools = all(true);
+    let tools = Allowed::project(true).tools();
     let told = |name| {
         let tool = tools.iter().find(|tool| tool.name == name).unwrap();
-        tool.description
+        tool.description.clone()
     };
     assert!(told("read_file").contains(&format!("most {LONGEST} characters")));
     assert!(told(SEARCH).contains(&format!("most {LINES} lines")));
@@ -590,7 +590,13 @@ fn what_is_private_or_read_only_is_not_changed() {
 
 #[test]
 fn edits_are_only_offered_if_they_are_allowed() {
-    let names = |edits| all(edits).iter().map(|tool| tool.name).collect::<Vec<_>>();
+    let names = |edits| {
+        Allowed::project(edits)
+            .tools()
+            .iter()
+            .map(|tool| tool.name)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(names(false), ["list_files", "read_file", "search_files"]);
     assert_eq!(names(true)[3..], ["edit_file"]);
     let place = Place::new(&[("a", b"a")]);
@@ -602,6 +608,125 @@ fn edits_are_only_offered_if_they_are_allowed() {
     };
     let outcome = project.run(&[call], &AtomicBool::new(false)).remove(0);
     assert!(outcome.result.contains("no tool named edit_file"));
+}
+
+fn call(name: &str, arguments: &str) -> Call {
+    Call {
+        id: "x".into(),
+        name: name.into(),
+        arguments: arguments.into(),
+    }
+}
+
+fn names(allowed: &Allowed) -> Vec<&'static str> {
+    allowed.tools().iter().map(|tool| tool.name).collect()
+}
+
+/// Without a project.
+fn step(allowed: &mut Allowed, calls: &[Call]) -> Vec<String> {
+    let outcomes = run(None, allowed, calls, &AtomicBool::new(false));
+    outcomes.into_iter().map(|o| o.result).collect()
+}
+
+const DAY: &str = r#"{"date":"2026-12-30"}"#;
+const TIME: &str = r#"{"name":"time"}"#;
+
+#[test]
+fn a_box_on_offer_is_opened_by_the_model() {
+    let mut allowed = Allowed::project(false);
+    allowed.set(Toolbox::Time, State::Offer);
+    let before = allowed.tools();
+    let opener = before.last().unwrap();
+    assert_eq!(before.len(), 4);
+    assert_eq!(opener.name, "open_toolbox");
+    let line = "\n- time: The current date and time, and sums with dates";
+    assert!(opener.description.ends_with(line));
+    assert_eq!(
+        opener.parameters["properties"]["name"]["enum"],
+        json!(["time"])
+    );
+
+    // The calls after it in the same step can use what it opened.
+    let day = || call("get_day_of_week", DAY);
+    let calls = [day(), call("open_toolbox", TIME), day()];
+    let opened = "Opened time. New tools: get_current_date, get_current_time, \
+                  get_current_datetime, add_to_date, time_span, get_day_of_week";
+    let first = "error: open the toolbox time first";
+    assert_eq!(step(&mut allowed, &calls), [first, opened, "Wednesday"]);
+    let after = names(&allowed);
+    assert_eq!(after.len(), 9);
+    assert!(!after.contains(&"open_toolbox"));
+    let again = step(&mut allowed, &[call("open_toolbox", TIME)]);
+    assert!(again[0].starts_with("time is open already. Its tools: get_current_date"));
+}
+
+#[test]
+fn a_box_that_is_off_is_not_given_away() {
+    let mut allowed = Allowed::project(false);
+    assert_eq!(names(&allowed), ["list_files", "read_file", "search_files"]);
+    let results = step(
+        &mut allowed,
+        &[call("get_day_of_week", DAY), call("open_toolbox", TIME)],
+    );
+    let available = "available: list_files, read_file, search_files";
+    assert_eq!(
+        results[0],
+        format!("error: no tool named get_day_of_week; {available}")
+    );
+    assert_eq!(
+        results[1],
+        format!("error: no tool named open_toolbox; {available}")
+    );
+    assert!(!Allowed::default().any());
+
+    let mut allowed = Allowed::default();
+    allowed.set(Toolbox::Time, State::Offer);
+    let results = step(
+        &mut allowed,
+        &[
+            call("open_toolbox", r#"{"name":"project"}"#),
+            call("open_toolbox", "{}"),
+        ],
+    );
+    assert_eq!(
+        results,
+        [
+            "error: no toolbox named project; on offer: time",
+            "error: name is missing"
+        ]
+    );
+}
+
+#[test]
+fn an_opened_box_is_known_also_if_nothing_else_fits() {
+    let mut allowed = Allowed::default();
+    allowed.set(Toolbox::Time, State::Offer);
+    let calls = [call("open_toolbox", TIME), call("get_day_of_week", DAY)];
+    let outcomes = run(None, &mut allowed, &calls, &AtomicBool::new(false));
+    let outcomes = refuse_found(&calls, outcomes, FULL);
+    assert!(outcomes[0].result.starts_with("Opened time."));
+    assert_eq!(outcomes[1].result, format!("error: {FULL}"));
+    assert_eq!(allowed.state(Toolbox::Time), State::Open);
+}
+
+#[test]
+fn calls_about_time_have_labels() {
+    let label = |name, arguments| label(&call(name, arguments));
+    assert_eq!(label("open_toolbox", TIME), "open_toolbox time");
+    assert_eq!(
+        label(
+            "time_span",
+            r#"{"from":"2026-12-30","to":"2027-02-28","unit":"hours"}"#
+        ),
+        "time_span 2026-12-30 to 2027-02-28 hours"
+    );
+    assert_eq!(
+        label(
+            "add_to_date",
+            r#"{"date":"2026-12-30","months":1,"days":"-2"}"#
+        ),
+        "add_to_date 2026-12-30 +1 months -2 days"
+    );
 }
 
 #[test]

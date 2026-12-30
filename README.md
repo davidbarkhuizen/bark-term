@@ -161,6 +161,8 @@ The key for DeepSeek comes from the variable `DEEPSEEK_API_KEY`, or from the fil
 
 `yoke --ask ollama` or `--ask deepseek` asks each line that you type, without the editor. With a folder after it, the model may list, read and search the files there, except those that Git ignores. What it finds is sent to the server without asking.
 
+With `--ask` only at first, the model's tools come in toolboxes. `--boxes time` gives it the clock and sums with dates, and `--offer time` lets it open that box by itself. The time zone then tells the server roughly where you are.
+
 ## Settings
 
 Run **Open Settings** or **Open Key Bindings** from the palette. Changes apply when you save the file. They are `settings.toml` and `keys.toml`, in `~/.config/yoke/`.

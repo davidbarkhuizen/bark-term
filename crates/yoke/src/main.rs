@@ -23,6 +23,7 @@ use std::time::Instant;
 
 use app::{App, Message, Setup};
 use config::Files;
+use tools::{Allowed, State, Toolbox};
 use yoke_core::{Query, find_all};
 use yoke_project::{Search, SearchEvent, Store};
 use yoke_tui::{Clipboard, Session, start_input};
@@ -34,9 +35,11 @@ A text editor for the terminal.
   yoke --check                 check this terminal's keys, mouse and clipboard
   yoke --search PATTERN PATH   time a regular expression search of a file or folder
   yoke --ask SERVER [FOLDER]   ask ollama or deepseek each line of the input. It
-                               may read the files in the folder. With --edits
-                               at the end, it may also change them, but only in
-                               memory: the changes are shown and not saved
+                               may read the files in the folder. After that:
+       --edits                 it may also change them, but only in memory: the
+                               changes are shown and not saved
+       --boxes NAME,...        open these toolboxes: project, time
+       --offer NAME,...        let the model open these itself
   yoke --version
 
 Use -- before a file name that starts with a dash.";
@@ -58,10 +61,13 @@ fn main() -> ExitCode {
             yoke_tui::check(&keys)
         }),
         ["--search", pattern, _] => search(pattern, Path::new(&args[2])),
-        ["--ask", server] => llm::ask_each_line(server, None, false),
-        ["--ask", server, _] => llm::ask_each_line(server, Some(Path::new(&args[2])), false),
-        ["--ask", server, _, "--edits"] => {
-            llm::ask_each_line(server, Some(Path::new(&args[2])), true)
+        ["--ask", server, ..] => {
+            let folder = words.get(2).is_some_and(|word| !word.starts_with("--"));
+            let folder = folder.then(|| Path::new(&args[2]));
+            let options = &words[2 + usize::from(folder.is_some())..];
+            allowed(folder.is_some(), options)
+                .map_err(io::Error::other)
+                .and_then(|allowed| llm::ask_each_line(server, folder, allowed))
         }
         ["--", ..] => edit(args[1..].iter().map(PathBuf::from).collect()),
         _ if words.iter().any(|w| w.starts_with('-')) => {
@@ -77,6 +83,38 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// What a model may use with `--ask`.
+fn allowed(folder: bool, options: &[&str]) -> Result<Allowed, String> {
+    let mut allowed = Allowed::default();
+    if folder {
+        allowed.set(Toolbox::Project, State::Open);
+    }
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        let state = match *option {
+            "--edits" if folder => {
+                allowed.edits = true;
+                continue;
+            }
+            "--edits" => return Err("--edits needs a folder".into()),
+            "--boxes" => State::Open,
+            "--offer" => State::Offer,
+            other => return Err(format!("{other} is not known here")),
+        };
+        let names = options.next();
+        let names = names.ok_or_else(|| format!("{option} needs the names of toolboxes"))?;
+        for name in names.split(',') {
+            let toolbox = Toolbox::named(name);
+            let toolbox = toolbox.ok_or_else(|| format!("there is no toolbox {name}"))?;
+            if toolbox == Toolbox::Project && !folder {
+                return Err("the toolbox project needs a folder".into());
+            }
+            allowed.set(toolbox, state);
+        }
+    }
+    Ok(allowed)
 }
 
 fn require_terminal() -> io::Result<()> {

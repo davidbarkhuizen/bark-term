@@ -2834,6 +2834,7 @@ dependencies = [
 name = "yoke-interface"
 version = "0.1.5"
 dependencies = [
+ "jiff",
  "notify",
  "rustix",
  "serde_json",
