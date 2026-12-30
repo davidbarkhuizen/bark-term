@@ -26,6 +26,7 @@ use yoke_tui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use yoke_tui::ratatui::Frame;
+use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{
     Clipboard, ClipboardReply, Event, Field, Input, LineEnds, Session, Sheet, Theme, copyable,
     printable, send_to_terminal,
@@ -92,6 +93,22 @@ pub enum Focus {
     Tree,
     Preview,
     Results,
+}
+
+#[derive(Clone, Copy)]
+enum Bar {
+    Text,
+    Preview,
+}
+
+/// The handle of a scroll bar that the mouse holds.
+struct HeldBar {
+    bar: Bar,
+    document: Id,
+    /// Which row of the handle.
+    row: u16,
+    /// Where the mouse was.
+    y: u16,
 }
 
 /// The smallest window that everything is meant to fit in.
@@ -192,8 +209,7 @@ pub struct App {
     dragging: bool,
     /// The mouse selects in the messages of a dialog.
     selecting: bool,
-    /// Which row of the scroll bar's handle the mouse holds.
-    held_row: Option<u16>,
+    held_bar: Option<HeldBar>,
     /// Between a text and its preview.
     edge: Edge,
     redraw: bool,
@@ -304,7 +320,7 @@ impl App {
             destination: None,
             dragging: false,
             selecting: false,
-            held_row: None,
+            held_bar: None,
             edge: Edge::default(),
             redraw: false,
             enlarge: Enlarge::No,
@@ -702,7 +718,7 @@ impl App {
         }
         if self.prompt.is_some() {
             self.stop_tree_drag();
-            self.edge.let_go();
+            self.let_go();
         }
         self.release();
     }
@@ -1389,7 +1405,7 @@ impl App {
                     self.enlarge = Enlarge::Asked;
                 }
                 self.notice.clear();
-                self.edge.let_go();
+                self.let_go();
                 // While something is dragged, a key only puts it back.
                 if !self.stop_tree_drag() {
                     self.key(key);
@@ -1420,6 +1436,10 @@ impl App {
         }
         if self.mouse_with_tree_drag(mouse) {
             return;
+        }
+        if matches!(mouse.kind, MouseEventKind::Down(_) | MouseEventKind::Moved) {
+            // The release was missed.
+            self.held_bar = None;
         }
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
             // The end of an earlier selection may never have been reported.
@@ -1492,30 +1512,101 @@ impl App {
         self.dragging = drag;
     }
 
-    fn mouse_on_scroll_bar(&mut self, mouse: MouseEvent) -> bool {
-        let (x, y) = (mouse.column, mouse.row);
-        let handle = self.places.handle.filter(|handle| handle.x == x);
-        let held = self.held_row.take();
+    /// The bar and its handle, if it is on screen and not all is visible.
+    fn scroll_bar(&mut self, bar: Bar) -> Option<(Rect, Rect)> {
+        let shown = match bar {
+            Bar::Text => self.places.handle.is_some(),
+            Bar::Preview => self.places.preview.is_some(),
+        };
         let document = self.document();
-        let row = match (mouse.kind, handle, held) {
-            (MouseEventKind::Drag(MouseButton::Left), _, Some(row)) => row,
-            (MouseEventKind::Down(MouseButton::Left), Some(handle), _)
-                if document.view.contains(x, y) =>
-            {
-                if handle.contains((x, y).into()) {
-                    y - handle.y
-                } else {
-                    // Its middle comes to the mouse.
-                    handle.height / 2
+        let handle = match bar {
+            _ if !shown => None,
+            Bar::Text => document.view.handle(&document.buffer),
+            Bar::Preview => document.page()?.handle(),
+        }?;
+        let area = match bar {
+            Bar::Text => document.view.area(),
+            Bar::Preview => document.page()?.area,
+        };
+        let column = Rect {
+            y: area.y,
+            height: area.height,
+            ..handle
+        };
+        Some((column, handle))
+    }
+
+    fn move_handle(&mut self, bar: Bar, y: u16) {
+        let document = self.document();
+        match bar {
+            Bar::Text => {
+                document.follow = false;
+                document.view.move_handle(&document.buffer, y);
+            }
+            Bar::Preview => {
+                if let Some(page) = document.page() {
+                    page.move_handle(y);
                 }
             }
-            _ => return false,
-        };
-        document.follow = false;
-        let start = y.saturating_sub(row);
-        document.view.move_handle(&document.buffer, start);
-        self.held_row = Some(row);
-        true
+        }
+    }
+
+    fn mouse_on_scroll_bar(&mut self, mouse: MouseEvent) -> bool {
+        let (x, y) = (mouse.column, mouse.row);
+        let id = self.document().id;
+        let held = self.held_bar.take().filter(|held| held.document == id);
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                for bar in [Bar::Text, Bar::Preview] {
+                    let Some((column, handle)) = self.scroll_bar(bar) else {
+                        continue;
+                    };
+                    if !column.contains((x, y).into()) {
+                        continue;
+                    }
+                    let row = if handle.contains((x, y).into()) {
+                        y - handle.y
+                    } else {
+                        // Its middle comes to the mouse.
+                        let row = handle.height / 2;
+                        self.move_handle(bar, y.saturating_sub(row));
+                        row
+                    };
+                    self.held_bar = Some(HeldBar {
+                        bar,
+                        document: id,
+                        row,
+                        y,
+                    });
+                    return true;
+                }
+                false
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                let Some(held) = held else { return false };
+                let Some((_, handle)) = self.scroll_bar(held.bar) else {
+                    return false;
+                };
+                // Its place is rounded, so only a move may scroll.
+                if y != held.y {
+                    let row = held.row.min(handle.height - 1);
+                    self.move_handle(held.bar, y.saturating_sub(row));
+                }
+                self.held_bar = Some(HeldBar { y, ..held });
+                true
+            }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                self.held_bar = held;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Ends dragging the edge of the preview or a scroll bar.
+    fn let_go(&mut self) {
+        self.edge.let_go();
+        self.held_bar = None;
     }
 
     /// Uses a click or a scroll outside the text.
