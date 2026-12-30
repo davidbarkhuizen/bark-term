@@ -126,6 +126,10 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | TOOL-38 | `a_model_opens_a_toolbox_without_a_project` | Tab 16 |
 | TOOL-39 | `the_current_time_says_where`, `without_a_zone_only_named_ones_work` | |
 | TOOL-36, TOOL-40 | `only_what_is_from_files_is_asked_about` | Tab 16 |
+| TOOL-41 | `a_question_is_sent_only_after_the_user_has_agreed`, `several_questions_are_answered_one_by_one`, `all_of_a_long_question_is_shown`, `a_question_is_cleaned_and_waits_for_the_user`, `a_question_goes_nowhere_else`, `stopping_after_sending_leaves_the_question_in_the_file`, `a_question_for_others_is_known_even_if_nothing_came_of_it`, `a_question_for_the_external_model_is_agreed_to_in_the_terminal` | |
+| TOOL-42 | `a_question_is_sent_only_after_the_user_has_agreed`, `the_box_is_unknown_unless_the_user_allows_it` | |
+| TOOL-43 | `an_answer_is_text_from_a_stranger`, `a_web_link_asks_if_tools_were_used` | |
+| TOOL-44 | `what_goes_wrong_is_explained`, `several_questions_are_answered_one_by_one`, `there_is_one_question_at_a_time` | |
 | Web links in dialogs that used tools | `a_web_link_asks_if_tools_were_used` | |
 | Endings, errors and settings of dialogs | `replies_that_are_not_whole_say_why`, `servers_that_cannot_be_reached_are_named`, `a_dead_server_is_noticed`, `mistakes_in_the_settings_can_be_corrected`, `the_settings_begin_as_a_template_and_apply_when_saved` | |
 

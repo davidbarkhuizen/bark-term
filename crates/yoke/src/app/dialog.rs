@@ -28,7 +28,7 @@ use crate::document::Document;
 use crate::llm::{self, Start, Tools, Want, Wanted};
 use crate::prompt::{Action, Item, List, Prompt};
 use crate::system;
-use crate::tools::{self, Outcome, visible};
+use crate::tools::{self, Outcome, external, visible};
 
 /// The most characters of the first message in the title.
 const TITLE: usize = 30;
@@ -48,11 +48,13 @@ pub enum Update {
     Ready(u64, Result<Start, String>),
     Details(u64, Details),
     Models(u64, Result<Vec<Model>, String>),
-    /// These four are for the request or the tools with this number.
+    /// These five are for the request or the tools with this number.
     Reply(u64, Event),
     Results(u64, Vec<Outcome>),
     /// Files for changes that the user has agreed to.
     Loaded(u64, Files),
+    /// What a third party answered to the call with this place in the step.
+    Answered(u64, usize, Outcome),
     /// Changes that were worked out again.
     Again(u64, Vec<Outcome>),
     Notice(&'static str),
@@ -290,6 +292,7 @@ impl Dialog {
                 for (call, outcome) in &step.calls {
                     let opened = is_open(outcome, step.sent);
                     let mut inside = change(call, outcome);
+                    inside.extend(asked(call, outcome));
                     // Before it is made, that is not true yet.
                     if !opened {
                         inside.extend(dim(&outcome.result));
@@ -481,9 +484,31 @@ fn change(call: &Call, outcome: &Outcome) -> Vec<Part> {
     old.chain(new.iter().map(line(Show::Added, '+'))).collect()
 }
 
+/// What a model asks or asked a third party. Empty for anything else.
+fn asked(call: &Call, outcome: &Outcome) -> Vec<Part> {
+    let question = outcome.asks.clone().or_else(|| external::question(call));
+    let Some(question) = question else {
+        return Vec::new();
+    };
+    let look = external::long_words(&question);
+    let look = (!look.is_empty()).then(|| part(Show::Dim, &like_a_key(&look)));
+    [part(Show::Plain, &question)]
+        .into_iter()
+        .chain(look)
+        .collect()
+}
+
+/// Marks words in a question that could be a secret.
+fn like_a_key(words: &[&str]) -> String {
+    format!("[could be a key or encoded text: {}]", words.join(" "))
+}
+
 /// A call and what came of it, safe to show.
 fn row(call: &Call, outcome: &Outcome) -> String {
     let label = printable(&outcome.label);
+    if outcome.asks.is_some() {
+        return label;
+    }
     if !outcome.failed && tools::is_edit(call) {
         return label;
     }
@@ -823,6 +848,7 @@ impl App {
             Update::Reply(number, _)
             | Update::Results(number, _)
             | Update::Loaded(number, _)
+            | Update::Answered(number, ..)
             | Update::Again(number, _)
                 if dialog.is_late(number) => {}
             Update::Reply(_, event) => {
@@ -833,6 +859,7 @@ impl App {
                 }
             }
             Update::Results(_, outcomes) => self.tools_ran(id, outcomes),
+            Update::Answered(_, place, outcome) => self.answered(id, place, outcome),
             Update::Loaded(_, files) => self.make_changes(id, files),
             Update::Again(_, outcomes) => self.worked_out_again(id, outcomes),
         }

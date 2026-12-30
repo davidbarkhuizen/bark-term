@@ -668,8 +668,8 @@ fn draw_prompt(
     notice: &str,
     theme: &Theme,
 ) -> Option<(u16, u16)> {
-    let above = |rows: usize| {
-        let height = text.height.min(LIST).min(rows as u16);
+    let above = |rows: usize, most: u16| {
+        let height = text.height.min(most).min(rows as u16);
         Rect {
             y: text.bottom() - height,
             height,
@@ -692,7 +692,8 @@ fn draw_prompt(
             let together = format!(" {question}  {options}");
             if together.width() > usize::from(bottom.width) && text.height > 0 {
                 let rows = cut(question, usize::from(text.width).saturating_sub(1));
-                let area = above(rows.len());
+                // All of it has to be seen, if there is room.
+                let area = above(rows.len(), u16::MAX);
                 let more = rows.len().saturating_sub(area.height.into());
                 for (row, y) in rows.iter().zip(area.top()..area.bottom()) {
                     let row = if more > 0 && y + 1 == area.bottom() {
@@ -713,7 +714,7 @@ fn draw_prompt(
         Prompt::Menu(_) => return None,
         Prompt::Find(bar) => &mut bar.pattern,
         Prompt::Open(path) | Prompt::SaveAs(_, path) | Prompt::Move(_, path) => {
-            let area = above(path.names.len());
+            let area = above(path.names.len(), LIST);
             blank(screen, area, theme.bar);
             let more = path.names.len().saturating_sub(area.height.into());
             for (name, y) in path.names.iter().zip(area.top()..area.bottom()) {
@@ -728,7 +729,7 @@ fn draw_prompt(
         Prompt::List(list) => {
             let items = list.matching();
             let chosen = list.chosen();
-            let area = above(items.len().max(1));
+            let area = above(items.len().max(1), LIST);
             blank(screen, area, theme.bar);
             if items.is_empty() {
                 fill(screen, area, " nothing matches", theme.bar);

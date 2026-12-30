@@ -18,7 +18,7 @@ use yoke_llm::{Call, Kind, Usage};
 
 use crate::disk::Id;
 use crate::llm::{self, Tools};
-use crate::tools::{Allowed, Boxes, Outcome, is_edit};
+use crate::tools::{Allowed, Boxes, Outcome, external, is_edit};
 
 const EXTENSION: &str = "jsonl";
 
@@ -86,6 +86,33 @@ impl Step {
             "thinking": self.thinking,
             "text": self.text,
             "calls": calls.collect::<Vec<_>>(),
+            "tokens_read": self.usage.read,
+            "tokens_written": self.usage.written,
+        });
+        format!("{line}\n")
+    }
+
+    /// For a question that goes to a third party now, as it may be the last
+    /// that is heard of this step. An older yoke takes it for the end of a
+    /// reply that was stopped, and what comes later in the file replaces that.
+    pub fn asked_line(&self, place: usize) -> String {
+        let (call, outcome) = &self.calls[place];
+        let line = json!({
+            "from": "asked",
+            "time": time(SystemTime::now()),
+            "to": external::PROVIDER,
+            "question": external::question(call),
+            "calls": [{
+                "id": call.id,
+                "name": call.name,
+                "arguments": call.arguments,
+                "result": outcome.result,
+                "failed": outcome.failed,
+                "why": outcome.why,
+            }],
+            "thinking": "",
+            "text": "",
+            "end": "stopped",
             "tokens_read": self.usage.read,
             "tokens_written": self.usage.written,
         });
@@ -460,7 +487,16 @@ fn parse(bytes: &[u8]) -> Result<Vec<Exchange>, String> {
         } else {
             let last = exchanges.last_mut().ok_or_else(bad)?;
             if line["from"] == "step" {
+                // It has all that was asked in it.
+                last.steps.pop_if(|step| !step.sent);
                 last.steps.push(Step::read(&line).ok_or_else(bad)?);
+            } else if line["from"] == "asked" {
+                let mut step = Step::read(&line).ok_or_else(bad)?;
+                step.sent = false;
+                match last.steps.last_mut().filter(|step| !step.sent) {
+                    Some(before) => before.calls.append(&mut step.calls),
+                    None => last.steps.push(step),
+                }
             } else {
                 last.add_reply(&line).ok_or_else(bad)?;
             }
@@ -716,6 +752,61 @@ mod tests {
             \"server\":\"ollama\",\"model\":\"small\"}\n";
         fs::write(&file, old).unwrap();
         assert_eq!(keeper.open(4, &file).unwrap()[0].tools, Tools::Off);
+    }
+
+    #[test]
+    fn a_question_for_others_is_known_even_if_nothing_came_of_it() {
+        let place = tempfile::tempdir().unwrap();
+        let keeper = keeper(place.path());
+        let ask = |question: &str| {
+            let call = Call {
+                id: question.into(),
+                name: "query_external_llm".into(),
+                arguments: json!({ "question": question }).to_string(),
+            };
+            let outcome = external::on_its_way(&call);
+            (call, outcome)
+        };
+        let mut step = Step {
+            thinking: String::new(),
+            text: String::new(),
+            calls: vec![ask("one"), ask("two")],
+            usage: Usage {
+                read: 3,
+                written: 4,
+            },
+            sent: false,
+        };
+        let mut asked = exchange("a", "b", End::Whole);
+        asked.tools = Tools::Ask;
+        let start = [
+            asked.question_line(),
+            step.asked_line(0),
+            step.asked_line(1),
+        ];
+        assert!(start[1].contains(r#""question":"one""#) && start[1].contains("brave.ai"));
+        let head = "{\"yoke_dialog\":2,\"project\":\"/p\"}\n".to_owned() + &start.concat();
+        let file = place.path().join("a.jsonl");
+        let read = |id, more: &str| {
+            fs::write(&file, head.clone() + more).unwrap();
+            let exchange = keeper.open(id, &file).unwrap().remove(0);
+            keeper.0.send(Job::Close(id)).unwrap();
+            keeper.finish();
+            exchange
+        };
+        // It ended while the second one was on its way.
+        assert_eq!(read(1, "").steps, [step.clone()]);
+        // The step has both, and is not there twice.
+        step.sent = true;
+        asked.steps = vec![step.clone()];
+        assert_eq!(read(2, &(step.line() + &asked.reply_line())), asked);
+
+        // An older yoke reads these lines as the end of a reply.
+        for line in &start[1..] {
+            let line = serde_json::from_str(line).unwrap();
+            asked.add_reply(&line).unwrap();
+            assert_eq!(asked.end, Some(End::Stopped));
+        }
     }
 
     #[test]

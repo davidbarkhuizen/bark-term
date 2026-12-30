@@ -1,6 +1,6 @@
 # The first toolboxes: project, time, external-llm
 
-Proposed on 30 December 2026, for v0.1, and revised on the same day after an independent review. `project` and `time` are built. "Today" means the code at `f73c85c`. How boxes work is in [the specification of toolboxes](spec-llm-toolboxes.md).
+Proposed on 30 December 2026, for v0.1, and revised on the same day after an independent review. All three are built; what [section 7](#7-trying-it) says about models was not tried yet for `external-llm`. "Today" means the code at `f73c85c`. How boxes work is in [the specification of toolboxes](spec-llm-toolboxes.md).
 
 **[V]** was read in the code. **[T]** was tried. **[A]** is assumed.
 
@@ -10,7 +10,7 @@ Proposed on 30 December 2026, for v0.1, and revised on the same day after an ind
 |---|---|---|---|
 | `project` | The four that exist: `list_files`, `read_file`, `search_files`, `edit_file` | `open` | Only to the model |
 | `time` | Six: date, time, both, adding to a date, the time between two moments, day of the week | `offer` | Only to the model |
-| `external-llm` | One: `ask_external_llm`, by [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy) | `off` | **Each question goes to brave.ai** |
+| `external-llm` | One: `query_external_llm`, by [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy) | `off` | **Each question goes to brave.ai** |
 
 `project` and `time` need no other program. `external-llm` is the first tool of yoke that sends something to a third party, so most of the rules here are about it.
 
@@ -112,7 +112,7 @@ So there is one tool that works, and not two. The client in yoke-python-poc cann
 
 ```json
 {"type": "function", "function": {
-  "name": "ask_external_llm",
+  "name": "query_external_llm",
   "description": "Put a question to another language model, online, which can search the web. Use it for facts that may have changed or that you are not sure of. It knows nothing of this dialog or the project, so ask a complete question. Never put code, names, paths or secrets of the user in it. The user sees each question first and may refuse it. Takes about 20 seconds. The answer can be wrong.",
   "parameters": {"type": "object",
     "properties": {"question": {"type": "string", "description": "One complete question, at most 1000 characters"}},
@@ -130,22 +130,25 @@ The rule of the [tools specification](archive/spec-llm-tools.md) is that three t
 So the user is the lock, for every question:
 
 ```
-   ▾ ask_external_llm
+   ▾ query_external_llm
        Which version of ratatui added the Scrollbar widget?
  ──────────────────────────────────────────────────────────────
- Send this question to brave.ai?  [w] Send  [r] Refuse  [Esc] Look first
+ Send this question to brave.ai? "Which version of ratatui added the Scrollbar widget?"
+ [w] Send  [r] Refuse  [Esc] Look first
 ```
+
+The question stands in both places, as its row can be out of sight.
 
 - **A person can read a question, but not machine code.** That is why this is asked each time, while running programs in the sandbox is asked once.
 - **Cleaned first, then shown, then sent.** yoke makes line ends and runs of spaces into one space, and removes control, format, tag and variation characters. What is left is one paragraph, which is shown whole, and exactly that is sent. Making such characters visible, as elsewhere, would not do: they could hide behind a visible letter, and would still be sent [V].
-- **At most 1,000 characters,** so that it fits on the smallest screen. More is `error: at most 1000 characters`.
+- **At most 1,000 characters,** so that it fits on a screen of 24 rows. More is `error: at most 1000 characters`.
 - **Long strings without a space,** of more than 30 characters, are marked in the question, as keys and encoded text look like that.
 - There is no "always", and `tools = "on"` does not change it.
 - Several questions in one step are shown and answered one by one.
 - A key of its own, so that a habit from the other questions does not send it.
 - Refusing gives `error: the user refused to send this question`.
 - The answer is not asked about again, and is not lost if the user refuses to send something else of the same step.
-- **What was sent is kept,** in the dialog and its file, from the moment it goes: also if the user then presses `Esc`, or yoke ends.
+- **What was sent is kept,** in the dialog and its file, from the moment it goes: also if the user then presses `Esc`, or yoke ends. The file gets a line `"from": "asked"` for that, which an older yoke reads as the end of a stopped reply.
 
 **What remains.** A model that was misled can put something secret into harmless words, such as "Is `hunter2-prod` a common name for a host?". Only the user can notice that. So the box is off at first, and is best left off in projects with secrets.
 

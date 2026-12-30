@@ -137,8 +137,21 @@ Tools come in toolboxes. If tools are on or set to `ask`, each box is `off`, on 
 |---|---|---|
 | `project` | List, read and search files, and propose changes | `open`, if a project is |
 | `time` | The date and time, and sums with dates | `offer` |
+| `external-llm` | Ask another model, brave.ai, which can search the web | `off` |
 
 `[toolboxes]` in the settings changes that, in general or for single projects. A dialog keeps the boxes that it began with, and those that the model opened. The top row names the open ones besides `project`. What `time` finds is sent without a question, as nothing of yours is in it.
+
+**`external-llm` sends something to a third party.** So yoke shows you each question whole and asks, also with tools `on`: `w` sends it, `r` refuses, `Esc` lets you look first. Read it before you agree, as a file that the model has read can mislead it into putting something private there. yoke marks long strings without a space, which can be keys. The box is best left off in projects with secrets. While it is open, the top row says `external-llm: brave.ai`. What was sent is kept in the dialog, and the answer goes to the model without another question.
+
+It needs [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy), which you start yourself, on the same machine:
+
+```toml
+[toolboxes]
+external-llm = "offer"
+
+[external-llm]
+address = "http://127.0.0.1:8081"   # this is the default
+```
 
 ### What the model is told
 
@@ -180,7 +193,7 @@ The key for DeepSeek comes from the variable `DEEPSEEK_API_KEY`, or from the fil
 
 `yoke --ask ollama` or `--ask deepseek` asks each line that you type, without the interface. With a folder after it, the model may list, read and search the files there, except those that Git ignores. What it finds is sent to the server without asking.
 
-`--boxes NAME,...` opens [toolboxes](#toolboxes), and `--offer NAME,...` lets the model open them. `--prompt FILE` replaces the system prompt by the text of a file.
+`--boxes NAME,...` opens [toolboxes](#toolboxes), and `--offer NAME,...` lets the model open them. With `external-llm`, yoke asks in the terminal before each question is sent: `w` or `r`, and `Enter`. Without a terminal, it refuses. `--prompt FILE` replaces the system prompt by the text of a file.
 
 ## Settings
 

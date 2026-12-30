@@ -24,6 +24,8 @@ serde_json = "1"
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 signal-hook = "0.4.6"
 toml = "1"
+# Only for a program on this machine, so without TLS. yoke-llm has the same.
+ureq = { version = "3.6.1", default-features = false }
 notify = "9"
 yoke-project = { path = "../yoke-project" }
 unicode-width.workspace = true

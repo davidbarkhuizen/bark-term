@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use yoke_llm::{Call, Tool};
 
-use super::{Failure, Outcome, project_tools, time, tool};
+use super::{Failure, Outcome, external, project_tools, time, tool};
 
 const OPEN: &str = "open_toolbox";
 
@@ -12,10 +12,11 @@ const OPEN: &str = "open_toolbox";
 pub enum Toolbox {
     Project,
     Time,
+    ExternalLlm,
 }
 
 /// In the order in which a model sees them.
-const ALL: [Toolbox; 2] = [Toolbox::Project, Toolbox::Time];
+const ALL: [Toolbox; 3] = [Toolbox::Project, Toolbox::Time, Toolbox::ExternalLlm];
 
 impl Toolbox {
     pub fn named(name: &str) -> Option<Self> {
@@ -26,6 +27,15 @@ impl Toolbox {
         match self {
             Self::Project => "project",
             Self::Time => "time",
+            Self::ExternalLlm => "external-llm",
+        }
+    }
+
+    /// The name, and the third party that gets something, if there is one.
+    pub fn shown(self) -> String {
+        match self {
+            Self::ExternalLlm => format!("{}: {}", self.name(), external::PROVIDER),
+            _ => self.name().to_owned(),
         }
     }
 
@@ -34,6 +44,10 @@ impl Toolbox {
         match self {
             Self::Project => "List, read, search and change the files of the user's project",
             Self::Time => "The current date and time, and sums with dates",
+            Self::ExternalLlm => {
+                "Ask another language model, online. It can search the web itself, and answers in \
+                 its own words"
+            }
         }
     }
 
@@ -41,6 +55,7 @@ impl Toolbox {
         match self {
             Self::Project => project_tools(edits),
             Self::Time => time::tools(),
+            Self::ExternalLlm => external::tools(),
         }
     }
 }
@@ -108,12 +123,9 @@ impl Boxes {
         }
     }
 
-    /// The names of those that are open.
-    pub fn open(&self) -> impl Iterator<Item = &'static str> {
-        let open = ALL
-            .into_iter()
-            .filter(|toolbox| self.state(*toolbox) == State::Open);
-        open.map(Toolbox::name)
+    pub fn open(&self) -> impl Iterator<Item = Toolbox> {
+        ALL.into_iter()
+            .filter(|toolbox| self.state(*toolbox) == State::Open)
     }
 
     /// For the file of a dialog.
