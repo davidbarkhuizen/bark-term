@@ -128,7 +128,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 | EDIT-18 | In a window smaller than 80 by 24, the status bar asks the user to enlarge it, until the next key press; it asks again only after the window has been large enough |
 | EDIT-19 | A right-click in the text opens a menu of actions for the text: Cut, Copy, Paste and Select All, as far as they apply |
 | EDIT-20 | Paste is in that menu if there is text to paste, from the desktop's clipboard or copied in yoke |
-| EDIT-21 | A scroll bar on the right of the text shows which part is visible, unless all of it is; dragging its handle or clicking elsewhere on it scrolls, and leaves the cursor where it is. With soft wrap its size is approximate |
+| EDIT-21 | A scroll bar on the right of the text shows which part is visible, unless all of it is; dragging its handle or clicking elsewhere on it scrolls, and leaves the cursor where it is. A line in the handle makes it visible without colours. With soft wrap its size is approximate |
 | EDIT-22 | A paste has as many line ends as the text that was copied, also with tmux's paste command where yoke can ask that tmux |
 | EDIT-23 | Text that is copied for other programs has Linux line ends (LF) or Windows line ends (CRLF), as the user chooses. Linux is the default. Pasting it in yoke gives the line ends of the file it goes to |
 | EDIT-24 | Copying or cutting when there is nothing to copy says so, and keeps the clipboard |
