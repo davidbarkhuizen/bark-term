@@ -58,6 +58,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | TREE-8 | `a_file_is_dragged_to_a_folder_with_its_tab`, `a_folder_is_moved_with_the_tabs_inside_it`, `drops_that_cannot_be_done_say_why`, `a_drag_that_is_cancelled_does_nothing`, `selecting_text_and_dragging_in_the_tree_stay_apart`, `a_drag_scrolls_a_long_list`, `moving_works_through_links` | 10, 11 |
 | TREE-9 | `the_move_command_asks_for_a_folder`, `moving_works_through_links` | |
 | TREE-10 | `paths_are_copied_from_the_tree`, `commands_in_the_tree_say_what_is_missing` | |
+| TREE-11 | `the_usual_width_of_the_tree_is_as_before`, `the_edge_of_the_tree_can_be_dragged`, `the_tree_keeps_its_width`, `dragging_the_edge_of_the_tree_ends_without_a_release_too`, `the_edge_of_the_tree_leaves_its_neighbours_alone`, `the_mouse_holds_one_edge`, `a_wider_tree_can_hide_the_preview_and_bring_it_back`, `search_results_and_dialogs_fit_beside_a_wide_tree`, `commands_move_the_edge_of_the_tree` | 20 |
 | MD-1, MD-3 | `a_preview_beside_the_source_follows_edits`, `a_preview_in_a_narrow_window_replaces_the_source`, `a_preview_scrolls_with_the_source_and_by_itself`, `a_preview_follows_what_is_typed_at_the_end`, `a_preview_follows_again_after_its_page_was_shorter`, `a_narrow_preview_opens_at_the_place_of_the_text`, `nothing_of_the_text_shows_through_a_preview_in_its_place` | |
 | MD-6 | `the_edge_of_a_preview_can_be_dragged`, `dragging_the_edge_ends_without_a_release_too`, `the_edge_leaves_its_neighbours_alone`, `commands_move_the_edge_of_a_preview`, `a_preview_in_use_keeps_its_place_when_it_gets_wider` | 18 |
 | MD-7 | `a_handle_reaches_both_ends_and_stays_where_it_is_put`, `a_preview_has_a_scroll_bar`, `the_scroll_bar_of_a_preview_can_be_dragged`, `dragging_the_bar_of_a_preview_ends_without_a_release_too`, `the_bars_the_edge_and_a_selection_stay_apart`, `a_new_layout_does_not_let_go_of_the_bar`, `a_prompt_that_opens_by_itself_ends_what_the_mouse_holds`, `a_held_bar_belongs_to_one_document`, `a_handle_that_got_smaller_stays_under_the_mouse`, `taking_the_edge_ends_the_other_holds`, `the_handle_of_a_preview_has_the_colour_of_bars` | 19 |
@@ -152,6 +153,7 @@ Do these in Ptyxis, and again in tmux.
 17. Over SSH, copy from a dialog in a terminal that accepts OSC 52. The text arrives. In Ptyxis nothing is copied, as the README says.
 18. Show the preview of a Markdown file, and drag its left edge. The line gets thicker, and both sides follow. In tmux, release over another pane and move back: the edge stays. Then use `Alt+,` and `Alt+.`.
 19. Show the preview of a long Markdown file, and drag the handle on its right to both ends, with each theme. The text stays. Scroll the text: the preview follows again. In tmux, release over another pane and move back: the page stays.
+20. Open a project, and drag the line on the right of its pane. It gets thicker, and long names appear. Show a preview, and make the pane wide until the preview goes, and narrow until it is back. In tmux, release over another pane and move back: the line stays. Then use `Alt+<` and `Alt+>`.
 
 ### Results on 29 December 2026
 

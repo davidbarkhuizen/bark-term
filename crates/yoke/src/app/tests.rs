@@ -2685,6 +2685,227 @@ impl Run {
     }
 }
 
+impl Run {
+    /// The columns of the tree in a window of some width.
+    fn tree_width(&mut self, window: u16) -> u16 {
+        self.wide(window);
+        self.app.places.tree.width
+    }
+}
+
+#[test]
+fn the_edge_of_the_tree_can_be_dragged() {
+    let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+    run.press("esc");
+    for window in 0..=96 {
+        assert_eq!(run.tree_width(window), window / 3);
+    }
+    assert_eq!(run.tree_width(120), 32);
+    for (from, to, width) in [(31, 49, 50), (49, 0, 10), (9, 119, 100), (99, 39, 40)] {
+        run.mouse_of(120, LEFT, from, 1);
+        assert!(run.wide(120)[1].contains('┃'));
+        run.mouse_of(120, DRAG, to, 30);
+        assert_eq!(run.tree_width(120), width);
+        run.mouse_of(120, UP, to, 30);
+        run.mouse_of(120, DRAG, 25, 2);
+        assert_eq!(run.tree_width(120), width);
+        assert!(!run.wide(120)[1].contains('┃'));
+    }
+    // It only moved the edge.
+    assert_eq!((run.app.focus, run.chosen()), (Focus::Editor, "sub"));
+    assert_eq!(run.tree(), ["sub", "a.txt"]);
+    assert!(!run.drags() && run.app.to_open.is_empty());
+    // Pointing at it shows that it can be moved.
+    run.mouse_of(120, MouseEventKind::Moved, 39, 5);
+    assert!(run.wide(120)[5].contains('┃'));
+    run.mouse_of(120, MouseEventKind::Moved, 40, 5);
+    assert!(!run.wide(120)[5].contains('┃'));
+}
+
+#[test]
+fn the_tree_keeps_its_width() {
+    let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+    run.mouse_of(120, LEFT, 31, 3);
+    run.mouse_of(120, DRAG, 59, 3);
+    run.mouse_of(120, UP, 59, 3);
+    let widths = [70, 29, 30, 120].map(|window| run.tree_width(window));
+    assert_eq!(widths, [50, 9, 10, 60]);
+    run.press("f6");
+    assert_eq!(run.tree_width(120), 0);
+    run.press("f6");
+    assert_eq!(run.tree_width(120), 60);
+    let file = run.path("project/a.txt");
+    run.app.open(file, false);
+    run.until("open", |app| app.documents[0].path.is_some());
+    assert_eq!(run.tree_width(120), 60);
+    run.app.open(run.path("project/sub"), false);
+    run.until("sub", |app| {
+        app.tree.as_ref().is_some_and(|t| t.root.ends_with("sub"))
+    });
+    assert_eq!(run.tree_width(120), 60);
+}
+
+#[test]
+fn dragging_the_edge_of_the_tree_ends_without_a_release_too() {
+    for end in ["moved", "key", "prompt", "narrow", "wheel"] {
+        let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+        run.press("esc");
+        run.mouse_of(120, LEFT, 31, 3);
+        run.mouse_of(120, DRAG, 39, 3);
+        match end {
+            "moved" => run.mouse_of(120, MouseEventKind::Moved, 60, 3),
+            "key" => run.press("right"),
+            "prompt" => {
+                run.app.prompt = Some(Prompt::Choice {
+                    question: String::new(),
+                    options: Vec::new(),
+                });
+                run.app.handle(Message::Input(Input::Resized));
+                run.app.prompt = None;
+            }
+            "narrow" => run.mouse_of(29, DRAG, 15, 3),
+            _ => run.mouse_of(120, MouseEventKind::ScrollDown, 39, 3),
+        }
+        run.mouse_of(120, DRAG, 49, 3);
+        let width = if end == "wheel" { 50 } else { 40 };
+        assert_eq!(run.tree_width(120), width, "{end}");
+    }
+}
+
+#[test]
+fn the_edge_of_the_tree_leaves_its_neighbours_alone() {
+    let text = "some words\n".repeat(20);
+    let mut run = project(&[("a.txt", &text), ("sub/b.txt", "b")]);
+    // A file can be dragged over it, and dropped on it.
+    run.mouse_of(120, LEFT, 5, 2);
+    run.mouse_of(120, DRAG, 31, 1);
+    assert!(run.drags() && !run.wide(120)[1].contains('┃'));
+    run.mouse_of(120, UP, 31, 1);
+    assert_eq!(run.question(), "Move a.txt to sub?");
+    run.press("esc");
+    // If the end of that was missed, the next press can take the edge.
+    run.mouse_of(120, LEFT, 5, 2);
+    run.mouse_of(120, DRAG, 6, 1);
+    run.mouse_of(120, LEFT, 31, 1);
+    run.mouse_of(120, DRAG, 39, 1);
+    run.mouse_of(120, UP, 39, 1);
+    assert_eq!(run.tree_width(120), 40);
+    assert!(run.app.prompt.is_none() && !run.drags());
+    // The menu is still for the row beside it.
+    run.mouse_of(120, RIGHT, 39, 2);
+    assert!(run.menu().contains(&"Rename"));
+    run.press("esc");
+    // A selection goes on across it, and the text begins just after it.
+    run.app.open(run.path("project/a.txt"), false);
+    run.until("open", |app| app.documents[0].path.is_some());
+    run.mouse_of(120, LEFT, 50, 3);
+    run.mouse_of(120, DRAG, 39, 1);
+    run.mouse_of(120, UP, 39, 1);
+    assert_eq!(run.tree_width(120), 40);
+    assert!(!run.app.document().buffer.primary().range().is_empty());
+    run.mouse_of(120, LEFT, 40, 4);
+    assert_eq!(run.app.document().buffer.primary(), Selection::at(33));
+}
+
+#[test]
+fn the_mouse_holds_one_edge() {
+    let mut run = project(&[("a.md", "text"), ("sub/b.txt", "b")]);
+    run.app.open(run.path("project/a.md"), false);
+    run.until("open", |app| app.documents[0].path.is_some());
+    run.wide(132);
+    run.press("f8");
+    assert_eq!((run.tree_width(132), run.edge(132)), (32, Some(50)));
+    // Neither is released.
+    run.mouse_of(132, LEFT, 31, 3);
+    run.mouse_of(132, LEFT, 82, 3);
+    run.mouse_of(132, DRAG, 92, 3);
+    assert_eq!((run.tree_width(132), run.edge(132)), (32, Some(60)));
+    run.mouse_of(132, LEFT, 31, 3);
+    run.mouse_of(132, DRAG, 21, 3);
+    // The preview keeps its share.
+    assert_eq!((run.tree_width(132), run.edge(132)), (22, Some(66)));
+}
+
+#[test]
+fn a_wider_tree_can_hide_the_preview_and_bring_it_back() {
+    let mut run = project(&[("a.md", "# Title"), ("sub/b.txt", "b")]);
+    run.app.open(run.path("project/a.md"), false);
+    run.until("open", |app| app.documents[0].path.is_some());
+    run.wide(120);
+    run.press("f8");
+    run.mouse_of(120, LEFT, 31, 3);
+    for focus in [Focus::Editor, Focus::Preview] {
+        run.app.focus = focus;
+        run.mouse_of(120, DRAG, 39, 3);
+        assert_eq!(run.edge(120), Some(40));
+        run.mouse_of(120, DRAG, 40, 3);
+        assert_eq!(run.edge(120), None);
+        let source = run.wide(120)[1].contains("# Title");
+        assert_eq!(source, focus == Focus::Editor);
+        run.mouse_of(120, DRAG, 39, 3);
+        assert_eq!((run.edge(120), run.app.focus), (Some(40), focus));
+    }
+    // A narrow tree makes room for it in a window of 100.
+    assert_eq!(run.edge(100), None);
+    run.mouse_of(100, DRAG, 19, 3);
+    assert_eq!(run.edge(100), Some(40));
+}
+
+#[test]
+fn search_results_and_dialogs_fit_beside_a_wide_tree() {
+    let mut run = project(&[("a.txt", "word"), ("sub/b.txt", "word")]);
+    run.press("alt+f");
+    run.typed("word");
+    run.press("enter");
+    run.searched();
+    run.mouse_of(120, LEFT, 31, 3);
+    run.mouse_of(120, DRAG, 99, 3);
+    run.mouse_of(120, UP, 99, 3);
+    let results = run.app.places.results;
+    assert_eq!((run.tree_width(120), results.width > 0), (100, true));
+    assert_eq!(run.app.places.results.x, 100);
+    run.app.run_command(Command::CloseResults);
+    run.press("f4");
+    run.press("alt+<");
+    assert_eq!(run.tree_width(120), 96);
+    assert_eq!(run.app.places.preview.unwrap().x, 96);
+}
+
+#[test]
+fn commands_move_the_edge_of_the_tree() {
+    let mut run = start(&[], &[]);
+    run.press("alt+>");
+    assert_eq!(run.app.notice, "no project: open a folder with Open File");
+    let mut run = project(&[("a.txt", "a")]);
+    assert_eq!(run.tree_width(120), 32);
+    run.press("alt+>");
+    assert_eq!(run.tree_width(120), 36);
+    run.press("esc");
+    run.press("alt+<");
+    run.press("alt+<");
+    assert_eq!(run.tree_width(120), 28);
+    for (key, width) in [("alt+<", 10), ("alt+>", 100)] {
+        for _ in 0..30 {
+            run.press(key);
+        }
+        assert_eq!(run.tree_width(120), width);
+    }
+    run.app.run_command(Command::UsualTree);
+    assert_eq!(run.tree_width(120), 32);
+    run.press("f6");
+    run.wide(120);
+    run.press("alt+>");
+    assert_eq!(run.app.notice, "the project tree is hidden");
+    // Keys can arrive together, without a drawing between them.
+    run.press("f6");
+    run.press("alt+>");
+    assert_eq!(run.app.notice, "");
+    assert_eq!(run.tree_width(120), 36);
+    run.wide(29);
+    run.press("alt+>");
+    assert!(run.app.notice.contains("too narrow"));
+}
+
 #[test]
 fn a_file_is_dragged_to_a_folder_with_its_tab() {
     let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);

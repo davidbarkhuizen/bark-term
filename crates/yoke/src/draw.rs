@@ -12,15 +12,12 @@ use yoke_project::LineMatch;
 use yoke_project::tree::Kind;
 use yoke_tui::ratatui::style::Modifier;
 
-use crate::app::{Dialog, Edge, Focus, Page, Results, Row, Tree};
+use crate::app::{Dialog, Edges, Focus, Page, Results, Row, Side, Tree, tree_moves};
 use crate::document::Document;
 use crate::prompt::{FindBar, Menu, Prompt};
 
 /// Rows of a list above the bottom line.
 const LIST: u16 = 12;
-
-/// The widest that the tree gets.
-const TREE: u16 = 32;
 
 /// Everything the screen shows.
 pub struct Scene<'a> {
@@ -39,7 +36,7 @@ pub struct Scene<'a> {
     pub focus: Focus,
     pub tree: Option<&'a mut Tree>,
     pub results: Option<&'a mut Results>,
-    pub edge: &'a Edge,
+    pub edges: &'a Edges,
 }
 
 /// Where things are, for the mouse.
@@ -48,6 +45,10 @@ pub struct Places {
     pub tab_row: u16,
     pub tabs: Vec<(Range<u16>, usize)>,
     pub tree: Rect,
+    /// The last column of the tree, if that can be moved.
+    pub tree_edge: Option<Rect>,
+    /// The columns of the window.
+    pub window: u16,
     /// The text and its preview together.
     pub text: Rect,
     pub preview: Option<Rect>,
@@ -90,15 +91,29 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
     let screen = frame.buffer_mut();
     let mut places = Places {
         tab_row: area.y,
+        window: area.width,
         tabs: draw_tabs(screen, line(area.y), scene.documents, scene.current, theme),
         ..Places::default()
     };
     if let Some(tree) = scene.tree {
-        let width = TREE.min(text.width / 3);
+        let width = scene.edges.tree_width(area.width);
         places.tree = Rect { width, ..text };
+        // In a very narrow window, the tree has no columns.
+        places.tree_edge = tree_moves(area.width).then(|| Rect {
+            x: places.tree.right() - 1,
+            width: 1,
+            ..places.tree
+        });
         text.x += width;
         text.width -= width;
         draw_tree(screen, places.tree, tree, scene.focus == Focus::Tree, theme);
+        if let Some(edge) = places.tree_edge
+            && scene.edges.stands_out(Side::Tree)
+        {
+            for y in edge.top()..edge.bottom() {
+                screen.set_string(edge.x, y, "┃", theme.text);
+            }
+        }
     }
     if let Some(results) = scene.results {
         let height = text.height * 2 / 5;
@@ -138,7 +153,7 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         }
         (Some(message), Some(messages))
     } else if document.preview.is_some() {
-        scene.edge.split(text, focused)
+        scene.edges.split(text, focused)
     } else {
         (Some(text), None)
     };
@@ -174,7 +189,7 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         }
         if let Some(mut area) = beside {
             if source.is_some() {
-                let stands_out = scene.edge.stands_out();
+                let stands_out = scene.edges.stands_out(Side::Preview);
                 let line = if stands_out { "┃ " } else { "│ " };
                 let bright = focused || stands_out;
                 let style = if bright { theme.text } else { theme.dim };
