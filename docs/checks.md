@@ -96,7 +96,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | TOOL-5 | `steps_are_shown_folded_and_sent_again`, `calls_have_short_labels` | Tab 9 |
 | TOOL-6 | `a_question_with_tools_can_be_stopped_anywhere` | |
 | TOOL-7 | `a_call_that_makes_no_sense_is_explained`, `long_results_are_cut_and_say_how_to_go_on` | |
-| TOOL-8 | `a_question_ends_after_a_number_of_steps`, `results_that_do_not_fit_are_not_sent`, `results_must_leave_room_in_the_context` | |
+| TOOL-8 | `a_question_ends_after_a_number_of_steps`, `results_that_do_not_fit_are_not_sent`, `results_must_leave_room_in_the_context`, `the_model_is_told_the_real_limits` | |
 | TOOL-9 | `calls_arrive_whole_or_in_pieces`, `tools_and_results_are_sent_as_each_server_wants_them` | Tab 11 |
 | TOOL-10 | `steps_come_back_as_they_were_sent`, `steps_are_shown_folded_and_sent_again` | Tab 12 |
 | TOOL-11 | `a_change_is_worked_out_but_not_made`, `a_change_that_does_not_fit_is_explained`, `edits_are_only_offered_if_they_are_allowed`, `edits_are_allowed_for_a_dialog`, `stopping_edits_counts_before_the_question_about_them`, `a_model_can_read_a_project` | Tab 14 |

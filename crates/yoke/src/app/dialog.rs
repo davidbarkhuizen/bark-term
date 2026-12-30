@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use yoke_core::{Buffer, Motion, Rope, Selection};
 use yoke_llm::{Call, Details, Kind, Model, models};
-use yoke_llm::{Ending, Event, Message, Phase, Usage};
+use yoke_llm::{Ending, Event, Message, Usage};
 use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, start_dialog};
 
@@ -35,7 +35,7 @@ const TITLE: usize = 30;
 const LISTED: usize = 50;
 
 /// The most to attach at once, in bytes.
-const LARGEST: usize = 256 << 10;
+const LARGEST: usize = 256_000;
 
 /// The fewest rows of the message box.
 const BOX: u16 = 3;
@@ -130,8 +130,8 @@ impl Dialog {
             header += &format!("  {} {minutes}:{seconds:02}", running.what);
         } else if let Some(usage) = self.usage() {
             header += &match self.context() {
-                Some(size) => format!("  {} of {}", tokens(used(usage)), tokens(size)),
-                None => format!("  {} tokens", tokens(used(usage))),
+                Some(size) => format!("  {} of {}", tokens(tools::used(usage)), tokens(size)),
+                None => format!("  {} tokens", tokens(tools::used(usage))),
             };
             if self.is_nearly_full() {
                 header += " (nearly full)";
@@ -158,10 +158,9 @@ impl Dialog {
         self.details.as_ref()?.context
     }
 
-    /// Ollama drops the oldest messages without a word when it is full.
     fn is_nearly_full(&self) -> bool {
         let sizes = self.usage().zip(self.context());
-        sizes.is_some_and(|(usage, size)| used(usage) >= size / 5 * 4)
+        sizes.is_some_and(|(usage, size)| tools::used(usage) >= tools::room(size))
     }
 
     /// When the time in the header changes.
@@ -293,7 +292,7 @@ impl Dialog {
                     if !opened {
                         inside.extend(dim(&outcome.result));
                     }
-                    fold(&mut parts, row(outcome), opened, inside);
+                    fold(&mut parts, row(call, outcome), opened, inside);
                 }
             }
             let arriving = exchange.end.is_none();
@@ -383,9 +382,7 @@ impl Dialog {
             return false;
         };
         let doing = match event {
-            Event::Waiting(Phase::Sent) => "waiting",
-            Event::Waiting(Phase::LoadingModel) => "loading the model",
-            Event::Waiting(Phase::ReadingMessages) => "reading the messages",
+            Event::Waiting(phase) => llm::phase_text(phase),
             Event::Thinking(text) => {
                 exchange.thinking += &text;
                 "thinking"
@@ -445,11 +442,8 @@ fn step_messages(step: &Step) -> impl Iterator<Item = Message> {
         thinking: step.thinking.clone(),
         calls: calls.collect(),
     };
-    let results = step.calls.iter().map(|(call, outcome)| Message::Result {
-        id: call.id.clone(),
-        name: call.name.clone(),
-        text: outcome.result.clone(),
-    });
+    let results = step.calls.iter();
+    let results = results.map(|(call, outcome)| outcome.message(call));
     [model].into_iter().chain(results)
 }
 
@@ -479,16 +473,16 @@ fn change(call: &Call, outcome: &Outcome) -> Vec<Part> {
             .chain(lines)
             .collect();
     }
-    let asked = Some(call).filter(|call| call.name == "edit_file");
+    let asked = Some(call).filter(|call| tools::is_edit(call));
     let (old, new) = asked.and_then(tools::asked).unwrap_or_default();
     let line = |show, mark| move |line: &String| part(show, &format!("{mark} {}", visible(line)));
     let old = old.iter().map(line(Show::Removed, '-'));
     old.chain(new.iter().map(line(Show::Added, '+'))).collect()
 }
 
-fn row(outcome: &Outcome) -> String {
+fn row(call: &Call, outcome: &Outcome) -> String {
     let label = printable(&outcome.label);
-    if !outcome.failed && outcome.label.starts_with("edit_file ") {
+    if !outcome.failed && tools::is_edit(call) {
         return label;
     }
     if !outcome.failed {
@@ -509,10 +503,6 @@ fn size(bytes: u64) -> String {
         0..1_000_000 => format!("{} KB", bytes.div_ceil(1_000)),
         _ => format!("{:.1} MB", bytes as f64 / 1e6),
     }
-}
-
-fn used(usage: Usage) -> u64 {
-    usage.read + usage.written
 }
 
 /// A number of tokens, in few characters.
@@ -966,7 +956,10 @@ impl App {
         let attached = self.attachments(file);
         let size: usize = attached.iter().map(|a| a.text.len()).sum();
         if size == 0 || size > LARGEST {
-            let why = if size == 0 { "empty" } else { "over 256 KB" };
+            let why = match size {
+                0 => "empty".into(),
+                _ => format!("over {}", self::size(LARGEST as u64)),
+            };
             let name = self.documents[file].name();
             self.notice = format!("not attached: {name} is {why}");
             return;
