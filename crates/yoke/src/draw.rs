@@ -9,9 +9,9 @@ use yoke_tui::ratatui::style::Style;
 use yoke_tui::ratatui::widgets::{Block, Clear, Widget};
 use yoke_tui::{Theme, folded, printable};
 
-use yoke_project::LineMatch;
-use yoke_project::tree::Kind;
 use yoke_tui::ratatui::style::Modifier;
+use yoke_workspace::LineMatch;
+use yoke_workspace::tree::Kind;
 
 use crate::app::{Dialog, Edges, Focus, Page, Results, Row, Side, Tree, tree_moves};
 use crate::document::Document;
@@ -27,7 +27,7 @@ pub struct Scene<'a> {
     pub prompt: Option<&'a mut Prompt>,
     pub notice: &'a str,
     /// One is open in the tree, even if that is hidden.
-    pub project: Option<&'a Path>,
+    pub workspace: Option<&'a Path>,
     /// Comes first in the status bar while there is no notice, or is empty.
     pub request: &'a str,
     pub theme: &'a Theme,
@@ -144,7 +144,7 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         let rows = (document.view).rows_needed(&document.buffer, text.width, limit);
         let [header, messages, line, message] = Dialog::places(text, rows);
         if !header.is_empty() {
-            fill(screen, header, &dialog.header(scene.project), theme.bar);
+            fill(screen, header, &dialog.header(scene.workspace), theme.bar);
         }
         let style = if focused { theme.text } else { theme.dim };
         if !line.is_empty() {

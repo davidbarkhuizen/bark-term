@@ -501,15 +501,15 @@ fn alt_and_a_letter_never_silences_the_keyboard() {
 #[test]
 fn deleting_in_the_tree_uses_the_trash() {
     let folder = folder(&[]);
-    fs::create_dir(folder.path().join("project")).unwrap();
-    fs::write(folder.path().join("project/a.txt"), "text").unwrap();
-    let mut editor = Editor::start(folder.path(), &["project"]);
+    fs::create_dir(folder.path().join("workspace")).unwrap();
+    fs::write(folder.path().join("workspace/a.txt"), "text").unwrap();
+    let mut editor = Editor::start(folder.path(), &["workspace"]);
     editor.shows("a.txt");
     editor.send(b"\x1b[3~");
     editor.shows("to the trash?");
     editor.send(b"m");
     editor.shows("deleted");
-    assert!(!folder.path().join("project/a.txt").exists());
+    assert!(!folder.path().join("workspace/a.txt").exists());
     let trashed = folder.path().join(".local/share/Trash/files/a.txt");
     assert_eq!(fs::read_to_string(trashed).unwrap(), "text");
 }

@@ -103,7 +103,7 @@ fn start_in(
     folder: &Path,
     address: &str,
     proxy: &str,
-    project: Option<&Path>,
+    workspace: Option<&Path>,
     options: &[&str],
 ) -> Child {
     let settings = folder.join("yoke");
@@ -112,7 +112,7 @@ fn start_in(
     fs::write(settings.join("llm.toml"), text).unwrap();
     Command::new(env!("CARGO_BIN_EXE_yoke"))
         .args(["--ask", "ollama"])
-        .args(project)
+        .args(workspace)
         .args(options)
         .env("XDG_CONFIG_HOME", folder)
         .env("ALL_PROXY", proxy)
@@ -184,14 +184,14 @@ fn an_interrupt_stops_the_reply_and_not_the_dialog() {
 }
 
 #[test]
-fn a_model_can_read_a_project() {
+fn a_model_can_read_a_workspace() {
     let folder = tempfile::tempdir().unwrap();
-    let project = folder.path().join("project");
-    fs::create_dir(&project).unwrap();
-    fs::write(project.join("a.txt"), "from the file\n").unwrap();
+    let workspace = folder.path().join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    fs::write(workspace.join("a.txt"), "from the file\n").unwrap();
     let ask_with = |questions: &str, options: &[&str]| {
         let (address, sent) = ollama();
-        let mut child = start_in(folder.path(), &address, "", Some(&project), options);
+        let mut child = start_in(folder.path(), &address, "", Some(&workspace), options);
         let mut input = child.stdin.take().unwrap();
         input.write_all(questions.as_bytes()).unwrap();
         drop(input);
@@ -259,7 +259,7 @@ fn a_model_can_read_a_project() {
     let (_, _, sent) = ask_with("hello\n", &["--prompt", own.to_str().unwrap()]);
     assert_eq!(system(&sent[0]), "be kind");
 
-    let kept = fs::read_to_string(project.join("a.txt")).unwrap();
+    let kept = fs::read_to_string(workspace.join("a.txt")).unwrap();
     assert_eq!(kept, "from the file\n");
 }
 

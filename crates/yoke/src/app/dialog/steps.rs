@@ -10,7 +10,7 @@ use std::time::Instant;
 use yoke_llm::{Call, Stop, Usage, ask};
 
 use super::{App, AppMessage, Dialog, ONLY_IN_DIALOG, Update, like_a_key, size};
-use crate::app::project::count;
+use crate::app::workspace::count;
 use crate::dialogs::{End, Exchange, Step};
 use crate::disk::Id;
 use crate::llm::{Start, Tools};
@@ -170,17 +170,17 @@ impl Dialog {
 
     /// The toolboxes for the next question. The first one decides, and the
     /// model may have opened more since.
-    pub(super) fn boxes(&self, project: Option<&Path>) -> Boxes {
+    pub(super) fn boxes(&self, workspace: Option<&Path>) -> Boxes {
         let set = match &self.start {
-            Some(Ok(start)) => start.toolboxes.boxes(project),
+            Some(Ok(start)) => start.toolboxes.boxes(workspace),
             _ => Boxes::NONE,
         };
         let mut boxes = self.exchanges.last().map_or(set, Exchange::boxes_now);
-        // A project can be opened or closed in the middle.
-        if project.is_none() {
-            boxes.set(Toolbox::Project, State::Off);
-        } else if boxes.state(Toolbox::Project) == State::Off {
-            boxes.set(Toolbox::Project, set.state(Toolbox::Project));
+        // A workspace can be opened or closed in the middle.
+        if workspace.is_none() {
+            boxes.set(Toolbox::Workspace, State::Off);
+        } else if boxes.state(Toolbox::Workspace) == State::Off {
+            boxes.set(Toolbox::Workspace, set.state(Toolbox::Workspace));
         }
         boxes
     }
@@ -195,7 +195,7 @@ impl Dialog {
     }
 
     /// What the header says about tools, or nothing if they are off.
-    pub(super) fn tools_shown(&self, project: Option<&Path>) -> String {
+    pub(super) fn tools_shown(&self, workspace: Option<&Path>) -> String {
         let wanted = match &self.start {
             Some(Ok(start)) => start.tools,
             _ => Tools::Off,
@@ -205,17 +205,17 @@ impl Dialog {
         } else if self.details.as_ref().and_then(|d| d.tools) == Some(false) {
             "no tools".into()
         } else {
-            let boxes = self.boxes(project);
+            let boxes = self.boxes(workspace);
             let mut shown = format!("tools: {}", wanted.name());
-            if project.is_none() {
-                shown += ", but no project";
-            } else if boxes.state(Toolbox::Project) == State::Off {
+            if workspace.is_none() {
+                shown += ", but no workspace";
+            } else if boxes.state(Toolbox::Workspace) == State::Off {
                 shown += ", but no files";
             } else if matches!(&self.start, Some(Ok(start)) if start.edits) {
                 shown += ", edits";
             }
-            // The one for the project is what everybody expects.
-            for toolbox in boxes.open().filter(|t| *t != Toolbox::Project) {
+            // The one for the workspace is what everybody expects.
+            for toolbox in boxes.open().filter(|t| *t != Toolbox::Workspace) {
                 shown += &format!(", {}", toolbox.shown());
             }
             shown
@@ -286,7 +286,7 @@ impl App {
 
     /// The model wants tools to be run.
     pub(super) fn run_tools(&mut self, id: Id) {
-        let project = self.project_for_edits();
+        let workspace = self.workspace_for_edits();
         let sender = self.sender.clone();
         let Some(dialog) = self.dialog(id) else {
             return;
@@ -331,7 +331,7 @@ impl App {
         running.does(Doing::Working { _cancel }, what);
         thread::spawn(move || {
             let mut allowed = Allowed { boxes, edits };
-            let outcomes = tools::run(project().as_ref(), &mut allowed, &calls, &cancel);
+            let outcomes = tools::run(workspace().as_ref(), &mut allowed, &calls, &cancel);
             let update = Update::Results(number, outcomes);
             let _ = sender.send(AppMessage::Dialog(id, update));
         });
@@ -680,14 +680,14 @@ impl App {
     }
 
     pub(in crate::app) fn use_tools(&mut self, tools: Tools) {
-        let project = self.tree.as_ref().map(|tree| tree.root.clone());
+        let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
         let id = self.document().id;
         let Some(dialog) = self.dialog(id) else {
             return;
         };
-        if tools != Tools::Off && dialog.boxes(project.as_deref()) == Boxes::NONE {
-            self.notice = if project.is_none() {
-                "open a project first"
+        if tools != Tools::Off && dialog.boxes(workspace.as_deref()) == Boxes::NONE {
+            self.notice = if workspace.is_none() {
+                "open a workspace first"
             } else {
                 "all toolboxes are off: see Open LLM Settings"
             }

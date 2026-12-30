@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
-use yoke_project::tree::Kind;
-use yoke_project::{Copy, Fingerprint};
 use yoke_tui::Field;
+use yoke_workspace::tree::Kind;
+use yoke_workspace::{Copy, Fingerprint};
 
 use crate::command::{COMMANDS, Command, Keymap, Movement};
 use crate::disk::Id;
@@ -24,8 +24,8 @@ pub enum Action {
     Restore(Option<Id>, Copy),
     DeleteCopy(Copy),
     /// Carry out the replacements in the results panel.
-    ReplaceInProject,
-    /// Run a command of the project tree on this item, whichever is chosen.
+    ReplaceInWorkspace,
+    /// Run a command of the workspace tree on this item, whichever is chosen.
     Tree(Command, PathBuf, Kind),
     /// Move the first path into the folder that is the second.
     Move(PathBuf, PathBuf),
@@ -99,7 +99,7 @@ pub struct FindBar {
     pub replacement: Option<Field>,
     /// The replacement is being typed, not the pattern.
     pub second: bool,
-    pub in_project: bool,
+    pub in_workspace: bool,
     /// Where to look from while typing.
     pub origin: usize,
 }

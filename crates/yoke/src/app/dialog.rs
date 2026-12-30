@@ -20,7 +20,7 @@ use yoke_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, start_d
 use self::edits::{Files, is_open};
 use self::steps::Running;
 use super::preview::Page;
-use super::project::count;
+use super::workspace::count;
 use super::{App, Focus, Message as AppMessage, Wait, age, shown};
 use crate::dialogs::{Attachment, Done, End, Entry, Exchange, Job, Step};
 use crate::disk::Id;
@@ -103,8 +103,8 @@ impl Dialog {
         &self.title
     }
 
-    /// One row above the messages, safe to show. `project` is the open one.
-    pub fn header(&self, project: Option<&Path>) -> String {
+    /// One row above the messages, safe to show. `workspace` is the open one.
+    pub fn header(&self, workspace: Option<&Path>) -> String {
         let start = match &self.start {
             None => return " reading llm.toml".into(),
             Some(Err(error)) => return format!(" {}", printable(error)),
@@ -116,7 +116,7 @@ impl Dialog {
             None => "remote?",
         };
         // Together they say what may leave the machine.
-        let tools = self.tools_shown(project);
+        let tools = self.tools_shown(workspace);
         let marks = [remote, &tools].into_iter().filter(|mark| !mark.is_empty());
         let marks = marks.collect::<Vec<_>>().join(", ");
         let marks = if marks.is_empty() {
@@ -261,11 +261,11 @@ impl Dialog {
 
     /// The system prompt for the next question. It stays as it was, except for
     /// the name of the model.
-    fn system(&self, start: &Start, project: Option<&Path>) -> String {
+    fn system(&self, start: &Start, workspace: Option<&Path>) -> String {
         match self.system_sent() {
             Some((sent, model)) => system::renamed(sent, model, &start.model),
             None if self.exchanges.is_empty() => {
-                system::prompt(&start.model, &start.instructions.text(project))
+                system::prompt(&start.model, &start.instructions.text(workspace))
             }
             // From before there was one.
             None => String::new(),
@@ -614,7 +614,7 @@ impl App {
                     model: e.model.clone(),
                     think: e.think.clone(),
                     // The user agreed to more in another session, and perhaps
-                    // for another project.
+                    // for another workspace.
                     tools: match e.tools {
                         Tools::On => Tools::Ask,
                         tools => tools,
@@ -911,7 +911,7 @@ impl App {
     }
 
     pub(super) fn send_message(&mut self) {
-        let project = self.tree.as_ref().map(|tree| tree.root.clone());
+        let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
         let document = self.document();
         let id = document.id;
         let Some(dialog) = &mut document.dialog else {
@@ -951,13 +951,13 @@ impl App {
                 return;
             }
         };
-        let boxes = dialog.boxes(project.as_deref());
+        let boxes = dialog.boxes(workspace.as_deref());
         let tools = dialog.tools(boxes);
         let same = dialog.exchanges.last().map(|e| &e.model) == Some(&start.model);
         let system = if same {
             String::new()
         } else {
-            dialog.system(&start, project.as_deref())
+            dialog.system(&start, workspace.as_deref())
         };
         let begins = !dialog.exchanges.iter().any(|e| e.tools != Tools::Off);
         if dialog.exchanges.is_empty() {
@@ -1035,9 +1035,9 @@ impl App {
 
     fn attachments(&self, index: usize) -> Vec<Attachment> {
         let document = &self.documents[index];
-        // Where it is outside the project is nobody's business.
+        // Where it is outside the workspace is nobody's business.
         let name = match &document.path {
-            Some(path) => match path.strip_prefix(self.project_folder()) {
+            Some(path) => match path.strip_prefix(self.workspace_folder()) {
                 Ok(path) => path.to_string_lossy().into_owned(),
                 Err(_) => document.name(),
             },
@@ -1079,9 +1079,9 @@ impl App {
     /// What the model is told before the dialog, or will be told.
     pub(super) fn system_prompt(&mut self) -> Option<String> {
         let start = self.llm_start()?;
-        let project = self.tree.as_ref().map(|tree| tree.root.clone());
+        let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
         let dialog = self.document().dialog.as_ref()?;
-        let system = dialog.system(&start, project.as_deref());
+        let system = dialog.system(&start, workspace.as_deref());
         if system.is_empty() {
             self.notice = "this dialog is from before there was a system prompt".into();
             return None;
@@ -1111,12 +1111,16 @@ impl App {
     }
 
     fn add_to_file(&self, id: Id, line: String) {
-        let project = self.project_folder();
-        self.keep_dialogs(Job::Add { id, project, line });
+        let workspace = self.workspace_folder();
+        self.keep_dialogs(Job::Add {
+            id,
+            workspace,
+            line,
+        });
     }
 
-    /// The folder in the project tree, or else the one yoke started in.
-    fn project_folder(&self) -> PathBuf {
+    /// The folder in the workspace tree, or else the one yoke started in.
+    fn workspace_folder(&self) -> PathBuf {
         let root = self.tree.as_ref().map(|tree| tree.root.clone());
         root.or_else(|| env::current_dir().ok()).unwrap_or_default()
     }
@@ -1192,7 +1196,7 @@ impl App {
             }
             Done::Counted { files, bytes } => {
                 let size = size(bytes);
-                let which = "of all projects, for good";
+                let which = "of all workspaces, for good";
                 self.prompt = Some(Prompt::Choice {
                     question: format!("Delete {} ({size}) {which}?", dialogs(files)),
                     options: vec![('d', "Delete", Action::ClearDialogs)],
@@ -1206,15 +1210,15 @@ impl App {
             self.notice = "there are no dialogs yet".into();
             return;
         }
-        let project = self.project_folder();
+        let workspace = self.workspace_folder();
         // Otherwise they stay in order.
-        entries.sort_by_key(|entry| entry.project != project);
+        entries.sort_by_key(|entry| entry.workspace != workspace);
         let item = |entry: Entry| Item {
             title: first_words(&entry.question, LISTED),
-            note: if entry.project == project {
+            note: if entry.workspace == workspace {
                 age(entry.used)
             } else {
-                format!("{}, {}", shown(&entry.project), age(entry.used))
+                format!("{}, {}", shown(&entry.workspace), age(entry.used))
             },
             action: Action::OpenDialog(entry.file),
         };

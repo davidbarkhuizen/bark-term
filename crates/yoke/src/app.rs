@@ -6,9 +6,9 @@ mod find;
 mod menu;
 mod messages;
 mod preview;
-mod project;
 mod settings;
 mod tree;
+mod workspace;
 
 use std::collections::{HashSet, VecDeque};
 use std::env;
@@ -19,9 +19,6 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
 use yoke_core::{Format, Motion, NextMatch, Rope, Selection, with_line_ends};
-use yoke_project::{
-    Contents, Copy, Fingerprint, LoadError, Loaded, SaveError, SearchEvent, Store, absolute_var,
-};
 use yoke_syntax::Highlights;
 use yoke_tui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -31,6 +28,9 @@ use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{
     Clipboard, ClipboardReply, Event, Field, Input, LineEnds, Session, Sheet, Theme, copyable,
     printable, send_to_terminal,
+};
+use yoke_workspace::{
+    Contents, Copy, Fingerprint, LoadError, Loaded, SaveError, SearchEvent, Store, absolute_var,
 };
 
 use crate::command::{Command, Key, Keymap, Movement, page};
@@ -45,9 +45,9 @@ pub use dialog::Dialog;
 pub use edges::{Edges, Side, tree_moves};
 use find::{Edits, Find, Key as FindKey};
 pub use preview::{Page, Preview};
-pub use project::{Results, Row};
 use settings::ConfigFile;
 pub use tree::Tree;
+pub use workspace::{Results, Row};
 
 /// How long to wait for the desktop's clipboard.
 const PASTE_WAIT: Duration = Duration::from_secs(1);
@@ -207,7 +207,7 @@ pub struct App {
     find: Find,
     pub results: Option<Results>,
     pub tree: Option<Tree>,
-    destination: Option<project::Destination>,
+    destination: Option<workspace::Destination>,
     dragging: bool,
     /// The mouse selects in the messages of a dialog.
     selecting: bool,
@@ -392,7 +392,7 @@ impl App {
         let summary = self.find_summary();
         let drag = self.tree.as_ref().and_then(Tree::drag_status);
         let notice = drag.unwrap_or(&self.notice).to_owned();
-        let project = self.tree.as_ref().map(|tree| tree.root.clone());
+        let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
         self.places = draw(
             frame,
             Scene {
@@ -406,7 +406,7 @@ impl App {
                 current: self.current,
                 prompt: self.prompt.as_mut(),
                 notice: &notice,
-                project: project.as_deref(),
+                workspace: workspace.as_deref(),
                 request: &request,
                 theme: &self.theme,
             },
@@ -694,12 +694,12 @@ impl App {
                 self.notice = format!("no browser here for {}", printable(&address));
             }
             Message::Search(number, event) => self.search_event(number, event),
-            Message::Edits(edits) if edits.project.is_some() => self.project_edits(edits),
+            Message::Edits(edits) if edits.workspace.is_some() => self.workspace_edits(edits),
             Message::Edits(edits) => {
                 self.notice = match self.apply_edits(edits) {
                     Ok(0) => "nothing to replace".into(),
                     Ok(number) => {
-                        let what = project::count(number, "match", "matches");
+                        let what = workspace::count(number, "match", "matches");
                         format!("replaced {what}")
                     }
                     Err(why) => format!("nothing replaced: {why}"),
@@ -784,7 +784,7 @@ impl App {
                 if !self.copies.is_empty() && self.notice.is_empty() {
                     self.notice = format!(
                         "{} with unsaved text: use {} in the palette ({})",
-                        project::count(self.copies.len(), "recovery copy", "recovery copies"),
+                        workspace::count(self.copies.len(), "recovery copy", "recovery copies"),
                         Command::Recover.title(),
                         self.keys.keys(Command::Palette)
                     );
@@ -1816,8 +1816,8 @@ impl App {
             Command::Open => {
                 let path = self.document().path.clone();
                 let folder = path.as_deref().and_then(Path::parent).map(Path::to_owned);
-                let project = || self.tree.as_ref().map(|tree| tree.root.clone());
-                let folder = folder.or_else(project);
+                let workspace = || self.tree.as_ref().map(|tree| tree.root.clone());
+                let folder = folder.or_else(workspace);
                 let folder = folder
                     .or_else(|| env::current_dir().ok())
                     .unwrap_or_default();
@@ -1870,8 +1870,8 @@ impl App {
             Command::Recover => self.list_copies(),
             Command::Find => self.open_find(false, false),
             Command::Replace => self.open_find(true, false),
-            Command::FindInProject => self.open_find(false, true),
-            Command::ReplaceInProject => self.open_find(true, true),
+            Command::FindInWorkspace => self.open_find(false, true),
+            Command::ReplaceInWorkspace => self.open_find(true, true),
             Command::FindNext => self.find_next(false),
             Command::FindPrevious => self.find_next(true),
             Command::ReplaceAll => self.replace_all_in_document(),
@@ -2145,7 +2145,7 @@ impl App {
             }
             (KeyCode::Tab, Prompt::Move(_, path)) => {
                 let typed = path.field.text();
-                let path = self.in_project(&typed);
+                let path = self.in_workspace(&typed);
                 self.send(Job::Complete {
                     typed,
                     path,
@@ -2161,9 +2161,9 @@ impl App {
             _ => {}
         }
         if let (Prompt::Find(bar), Some(command)) = (&*prompt, command) {
-            let in_project = bar.in_project;
+            let in_workspace = bar.in_workspace;
             match command {
-                Command::FindNext | Command::FindPrevious if !in_project => {
+                Command::FindNext | Command::FindPrevious if !in_workspace => {
                     self.find_next(command == Command::FindPrevious);
                     return;
                 }
@@ -2176,8 +2176,8 @@ impl App {
                 }
                 Command::Find
                 | Command::Replace
-                | Command::FindInProject
-                | Command::ReplaceInProject => {
+                | Command::FindInWorkspace
+                | Command::ReplaceInWorkspace => {
                     self.prompt = None;
                     self.run_command(command);
                     return;
@@ -2363,7 +2363,7 @@ impl App {
                 self.send(Job::Claim { id, copy });
                 self.wait = Some(Wait::Restore);
             }
-            Action::ReplaceInProject => self.replace_in_project(),
+            Action::ReplaceInWorkspace => self.replace_in_workspace(),
             Action::Tree(command, path, kind) => self.act_on_clicked(command, path, kind),
             Action::Move(from, folder) => self.move_into(&from, &folder),
             Action::Trash(path) => self.send(Job::Tree(disk::TreeJob::Trash(path))),

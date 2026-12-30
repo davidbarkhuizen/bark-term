@@ -26,8 +26,8 @@ use app::{App, Message, Setup};
 use config::Files;
 use tools::{Allowed, State, Toolbox};
 use yoke_core::{Query, find_all};
-use yoke_project::{Search, SearchEvent, Store};
 use yoke_tui::{Clipboard, Session, start_input};
+use yoke_workspace::{Search, SearchEvent, Store};
 
 const USAGE: &str = "\
 An LLM-integrated work environment for the terminal.
@@ -39,7 +39,7 @@ An LLM-integrated work environment for the terminal.
                                may read the files in the folder. After that:
        --edits                 it may also change them, but only in memory: the
                                changes are shown and not saved
-       --boxes NAME,...        open these toolboxes: project, time,
+       --boxes NAME,...        open these toolboxes: workspace, time,
                                external-llm. You agree to each question that
                                goes to an external model, in the terminal
        --offer NAME,...        let the model open these itself
@@ -96,7 +96,7 @@ fn main() -> ExitCode {
 fn allowed<'a>(folder: bool, options: &[&'a str]) -> Result<(Allowed, Option<&'a str>), String> {
     let mut allowed = Allowed::default();
     if folder {
-        allowed.set(Toolbox::Project, State::Open);
+        allowed.set(Toolbox::Workspace, State::Open);
     }
     let mut prompt = None;
     let mut options = options.iter();
@@ -120,8 +120,8 @@ fn allowed<'a>(folder: bool, options: &[&'a str]) -> Result<(Allowed, Option<&'a
         for name in names.split(',') {
             let toolbox = Toolbox::named(name);
             let toolbox = toolbox.ok_or_else(|| format!("there is no toolbox {name}"))?;
-            if toolbox == Toolbox::Project && !folder {
-                return Err("the toolbox project needs a folder".into());
+            if toolbox == Toolbox::Workspace && !folder {
+                return Err("the toolbox workspace needs a folder".into());
             }
             allowed.set(toolbox, state);
         }
@@ -142,7 +142,7 @@ fn edit(paths: Vec<PathBuf>) -> io::Result<()> {
     if let Some(path) = &mut files.settings {
         config::create_settings(path);
         // It may be a link, and changes are reported for the file itself.
-        if let Ok(real) = yoke_project::resolve(path) {
+        if let Ok(real) = yoke_workspace::resolve(path) {
             *path = real;
         }
     }
@@ -204,7 +204,7 @@ fn search(pattern: &str, path: &Path) -> io::Result<()> {
         println!("search: {:?}, {count} matches", start.elapsed());
         return Ok(());
     }
-    let text = yoke_project::load(path)
+    let text = yoke_workspace::load(path)
         .map_err(|error| io::Error::other(error.to_string()))?
         .text;
     println!("load:   {:?}", start.elapsed());

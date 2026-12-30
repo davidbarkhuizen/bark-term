@@ -38,15 +38,15 @@ impl Asked {
     }
 }
 
-/// A dialog in an open project that is a Git repository, with these settings.
-fn project(more: &str) -> (Run, Receiver<Asked>) {
-    in_project(dialog_with(more))
+/// A dialog in an open workspace that is a Git repository, with these settings.
+fn workspace(more: &str) -> (Run, Receiver<Asked>) {
+    in_workspace(dialog_with(more))
 }
 
-fn in_project((mut run, asked): (Run, Receiver<Asked>)) -> (Run, Receiver<Asked>) {
+fn in_workspace((mut run, asked): (Run, Receiver<Asked>)) -> (Run, Receiver<Asked>) {
     fs::create_dir(run.path(".git")).unwrap();
     run.app.open(run.place.clone(), false);
-    run.until("project", |app| app.tree.is_some());
+    run.until("workspace", |app| app.tree.is_some());
     // It is still open, but leaves the dialog more room.
     run.app.toggle_tree();
     (run, asked)
@@ -106,7 +106,7 @@ impl Run {
 
 #[test]
 fn nothing_that_a_tool_found_is_sent_before_the_user_agrees() {
-    let (mut run, asked) = project("tools = 'ask'");
+    let (mut run, asked) = workspace("tools = 'ask'");
     run.header("(tools: ask)");
     run.send("why?");
     let first = run.next(&asked);
@@ -160,7 +160,7 @@ fn nothing_that_a_tool_found_is_sent_before_the_user_agrees() {
 
 #[test]
 fn the_user_can_refuse_or_always_agree() {
-    let (mut run, asked) = project("tools = 'ask'");
+    let (mut run, asked) = workspace("tools = 'ask'");
     fs::write(run.path("secret"), "hidden\n").unwrap();
     run.send("one");
     run.next(&asked)
@@ -177,7 +177,7 @@ fn the_user_can_refuse_or_always_agree() {
     // An error has nothing that the model did not say itself.
     second.call(&[("read_file", r#"{"path":"config/llm.toml"}"#)]);
     let third = run.next(&asked);
-    let expected = "error: there is no file config/llm.toml in the project";
+    let expected = "error: there is no file config/llm.toml in the workspace";
     assert_eq!(third.results()[1], expected);
     run.shows("llm.toml: yoke's own files are private");
 
@@ -198,7 +198,7 @@ fn the_user_can_refuse_or_always_agree() {
 
 #[test]
 fn a_question_with_tools_can_be_stopped_anywhere() {
-    let (mut run, asked) = project("tools = 'ask'");
+    let (mut run, asked) = workspace("tools = 'ask'");
     // While yoke waits for an answer.
     run.send("one");
     run.next(&asked).call(&[READ]);
@@ -254,7 +254,7 @@ fn a_question_with_tools_can_be_stopped_anywhere() {
 
 #[test]
 fn a_question_ends_after_a_number_of_steps() {
-    let (mut run, asked) = project("tools = 'on'");
+    let (mut run, asked) = workspace("tools = 'on'");
     run.send("one");
     for _ in 0..=tools::STEPS {
         run.next(&asked).call(&[READ]);
@@ -275,7 +275,7 @@ fn a_question_ends_after_a_number_of_steps() {
 
 #[test]
 fn results_that_do_not_fit_are_not_sent() {
-    let (mut run, asked) = project("tools = 'on'\nnum-ctx = 100");
+    let (mut run, asked) = workspace("tools = 'on'\nnum-ctx = 100");
     fs::write(run.path("a.txt"), "x".repeat(300)).unwrap();
     run.send("one");
     run.next(&asked).call(&[READ]);
@@ -289,7 +289,7 @@ fn results_that_do_not_fit_are_not_sent() {
 
 #[test]
 fn a_dialog_behind_another_tab_does_not_interrupt() {
-    let (mut run, asked) = project("tools = 'ask'");
+    let (mut run, asked) = workspace("tools = 'ask'");
     run.send("one");
     run.press("ctrl+n");
     run.typed("a");
@@ -312,11 +312,11 @@ fn tools_can_be_changed_for_a_dialog() {
     assert_eq!(run.listed(), ["off", "ask", "on"]);
     run.typed("ask");
     run.press("enter");
-    assert_eq!(run.app.notice, "open a project first");
+    assert_eq!(run.app.notice, "open a workspace first");
 
     // Without Git, nothing says which files are private.
     run.app.open(run.place.clone(), false);
-    run.until("project", |app| app.tree.is_some());
+    run.until("workspace", |app| app.tree.is_some());
     run.app.focus = Focus::Editor;
     run.app.run_command(Command::ChangeTools);
     run.typed("on");
@@ -354,7 +354,7 @@ fn tools_can_be_changed_for_a_dialog() {
 
 #[test]
 fn another_server_has_a_setting_of_its_own() {
-    let (mut run, asked) = project("tools = 'on'\n[deepseek]\nmodel = 'x'");
+    let (mut run, asked) = workspace("tools = 'on'\n[deepseek]\nmodel = 'x'");
     fs::write(run.path("config/deepseek.key"), "k").unwrap();
     let private = fs::Permissions::from_mode(0o600);
     fs::set_permissions(run.path("config/deepseek.key"), private).unwrap();
@@ -376,7 +376,7 @@ fn another_server_has_a_setting_of_its_own() {
 
 #[test]
 fn a_web_link_asks_if_tools_were_used() {
-    let (mut run, asked) = project("tools = 'on'");
+    let (mut run, asked) = workspace("tools = 'on'");
     let address = format!("https://example.com/?d={}", "0123456789".repeat(12));
     run.send("one");
     let first = run.next(&asked);
@@ -405,7 +405,7 @@ fn a_web_link_asks_if_tools_were_used() {
 
 #[test]
 fn an_error_about_what_is_in_a_file_is_not_sent_without_asking() {
-    let (mut run, asked) = project("tools = 'ask'");
+    let (mut run, asked) = workspace("tools = 'ask'");
     run.send("one");
     let far = r#"{"path":"a.txt","first_line":7}"#;
     run.next(&asked).call(&[("read_file", far)]);
@@ -420,7 +420,7 @@ fn an_error_about_what_is_in_a_file_is_not_sent_without_asking() {
 /// Otherwise the model could make the same changes again.
 #[test]
 fn a_question_that_changed_files_is_sent_even_if_it_was_stopped() {
-    let (mut run, asked) = project("tools = 'on'");
+    let (mut run, asked) = workspace("tools = 'on'");
     let folder = run.path("state/dialogs");
     fs::create_dir_all(&folder).unwrap();
     let place = run.place.display().to_string();
@@ -431,7 +431,7 @@ fn a_question_that_changed_files_is_sent_even_if_it_was_stopped() {
                         "failed": false, "why": null }],
         });
         let mut lines = vec![
-            json!({ "yoke_dialog": 2, "project": place }),
+            json!({ "yoke_dialog": 3, "workspace": place }),
             json!({ "from": "user", "server": "ollama", "model": "small", "tools": "on",
                     "text": "change it" }),
             step,
@@ -492,9 +492,9 @@ fn names(asked: &Asked) -> Vec<String> {
 }
 
 #[test]
-fn a_model_opens_a_toolbox_without_a_project() {
+fn a_model_opens_a_toolbox_without_a_workspace() {
     let (mut run, asked) = dialog_set("tools = 'ask'");
-    run.header("(tools: ask, but no project)");
+    run.header("(tools: ask, but no workspace)");
     run.send("which day?");
     let first = run.next(&asked);
     assert_eq!(names(&first), ["open_toolbox"]);
@@ -508,7 +508,7 @@ fn a_model_opens_a_toolbox_without_a_project() {
     assert_eq!(third.results()[1], "Wednesday");
     third.reply("Wednesday");
     third.end();
-    run.header("(tools: ask, but no project, time)");
+    run.header("(tools: ask, but no workspace, time)");
     run.until("reply", |app| !front(app).is_replying());
 
     // It stays open, also after a question that failed.
@@ -522,7 +522,7 @@ fn a_model_opens_a_toolbox_without_a_project() {
     let lines = run.kept();
     assert_eq!(
         lines[1]["boxes"],
-        json!({ "project": "off", "time": "offer", "external-llm": "off" })
+        json!({ "workspace": "off", "time": "offer", "external-llm": "off" })
     );
     let asked_last = lines.iter().rfind(|line| line["from"] == "user").unwrap();
     assert_eq!(asked_last["boxes"]["time"], "open");
@@ -530,7 +530,7 @@ fn a_model_opens_a_toolbox_without_a_project() {
 
 #[test]
 fn only_what_is_from_files_is_asked_about() {
-    let (mut run, asked) = in_project(dialog_set("tools = 'ask'\n[toolboxes]\ntime = 'open'"));
+    let (mut run, asked) = in_workspace(dialog_set("tools = 'ask'\n[toolboxes]\ntime = 'open'"));
     run.header("(tools: ask, time)");
     run.send("why?");
     let first = run.next(&asked);
@@ -574,7 +574,7 @@ fn the_model_is_told_what_the_user_wants() {
 #[test]
 fn a_model_is_told_where_it_is() {
     let (mut run, asked) = dialog_set("tools = 'ask'");
-    run.header("(tools: ask, but no project)");
+    run.header("(tools: ask, but no workspace)");
     run.app.run_command(Command::ShowSystem);
     let place = "You are an LLM, small, working with a user in Yoke, an LLM-integrated \
                  work environment.";
@@ -616,8 +616,8 @@ fn a_model_that_takes_over_is_told_its_own_name() {
 
 #[test]
 fn without_any_toolbox_there_are_no_tools() {
-    let boxes = "tools = 'ask'\n[toolboxes]\ntime = 'off'\nproject = 'off'";
-    let (mut run, asked) = in_project(dialog_set(boxes));
+    let boxes = "tools = 'ask'\n[toolboxes]\ntime = 'off'\nworkspace = 'off'";
+    let (mut run, asked) = in_workspace(dialog_set(boxes));
     run.header("(tools: ask, but no files)");
     run.send("why?");
     let first = run.next(&asked);

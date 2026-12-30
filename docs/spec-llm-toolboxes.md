@@ -12,7 +12,7 @@ A **toolbox** is a named set of tools for one kind of work. There are two ways t
 
 | | When | How |
 |---|---|---|
-| **Open from the start** | The user knows what the dialog is about | By a setting, for a project or in general, or by a choice before the first question |
+| **Open from the start** | The user knows what the dialog is about | By a setting, for a workspace or in general, or by a choice before the first question |
 | **Offered** | The dialog is free, and its subject may change | The model sees the name of the box and one line about it. It opens the box when it needs it |
 
 What a model is told besides its tools is in [the specification of the system prompt](spec-llm-system-prompt.md).
@@ -21,27 +21,27 @@ Four points shape the design:
 
 1. **What is known at the start is opened at the start.** A server keeps what it has read of a dialog, but only up to the first difference, and tools are at the very beginning. So opening a box in the middle makes it read the dialog again. Presets avoid that, and a model that opens a box early pays little.
 2. **Boxes are for order, not for permission.** What a tool may do is decided as before. But a box that the user has not allowed cannot be opened, and is not mentioned to the model.
-3. **A project cannot open boxes by itself.** The settings are the user's. A file in a downloaded project has no say.
-4. **All tools are in boxes,** also those for reading and changing files. That box, `project`, is open unless the user changes it, as nearly every dialog needs it.
+3. **A workspace cannot open boxes by itself.** The settings are the user's. A file in a downloaded workspace has no say.
+4. **All tools are in boxes,** also those for reading and changing files. That box, `workspace`, is open unless the user changes it, as nearly every dialog needs it.
 
 ## 2. Requirements
 
 | ID | Requirement |
 |---|---|
 | TOOL-29 | Every tool is in one toolbox. A model gets only the tools of open boxes |
-| TOOL-30 | Each box is `off`, `offer` or `open`, in general and for single projects. Unless the user changes it, `project` is open, `time` is on offer, and all that need another program are off |
+| TOOL-30 | Each box is `off`, `offer` or `open`, in general and for single workspaces. Unless the user changes it, `workspace` is open, `time` is on offer, and all that need another program are off |
 | TOOL-31 | The boxes of a dialog are those of the settings when it began. Choosing them for a single dialog is left out until somebody misses it |
 | TOOL-32 | A model sees the name and purpose of each box on offer, and can open one by a call. It never learns of a box that is off |
 | TOOL-33 | A box can be open from the first question on, so that a server never has to read a dialog again because of it |
 | TOOL-34 | An open box stays open until the dialog ends, also after a question that was stopped or failed, and when the dialog is opened again |
-| TOOL-35 | The header names the open boxes besides `project`, and the messages show when a model opened one |
+| TOOL-35 | The header names the open boxes besides `workspace`, and the messages show when a model opened one |
 | TOOL-36 | Opening a box gives no permission. Tools ask the user as they would without boxes |
 
 ## 3. The boxes
 
 | Name | Line for the model | Tools | Needs |
 |---|---|---|---|
-| `project` | List, read, search and change the files of the user's project | [The four that exist](spec-llm-first-boxes.md#3-project) | An open project |
+| `workspace` | List, read, search and change the files of the user's workspace | [The four that exist](spec-llm-first-boxes.md#3-workspace) | An open workspace |
 | `time` | The current date and time, and sums with dates | [Six](spec-llm-first-boxes.md#4-time) | |
 | `external-llm` | Ask another language model, online. It can search the web itself, and answers in its own words | [One](spec-llm-first-boxes.md#5-external-llm) | [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy) |
 | `assembler` | Build, run and debug assembler and C programs in a sandbox | The 15 of [section 4](spec-llm-assembler-tools.md#4-the-tools-at-a-glance) there | [debug-sandbox-service](https://github.com/davidbarkhuizen/debug-sandbox-service) |
@@ -61,23 +61,23 @@ In `llm.toml`:
 # off:   the model does not know of it
 # offer: the model can open it when it needs it
 # open:  open from the first question on
-project = "open"
+workspace = "open"
 time = "offer"
 external-llm = "off"
 assembler = "off"
 
-# For single projects. What is not named here is as above.
-[[toolboxes.projects]]
+# For single workspaces. What is not named here is as above.
+[[toolboxes.workspaces]]
 folder = "~/code/bootloader"
 assembler = "open"
 ```
 
-- `folder` counts for the project with that folder, and for those below it. If several fit, the longest wins. Links are followed before comparing.
+- `folder` counts for the workspace with that folder, and for those below it. If several fit, the longest wins. Links are followed before comparing.
 - Boxes have an effect only if `tools` is `ask` or `on`. Otherwise the model has no tools at all.
 - An unknown name of a box is an error in the file, as for other settings.
 - An older yoke refuses an `llm.toml` with settings that it does not know [V]. The README says so.
 
-**Which to choose.** `open` costs reading time in each dialog, but the model has the tools at once, and cannot overlook them. `offer` costs one line. So: `open` for a project that is about it, `offer` in general.
+**Which to choose.** `open` costs reading time in each dialog, but the model has the tools at once, and cannot overlook them. `offer` costs one line. So: `open` for a workspace that is about it, `offer` in general.
 
 ### Commands
 
@@ -87,7 +87,7 @@ There is none for the boxes of a single dialog, to keep it simple. The settings 
 
 ### In the dialog
 
-The header: `tools: ask, edits, assembler`. `project` is named only if it cannot be used: `but no project` if none is open, `but no files` if the box is off. A box on offer that is not open does not show.
+The header: `tools: ask, edits, assembler`. `workspace` is named only if it cannot be used: `but no workspace` if none is open, `but no files` if the box is off. A box on offer that is not open does not show.
 
 ```
    ▸ open_toolbox assembler · 15 tools
@@ -97,9 +97,9 @@ Unfolded, the row shows what the model got. If tools are set to `ask`, opening i
 
 ## 5. What the model gets
 
-**The list of tools has those of all open boxes,** in a fixed order, and `open_toolbox` if a box is on offer that is not open. It is worked out for each request, as today [V]. It changes only when a box is opened, or when the user changes tools, edits, the project or the server.
+**The list of tools has those of all open boxes,** in a fixed order, and `open_toolbox` if a box is on offer that is not open. It is worked out for each request, as today [V]. It changes only when a box is opened, or when the user changes tools, edits, the workspace or the server.
 
-With only `project` open and nothing on offer, the list is exactly that of today.
+With only `workspace` open and nothing on offer, the list is exactly that of today.
 
 ```json
 {"type": "function", "function": {
@@ -139,10 +139,10 @@ It can be added for single models later, if opening in the middle turns out to b
 
 ## 6. Dialogs that are opened again, and changes of server
 
-- The question's line in the dialog's file gets `"boxes": {"project": "open", "time": "offer"}`: what was so when it was asked, as for tools and edits [V]. Boxes that the model opened are added from its calls, also from questions that failed. An older yoke ignores the field [V].
+- The question's line in the dialog's file gets `"boxes": {"workspace": "open", "time": "offer"}`: what was so when it was asked, as for tools and edits [V]. Boxes that the model opened are added from its calls, also from questions that failed. An older yoke ignores the field [V].
 - **The dialog's own line wins over the settings,** as it does today for tools and edits [V]. So a box that was opened for one dialog is still open there, though it is off in the settings.
 - A box that yoke does not have any more is left out. Its old calls and results stay.
-- **A project that is opened or closed in the middle** adds or removes the box `project`, as its tools come and go today.
+- **A workspace that is opened or closed in the middle** adds or removes the box `workspace`, as its tools come and go today.
 - **Another server** gets the same boxes.
 
 ## 7. How it is built
@@ -151,8 +151,8 @@ It can be added for single models later, if opening in the middle turns out to b
 |---|---|
 | `yoke/src/tools/boxes.rs` (new) | The boxes: name, line, instructions, tools. `open_toolbox`, and the text of its result |
 | `yoke/src/tools.rs` | `all(edits)` becomes `offered(&Allowed)`. `Allowed` has edits and boxes, in place of a `bool` that goes through many functions [V]. Finding the tool for a call. What a row says about a call, for tools without a path or pattern |
-| `yoke/src/llm.rs` | The settings, with projects; `--boxes` and `--offer` |
-| `yoke/src/app/dialog.rs`, `dialog/steps.rs` | The boxes of a dialog. Tools without a project: today, several places assume one [V] |
+| `yoke/src/llm.rs` | The settings, with workspaces; `--boxes` and `--offer` |
+| `yoke/src/app/dialog.rs`, `dialog/steps.rs` | The boxes of a dialog. Tools without a workspace: today, several places assume one [V] |
 | `yoke/src/dialogs.rs` | `boxes` in the question's line |
 | `yoke-llm` | `Tool::description` becomes a `String`, as that of `open_toolbox` depends on the boxes |
 
@@ -185,12 +185,12 @@ With `--ask`, before anything is built in the tab. `time` serves as the box, as 
 
 So `offer` does well here, and `open` alone is no guarantee that a tool is used. The descriptions in `time` say since then that the model cannot know the date by itself. That is not measured yet, and neither are rows 4 to 7.
 
-If row 1 fails with the local model, the line for the box and the description are improved first. If that does not help, `open` by project is the recommended way for that model.
+If row 1 fails with the local model, the line for the box and the description are improved first. If that does not help, `open` by workspace is the recommended way for that model.
 
 ## 9. Tests
 
-- **Settings:** each state; projects, with links, folders below and several that fit; unknown names; without tools
-- **What is sent:** with only `project` open and nothing on offer, the same as before there were boxes, byte for byte; the same list in each request while nothing is opened (TOOL-33)
+- **Settings:** each state; workspaces, with links, folders below and several that fit; unknown names; without tools
+- **What is sent:** with only `workspace` open and nothing on offer, the same as before there were boxes, byte for byte; the same list in each request while nothing is opened (TOOL-33)
 - **Calls:** a box that is off, on offer, open, opened twice; a new tool in the same step; the context nearly full, and refusing, each with `open_toolbox` in the same step
 - **A box that is off is never named** in what is sent in a new dialog
 - **Stopped and failed questions** in which a box was opened: it is open at the next one
@@ -205,8 +205,8 @@ For this and [the first boxes](spec-llm-first-boxes.md) together:
 | | What | Done when |
 |---|---|---|
 | 1 | `Allowed` in place of `edits: bool`. Nothing changes for the user | All tests pass as they are |
-| 2 | Boxes, `open_toolbox`, `project` and `time`, with `--ask` only. No settings yet, so that none is accepted without an effect | Section 8 is done with the local model, and the 20 edit tasks are as before |
-| 3 | The settings and the tab: header, files of dialogs, tools without a project, [the system prompt](spec-llm-system-prompt.md) | TOOL-29 to TOOL-40, with both servers. **First release** |
+| 2 | Boxes, `open_toolbox`, `workspace` and `time`, with `--ask` only. No settings yet, so that none is accepted without an effect | Section 8 is done with the local model, and the 20 edit tasks are as before |
+| 3 | The settings and the tab: header, files of dialogs, tools without a workspace, [the system prompt](spec-llm-system-prompt.md) | TOOL-29 to TOOL-40, with both servers. **First release** |
 | 4 | `external-llm` | TOOL-41 to TOOL-44 |
 | 5 | `assembler`, when its service exists | [Its own specification](spec-llm-assembler-tools.md#14-order-of-work) |
 
@@ -219,7 +219,7 @@ The text above assumes the recommendations.
 | | Question | Recommendation |
 |---|---|---|
 | 1 | One box `assembler`, or two: building and running, and debugging? | **One.** Who writes assembler needs both, and a box is opened once. To be split if the trial shows that 15 are too many at once |
-| 2 | What for a new user? | **`project` open, `time` on offer, the others off,** as they need programs that a new user does not have. Tools as a whole are off then anyway |
-| 3 | Presets by project in the user's `llm.toml`, or in a file in the project? | **In `llm.toml`.** A downloaded project must not decide what a model may do. It cannot be shared with others that way |
+| 2 | What for a new user? | **`workspace` open, `time` on offer, the others off,** as they need programs that a new user does not have. Tools as a whole are off then anyway |
+| 3 | Presets by workspace in the user's `llm.toml`, or in a file in the workspace? | **In `llm.toml`.** A downloaded workspace must not decide what a model may do. It cannot be shared with others that way |
 | 4 | May the model close a box? | **No.** The server would have to read everything again |
 | 5 | Should yoke guess the boxes, for example from `.asm` files? | **Not at first.** `offer` does this better, as the model knows the task |

@@ -4,11 +4,11 @@ use super::*;
 use crate::prompt::Naming;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use yoke_project::Details;
 use yoke_syntax::Kind;
 use yoke_tui::ratatui::Terminal;
 use yoke_tui::ratatui::backend::TestBackend;
 use yoke_tui::ratatui::style::Color;
+use yoke_workspace::Details;
 
 struct Run {
     app: App,
@@ -1020,16 +1020,16 @@ fn a_read_only_buffer_is_searched_but_not_replaced() {
     assert_eq!(run.text(), "word \u{fffd}");
 }
 
-// ---- projects ----
+// ---- workspaces ----
 
-fn project(files: &[(&str, &str)]) -> Run {
+fn workspace(files: &[(&str, &str)]) -> Run {
     let folder = tempfile::tempdir().unwrap();
     for (name, text) in files {
-        let path = folder.path().join("project").join(name);
+        let path = folder.path().join("workspace").join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    let mut run = start_in(folder, &["project"]);
+    let mut run = start_in(folder, &["workspace"]);
     run.until("tree", |app| {
         app.tree.as_ref().is_some_and(|t| !t.rows.is_empty())
     });
@@ -1065,7 +1065,7 @@ impl Run {
 
 #[test]
 fn the_tree_opens_folders_and_files() {
-    let mut run = project(&[("b.txt", "b"), ("sub/a.txt", "a"), ("sub/deep/x", "x")]);
+    let mut run = workspace(&[("b.txt", "b"), ("sub/a.txt", "a"), ("sub/deep/x", "x")]);
     run.tree_shows(&["sub", "b.txt"]);
     run.press("enter");
     run.tree_shows(&["sub", "  deep", "  a.txt", "b.txt"]);
@@ -1078,8 +1078,8 @@ fn the_tree_opens_folders_and_files() {
     run.until("open", |app| app.documents[0].path.is_some());
     assert_eq!((run.text().as_str(), run.app.focus), ("a", Focus::Editor));
     // Changes made elsewhere appear by themselves.
-    fs::write(run.path("project/sub/new"), "").unwrap();
-    fs::remove_dir_all(run.path("project/sub/deep")).unwrap();
+    fs::write(run.path("workspace/sub/new"), "").unwrap();
+    fs::remove_dir_all(run.path("workspace/sub/deep")).unwrap();
     run.tree_shows(&["sub", "  a.txt", "  new", "b.txt"]);
     run.press("f9");
     run.press("left");
@@ -1094,7 +1094,7 @@ fn the_tree_opens_folders_and_files() {
 
 #[test]
 fn keys_in_the_tree_do_not_change_the_text() {
-    let mut run = project(&[("a.txt", "text")]);
+    let mut run = workspace(&[("a.txt", "text")]);
     run.press("enter");
     run.until("open", |app| app.documents[0].path.is_some());
     run.press("f9");
@@ -1111,13 +1111,13 @@ fn keys_in_the_tree_do_not_change_the_text() {
 
 #[test]
 fn files_and_folders_are_created_and_renamed_with_their_tabs() {
-    let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+    let mut run = workspace(&[("a.txt", "a"), ("sub/b.txt", "b")]);
     run.app.run_command(Command::TreeNewFile);
     run.typed("a.txt");
     run.press("enter");
     // The chosen row is the folder, so that is where it goes.
     run.until("open", |app| app.documents[0].path.is_some());
-    let created = Some(run.path("project/sub/a.txt"));
+    let created = Some(run.path("workspace/sub/a.txt"));
     assert_eq!(run.app.document().path, created);
     run.typed("unsaved");
 
@@ -1129,14 +1129,14 @@ fn files_and_folders_are_created_and_renamed_with_their_tabs() {
     assert_eq!(field.text(), "sub");
     field.set("moved");
     run.press("enter");
-    let moved = run.path("project/moved/a.txt");
+    let moved = run.path("workspace/moved/a.txt");
     run.until("rename", |app| {
         app.documents[0].path.as_ref() == Some(&moved)
     });
     assert_eq!(run.text(), "unsaved");
     run.save();
-    assert_eq!(run.file("project/moved/a.txt"), "unsaved");
-    assert!(!run.path("project/sub").exists());
+    assert_eq!(run.file("workspace/moved/a.txt"), "unsaved");
+    assert!(!run.path("workspace/sub").exists());
 
     // Nothing is replaced.
     run.until("list", |app| {
@@ -1150,13 +1150,13 @@ fn files_and_folders_are_created_and_renamed_with_their_tabs() {
     field.set("a.txt");
     run.press("enter");
     run.until("refusal", |app| app.notice.contains("exists"));
-    assert_eq!(run.file("project/a.txt"), "a");
+    assert_eq!(run.file("workspace/a.txt"), "a");
 }
 
-/// A project with `link` leading to `real`, and `real/sub/a.txt` opened through it.
+/// A workspace with `link` leading to `real`, and `real/sub/a.txt` opened through it.
 fn opened_through_a_link() -> Run {
-    let mut run = project(&[("real/sub/a.txt", "a")]);
-    std::os::unix::fs::symlink("real", run.path("project/link")).unwrap();
+    let mut run = workspace(&[("real/sub/a.txt", "a")]);
+    std::os::unix::fs::symlink("real", run.path("workspace/link")).unwrap();
     run.tree_shows(&["link", "real"]);
     run.app.tree.as_mut().unwrap().chosen = 0;
     run.press("enter");
@@ -1167,7 +1167,7 @@ fn opened_through_a_link() -> Run {
     run.press("down");
     run.press("enter");
     run.until("open", |app| app.documents[0].path.is_some());
-    let real = run.path("project/real/sub/a.txt");
+    let real = run.path("workspace/real/sub/a.txt");
     assert_eq!(run.app.document().path, Some(real));
     run
 }
@@ -1178,8 +1178,8 @@ fn tabs_follow_renames_inside_a_linked_folder() {
     run.typed("unsaved ");
     // First the file, then the folder that holds it.
     for (row, name, now) in [
-        (2, "b.txt", "project/real/sub/b.txt"),
-        (1, "moved", "project/real/moved/b.txt"),
+        (2, "b.txt", "workspace/real/sub/b.txt"),
+        (1, "moved", "workspace/real/moved/b.txt"),
     ] {
         run.app.tree.as_mut().unwrap().chosen = row;
         run.app.run_command(Command::TreeRename);
@@ -1193,8 +1193,8 @@ fn tabs_follow_renames_inside_a_linked_folder() {
     }
     run.tree_shows(&["link", "  moved", "    b.txt", "real"]);
     run.save();
-    assert_eq!(run.file("project/real/moved/b.txt"), "unsaved a");
-    assert!(!run.path("project/real/sub").exists());
+    assert_eq!(run.file("workspace/real/moved/b.txt"), "unsaved a");
+    assert!(!run.path("workspace/real/sub").exists());
 
     // Renaming the link itself moves nothing that it leads to.
     run.app.tree.as_mut().unwrap().chosen = 0;
@@ -1205,7 +1205,7 @@ fn tabs_follow_renames_inside_a_linked_folder() {
     field.set("other");
     run.press("enter");
     run.tree_shows(&["other", "  moved", "    b.txt", "real"]);
-    let still = run.path("project/real/moved/b.txt");
+    let still = run.path("workspace/real/moved/b.txt");
     assert_eq!(run.app.document().path, Some(still));
 }
 
@@ -1218,16 +1218,19 @@ fn a_file_in_a_linked_folder_is_not_renamed_or_deleted_while_it_is_saved() {
     assert!(run.app.prompt.is_none());
     assert!(run.app.notice.starts_with("still saving"));
     run.app.notice.clear();
-    let shown = run.path("project/link/sub/a.txt");
+    let shown = run.path("workspace/link/sub/a.txt");
     run.app.accept_name(Naming::Rename(shown), "b.txt");
     assert!(run.app.notice.starts_with("still saving"));
 }
 
 #[test]
 fn saving_just_after_a_rename_or_move_uses_the_new_path() {
-    for (from, to) in [("project/a.txt", "b.txt"), ("project/a.txt", "sub/a.txt")] {
-        let mut run = project(&[("a.txt", "old"), ("sub/c.txt", "")]);
-        let (from, to) = (run.path(from), run.path("project").join(to));
+    for (from, to) in [
+        ("workspace/a.txt", "b.txt"),
+        ("workspace/a.txt", "sub/a.txt"),
+    ] {
+        let mut run = workspace(&[("a.txt", "old"), ("sub/c.txt", "")]);
+        let (from, to) = (run.path(from), run.path("workspace").join(to));
         run.app.open(from.clone(), false);
         run.until("open", |app| app.documents[0].path.is_some());
         run.typed("new ");
@@ -1245,8 +1248,8 @@ fn saving_just_after_a_rename_or_move_uses_the_new_path() {
 #[test]
 fn checking_or_reloading_just_after_a_rename_uses_the_new_path() {
     for reload in [false, true] {
-        let mut run = project(&[("a.txt", "old")]);
-        let (from, to) = (run.path("project/a.txt"), run.path("project/b.txt"));
+        let mut run = workspace(&[("a.txt", "old")]);
+        let (from, to) = (run.path("workspace/a.txt"), run.path("workspace/b.txt"));
         run.app.open(from.clone(), false);
         run.until("open", |app| app.documents[0].path.is_some());
         run.app
@@ -1268,16 +1271,16 @@ fn checking_or_reloading_just_after_a_rename_uses_the_new_path() {
 
 #[test]
 fn a_file_is_not_renamed_to_the_path_of_another_tab() {
-    let mut run = project(&[("a.txt", "a"), ("sub/c.txt", "")]);
-    for name in ["project/b.txt", "project/sub/a.txt"] {
+    let mut run = workspace(&[("a.txt", "a"), ("sub/c.txt", "")]);
+    for name in ["workspace/b.txt", "workspace/sub/a.txt"] {
         run.app.open(run.path(name), false);
         run.until("open", |app| app.wait.is_none());
     }
-    let from = run.path("project/a.txt");
+    let from = run.path("workspace/a.txt");
     run.app.accept_name(Naming::Rename(from.clone()), "b.txt");
     assert!(run.app.notice.contains("open in another tab"));
     run.app.notice.clear();
-    let sub = run.path("project/sub");
+    let sub = run.path("workspace/sub");
     run.app.move_into(&from, &sub);
     assert!(run.app.notice.contains("open in another tab"));
     // Something that is there is reported as before.
@@ -1289,7 +1292,7 @@ fn a_file_is_not_renamed_to_the_path_of_another_tab() {
 #[test]
 fn deleting_in_a_linked_folder_marks_the_tab() {
     let mut run = opened_through_a_link();
-    let path = run.path("project/link/sub/a.txt");
+    let path = run.path("workspace/link/sub/a.txt");
     fs::remove_file(&path).unwrap();
     // Without waiting for the change to be noticed on disk.
     run.app.tree_changed(disk::TreeJob::Delete(path), Ok(()));
@@ -1298,10 +1301,10 @@ fn deleting_in_a_linked_folder_marks_the_tab() {
 
 #[test]
 fn deleting_forever_asks_again_and_keeps_open_text() {
-    let mut run = project(&[("a.txt", "a")]);
+    let mut run = workspace(&[("a.txt", "a")]);
     run.press("enter");
     run.until("open", |app| app.documents[0].path.is_some());
-    let path = run.path("project/a.txt");
+    let path = run.path("workspace/a.txt");
     let refused = io::Error::other("no trash here");
     run.app
         .tree_changed(disk::TreeJob::Trash(path.clone()), Err(refused));
@@ -1315,8 +1318,8 @@ fn deleting_forever_asks_again_and_keeps_open_text() {
 }
 
 #[test]
-fn searches_the_project_and_opens_results() {
-    let mut run = project(&[("a.txt", "one\n\tneedle\n"), ("b.txt", "needle needle")]);
+fn searches_the_workspace_and_opens_results() {
+    let mut run = workspace(&[("a.txt", "one\n\tneedle\n"), ("b.txt", "needle needle")]);
     run.press("alt+f");
     run.typed("needle");
     run.press("enter");
@@ -1350,11 +1353,11 @@ fn replaces_in_open_buffers_and_files() {
         ("b.txt", "two one one"),
         ("c.txt", "one"),
     ];
-    let mut run = project(&files);
+    let mut run = workspace(&files);
     run.press("enter");
     run.until("open", |app| app.documents[0].path.is_some());
     run.typed("one ");
-    run.app.run_command(Command::ReplaceInProject);
+    run.app.run_command(Command::ReplaceInWorkspace);
     run.typed("(o)ne");
     run.press("alt+x");
     run.event(Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
@@ -1388,15 +1391,15 @@ fn replaces_in_open_buffers_and_files() {
         "{}",
         run.question()
     );
-    assert_eq!(run.file("project/b.txt"), "two one one");
+    assert_eq!(run.file("workspace/b.txt"), "two one one");
     run.typed("r");
     run.until("report", |app| {
         app.results.as_ref().unwrap().outcome.is_some()
     });
     assert_eq!(run.text(), "o1 o1 two");
-    assert_eq!(run.file("project/a.txt"), "one two");
-    assert_eq!(run.file("project/b.txt"), "two o1 one");
-    assert_eq!(run.file("project/c.txt"), "one");
+    assert_eq!(run.file("workspace/a.txt"), "one two");
+    assert_eq!(run.file("workspace/b.txt"), "two o1 one");
+    assert_eq!(run.file("workspace/c.txt"), "one");
     let lines = run.app.results.as_ref().unwrap().outcome.clone().unwrap();
     assert!(
         lines[0].starts_with("3 matches replaced in 2 files"),
@@ -1415,16 +1418,16 @@ fn replaces_in_open_buffers_and_files() {
 
 #[test]
 fn text_that_changed_after_the_search_is_not_replaced() {
-    let mut run = project(&[("a.txt", "one"), ("b.txt", "one")]);
+    let mut run = workspace(&[("a.txt", "one"), ("b.txt", "one")]);
     run.press("enter");
     run.until("open", |app| app.documents[0].path.is_some());
-    run.app.run_command(Command::ReplaceInProject);
+    run.app.run_command(Command::ReplaceInWorkspace);
     run.typed("one");
     run.press("enter");
     run.searched();
     run.press("esc");
     run.typed("x");
-    fs::write(run.path("project/b.txt"), "one more").unwrap();
+    fs::write(run.path("workspace/b.txt"), "one more").unwrap();
     run.press("f9");
     run.press("f9");
     run.press("alt+a");
@@ -1433,7 +1436,7 @@ fn text_that_changed_after_the_search_is_not_replaced() {
         app.results.as_ref().unwrap().outcome.is_some()
     });
     assert_eq!(
-        (run.text().as_str(), &*run.file("project/b.txt")),
+        (run.text().as_str(), &*run.file("workspace/b.txt")),
         ("xone", "one more")
     );
     let lines = run.app.results.as_ref().unwrap().outcome.clone().unwrap();
@@ -2235,13 +2238,13 @@ fn a_large_text_has_no_preview() {
     assert!(run.app.documents[0].preview.is_none());
 }
 
-// ---- replacing in a project while other things happen ----
+// ---- replacing in a workspace while other things happen ----
 
 impl Run {
-    /// Searches the project for "one", to replace it with "two".
+    /// Searches the workspace for "one", to replace it with "two".
     #[track_caller]
     fn ready_to_replace(&mut self) {
-        self.app.run_command(Command::ReplaceInProject);
+        self.app.run_command(Command::ReplaceInWorkspace);
         self.typed("one");
         self.event(Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
         self.typed("two");
@@ -2261,40 +2264,40 @@ impl Run {
 
 #[test]
 fn a_file_opened_after_the_search_is_replaced_in_its_tab() {
-    let mut run = project(&[("a.txt", "one")]);
+    let mut run = workspace(&[("a.txt", "one")]);
     run.ready_to_replace();
     run.press("enter");
     run.until("open", |app| app.documents[0].path.is_some());
-    run.app.replace_in_project();
+    run.app.replace_in_workspace();
     let lines = run.outcome();
     assert!(lines[1].ends_with("not saved yet"), "{lines:?}");
     assert_eq!(
-        (run.text().as_str(), &*run.file("project/a.txt")),
+        (run.text().as_str(), &*run.file("workspace/a.txt")),
         ("two", "one")
     );
 }
 
 #[test]
 fn a_file_opened_and_edited_after_the_search_is_skipped() {
-    let mut run = project(&[("a.txt", "one")]);
+    let mut run = workspace(&[("a.txt", "one")]);
     run.ready_to_replace();
     run.press("enter");
     run.until("open", |app| app.documents[0].path.is_some());
     run.typed("x");
     let text = run.text();
-    run.app.replace_in_project();
+    run.app.replace_in_workspace();
     let lines = run.outcome();
     assert!(lines[1].contains("changed since the search"), "{lines:?}");
-    assert_eq!((run.text(), &*run.file("project/a.txt")), (text, "one"));
+    assert_eq!((run.text(), &*run.file("workspace/a.txt")), (text, "one"));
 }
 
 #[test]
 fn quitting_waits_until_every_file_is_replaced() {
     let names: Vec<_> = (0..50).map(|n| format!("{n}.txt")).collect();
     let files: Vec<_> = names.iter().map(|name| (&**name, "one")).collect();
-    let mut run = project(&files);
+    let mut run = workspace(&files);
     run.ready_to_replace();
-    run.app.replace_in_project();
+    run.app.replace_in_workspace();
     // The report must not be lost either.
     run.press("ctrl+w");
     run.press("alt+f");
@@ -2305,13 +2308,13 @@ fn quitting_waits_until_every_file_is_replaced() {
     assert!(!run.app.quit);
     run.until("quit", |app| app.quit);
     for name in &names {
-        assert_eq!(run.file(&format!("project/{name}")), "two");
+        assert_eq!(run.file(&format!("workspace/{name}")), "two");
     }
 }
 
 #[test]
 fn a_search_can_be_stopped_or_replaced_by_another() {
-    let mut run = project(&[("a.txt", "one two")]);
+    let mut run = workspace(&[("a.txt", "one two")]);
     run.press("alt+f");
     run.typed("one");
     run.press("enter");
@@ -2379,7 +2382,7 @@ fn long_lines_wrap_or_scroll_sideways() {
 
 #[test]
 fn the_mouse_uses_the_tree_and_the_results() {
-    let mut run = project(&[("sub/a.txt", "one\none")]);
+    let mut run = workspace(&[("sub/a.txt", "one\none")]);
     run.mouse(LEFT, 3, 1);
     // Nothing happens until the button is released.
     run.app.refresh_tree();
@@ -2421,10 +2424,10 @@ fn each_theme_colours_the_screen() {
 }
 
 #[test]
-fn the_find_bar_changes_between_file_and_project() {
-    let mut run = project(&[("a.txt", "one")]);
+fn the_find_bar_changes_between_file_and_workspace() {
+    let mut run = workspace(&[("a.txt", "one")]);
     let bar = |run: &Run| match &run.app.prompt {
-        Some(Prompt::Find(bar)) => (bar.in_project, bar.replacement.is_some()),
+        Some(Prompt::Find(bar)) => (bar.in_workspace, bar.replacement.is_some()),
         _ => panic!("no find bar"),
     };
     run.press("ctrl+f");
@@ -2481,7 +2484,7 @@ impl Run {
 
 #[test]
 fn a_right_click_opens_a_menu_for_what_was_clicked() {
-    let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+    let mut run = workspace(&[("a.txt", "a"), ("sub/b.txt", "b")]);
     run.app.focus = Focus::Editor;
     run.mouse(RIGHT, 5, 1);
     assert_eq!(
@@ -2510,15 +2513,15 @@ fn a_right_click_opens_a_menu_for_what_was_clicked() {
     // The folder was not opened.
     assert_eq!(run.tree(), ["sub", "a.txt"]);
     run.pick("New Folder");
-    let sub = shown(&run.path("project/sub"));
+    let sub = shown(&run.path("workspace/sub"));
     assert_eq!(run.label(), format!("New folder in {sub}"));
     run.typed("new");
     run.press("enter");
-    let new = run.path("project/sub/new");
+    let new = run.path("workspace/sub/new");
     run.until("create", |_| new.is_dir());
 
-    // Beside a file, and in the project folder below the list.
-    let root = shown(&run.path("project"));
+    // Beside a file, and in the workspace folder below the list.
+    let root = shown(&run.path("workspace"));
     for row in [2, 8] {
         run.mouse(RIGHT, 5, row);
         run.pick("New File");
@@ -2544,13 +2547,13 @@ fn a_right_click_opens_a_menu_for_what_was_clicked() {
     {
         run.press(key);
     }
-    let file = shown(&run.path("project/a.txt"));
+    let file = shown(&run.path("workspace/a.txt"));
     assert_eq!(run.question(), format!("Move {file} to the trash?"));
 }
 
 #[test]
 fn a_click_outside_the_menu_only_closes_it() {
-    let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+    let mut run = workspace(&[("a.txt", "a"), ("sub/b.txt", "b")]);
     for (kind, column, row) in [(LEFT, 3, 1), (LEFT, 50, 5), (LEFT, 12, 0), (RIGHT, 50, 11)] {
         run.mouse(RIGHT, 5, 2);
         run.mouse(kind, column, row);
@@ -2579,7 +2582,7 @@ fn a_click_outside_the_menu_only_closes_it() {
 
 #[test]
 fn the_menu_fits_wherever_the_click_was() {
-    let mut run = project(&[("a.txt", "a")]);
+    let mut run = workspace(&[("a.txt", "a")]);
     run.mouse(RIGHT, 5, 1);
     for (width, height) in [(80, 24), (9, 5), (3, 2), (1, 1), (0, 0)] {
         for at in [(0, 0), (79, 0), (0, 23), (79, 23), (26, 12)] {
@@ -2607,12 +2610,12 @@ fn the_menu_fits_wherever_the_click_was() {
 
 #[test]
 fn paths_are_copied_from_the_tree() {
-    let mut run = project(&[("sub/b c.txt", "b")]);
+    let mut run = workspace(&[("sub/b c.txt", "b")]);
     run.mouse(LEFT, 5, 1);
     run.mouse(UP, 5, 1);
     run.tree_shows(&["sub", "  b c.txt"]);
     let full = |run: &Run, name: &str| {
-        let path = run.path("project").join(name);
+        let path = run.path("workspace").join(name);
         path.to_str().unwrap().to_owned()
     };
     for (row, name) in [(1, "sub"), (2, "sub/b c.txt")] {
@@ -2631,7 +2634,7 @@ fn paths_are_copied_from_the_tree() {
 
     // Another name would be worse than none.
     let bad = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff.txt");
-    fs::write(run.path("project").join(bad), "").unwrap();
+    fs::write(run.path("workspace").join(bad), "").unwrap();
     run.tree_shows(&["sub", "  b c.txt", "\u{fffd}.txt"]);
     run.mouse(RIGHT, 5, 3);
     run.pick("Copy File Path");
@@ -2641,10 +2644,10 @@ fn paths_are_copied_from_the_tree() {
 
 #[test]
 fn a_menu_never_acts_on_another_file() {
-    let mut run = project(&[("a.txt", "a"), ("b.txt", "b"), ("c.txt", "c")]);
+    let mut run = workspace(&[("a.txt", "a"), ("b.txt", "b"), ("c.txt", "c")]);
     run.mouse(RIGHT, 5, 2);
     // Another file takes its row.
-    fs::remove_file(run.path("project/b.txt")).unwrap();
+    fs::remove_file(run.path("workspace/b.txt")).unwrap();
     run.tree_shows(&["a.txt", "c.txt"]);
     run.pick("Delete");
     assert!(run.app.prompt.is_none());
@@ -2652,7 +2655,7 @@ fn a_menu_never_acts_on_another_file() {
 
     // Its own row moves.
     run.mouse(RIGHT, 5, 2);
-    fs::write(run.path("project/b.txt"), "").unwrap();
+    fs::write(run.path("workspace/b.txt"), "").unwrap();
     run.tree_shows(&["a.txt", "b.txt", "c.txt"]);
     run.pick("Delete");
     assert!(run.question().contains("c.txt"), "{}", run.question());
@@ -2708,7 +2711,7 @@ impl Run {
 
 #[test]
 fn the_edge_of_the_tree_can_be_dragged() {
-    let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+    let mut run = workspace(&[("a.txt", "a"), ("sub/b.txt", "b")]);
     run.press("esc");
     for window in 0..=96 {
         assert_eq!(run.tree_width(window), window / 3);
@@ -2737,7 +2740,7 @@ fn the_edge_of_the_tree_can_be_dragged() {
 
 #[test]
 fn the_tree_keeps_its_width() {
-    let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+    let mut run = workspace(&[("a.txt", "a"), ("sub/b.txt", "b")]);
     run.mouse_of(120, LEFT, 31, 3);
     run.mouse_of(120, DRAG, 59, 3);
     run.mouse_of(120, UP, 59, 3);
@@ -2747,11 +2750,11 @@ fn the_tree_keeps_its_width() {
     assert_eq!(run.tree_width(120), 0);
     run.press("f6");
     assert_eq!(run.tree_width(120), 60);
-    let file = run.path("project/a.txt");
+    let file = run.path("workspace/a.txt");
     run.app.open(file, false);
     run.until("open", |app| app.documents[0].path.is_some());
     assert_eq!(run.tree_width(120), 60);
-    run.app.open(run.path("project/sub"), false);
+    run.app.open(run.path("workspace/sub"), false);
     run.until("sub", |app| {
         app.tree.as_ref().is_some_and(|t| t.root.ends_with("sub"))
     });
@@ -2761,7 +2764,7 @@ fn the_tree_keeps_its_width() {
 #[test]
 fn dragging_the_edge_of_the_tree_ends_without_a_release_too() {
     for end in ["moved", "key", "prompt", "narrow", "wheel"] {
-        let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+        let mut run = workspace(&[("a.txt", "a"), ("sub/b.txt", "b")]);
         run.press("esc");
         run.mouse_of(120, LEFT, 31, 3);
         run.mouse_of(120, DRAG, 39, 3);
@@ -2788,7 +2791,7 @@ fn dragging_the_edge_of_the_tree_ends_without_a_release_too() {
 #[test]
 fn the_edge_of_the_tree_leaves_its_neighbours_alone() {
     let text = "some words\n".repeat(20);
-    let mut run = project(&[("a.txt", &text), ("sub/b.txt", "b")]);
+    let mut run = workspace(&[("a.txt", &text), ("sub/b.txt", "b")]);
     // A file can be dragged over it, and dropped on it.
     run.mouse_of(120, LEFT, 5, 2);
     run.mouse_of(120, DRAG, 31, 1);
@@ -2809,7 +2812,7 @@ fn the_edge_of_the_tree_leaves_its_neighbours_alone() {
     assert!(run.menu().contains(&"Rename"));
     run.press("esc");
     // A selection goes on across it, and the text begins just after it.
-    run.app.open(run.path("project/a.txt"), false);
+    run.app.open(run.path("workspace/a.txt"), false);
     run.until("open", |app| app.documents[0].path.is_some());
     run.mouse_of(120, LEFT, 50, 3);
     run.mouse_of(120, DRAG, 39, 1);
@@ -2822,8 +2825,8 @@ fn the_edge_of_the_tree_leaves_its_neighbours_alone() {
 
 #[test]
 fn the_mouse_holds_one_edge() {
-    let mut run = project(&[("a.md", "text"), ("sub/b.txt", "b")]);
-    run.app.open(run.path("project/a.md"), false);
+    let mut run = workspace(&[("a.md", "text"), ("sub/b.txt", "b")]);
+    run.app.open(run.path("workspace/a.md"), false);
     run.until("open", |app| app.documents[0].path.is_some());
     run.wide(132);
     run.press("f8");
@@ -2841,8 +2844,8 @@ fn the_mouse_holds_one_edge() {
 
 #[test]
 fn a_wider_tree_can_hide_the_preview_and_bring_it_back() {
-    let mut run = project(&[("a.md", "# Title"), ("sub/b.txt", "b")]);
-    run.app.open(run.path("project/a.md"), false);
+    let mut run = workspace(&[("a.md", "# Title"), ("sub/b.txt", "b")]);
+    run.app.open(run.path("workspace/a.md"), false);
     run.until("open", |app| app.documents[0].path.is_some());
     run.wide(120);
     run.press("f8");
@@ -2866,7 +2869,7 @@ fn a_wider_tree_can_hide_the_preview_and_bring_it_back() {
 
 #[test]
 fn search_results_and_dialogs_fit_beside_a_wide_tree() {
-    let mut run = project(&[("a.txt", "word"), ("sub/b.txt", "word")]);
+    let mut run = workspace(&[("a.txt", "word"), ("sub/b.txt", "word")]);
     run.press("alt+f");
     run.typed("word");
     run.press("enter");
@@ -2888,8 +2891,8 @@ fn search_results_and_dialogs_fit_beside_a_wide_tree() {
 fn commands_move_the_edge_of_the_tree() {
     let mut run = start(&[], &[]);
     run.app.run_command(Command::WidenTree);
-    assert_eq!(run.app.notice, "no project: open a folder with Open File");
-    let mut run = project(&[("a.txt", "a")]);
+    assert_eq!(run.app.notice, "no workspace: open a folder with Open File");
+    let mut run = workspace(&[("a.txt", "a")]);
     assert_eq!(run.tree_width(120), 32);
     run.app.run_command(Command::WidenTree);
     assert_eq!(run.tree_width(120), 36);
@@ -2908,7 +2911,7 @@ fn commands_move_the_edge_of_the_tree() {
     run.press("f6");
     run.wide(120);
     run.app.run_command(Command::WidenTree);
-    assert_eq!(run.app.notice, "the project tree is hidden");
+    assert_eq!(run.app.notice, "the workspace tree is hidden");
     // There may be no drawing between two commands.
     run.press("f6");
     run.app.run_command(Command::WidenTree);
@@ -2921,7 +2924,7 @@ fn commands_move_the_edge_of_the_tree() {
 
 #[test]
 fn a_file_is_dragged_to_a_folder_with_its_tab() {
-    let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+    let mut run = workspace(&[("a.txt", "a"), ("sub/b.txt", "b")]);
     run.mouse(LEFT, 5, 2);
     run.mouse(UP, 5, 2);
     run.until("open", |app| app.documents[0].path.is_some());
@@ -2933,28 +2936,28 @@ fn a_file_is_dragged_to_a_folder_with_its_tab() {
     assert!(screen[11].ends_with("move a.txt to sub"), "{screen:?}");
     run.mouse(UP, 5, 1);
     assert_eq!(run.question(), "Move a.txt to sub?");
-    assert!(run.path("project/a.txt").exists());
+    assert!(run.path("workspace/a.txt").exists());
     run.typed("m");
     run.notices("moved a.txt to sub");
-    let now = run.path("project/sub/a.txt");
+    let now = run.path("workspace/sub/a.txt");
     assert_eq!(run.app.document().path, Some(now));
     // The folder stays closed, and is chosen instead.
     run.tree_shows(&["sub"]);
     assert_eq!(run.chosen(), "sub");
     run.save();
-    assert_eq!(run.file("project/sub/a.txt"), "unsaved a");
-    assert!(!run.path("project/a.txt").exists());
+    assert_eq!(run.file("workspace/sub/a.txt"), "unsaved a");
+    assert!(!run.path("workspace/a.txt").exists());
 
     // Opening the folder later must not change the choice.
     run.app.focus = Focus::Tree;
     run.press("enter");
     run.tree_shows(&["sub", "  a.txt", "  b.txt"]);
     assert_eq!(run.chosen(), "sub");
-    // To the project folder, by way of the empty space.
+    // To the workspace folder, by way of the empty space.
     run.drag(3, 5, 8);
-    assert!(run.status().ends_with("move b.txt to the project folder"));
+    assert!(run.status().ends_with("move b.txt to the workspace folder"));
     run.mouse(UP, 5, 8);
-    assert_eq!(run.question(), "Move sub/b.txt to the project folder?");
+    assert_eq!(run.question(), "Move sub/b.txt to the workspace folder?");
     run.typed("m");
     run.tree_shows(&["sub", "  a.txt", "b.txt"]);
     assert_eq!(run.chosen(), "b.txt");
@@ -2963,16 +2966,16 @@ fn a_file_is_dragged_to_a_folder_with_its_tab() {
     run.mouse(UP, 5, 2);
     assert_eq!(run.question(), "Move b.txt to sub?");
     run.press("esc");
-    assert_eq!(run.file("project/b.txt"), "b");
+    assert_eq!(run.file("workspace/b.txt"), "b");
 }
 
 #[test]
 fn a_folder_is_moved_with_the_tabs_inside_it() {
-    let mut run = project(&[("one/deep/a.txt", "a"), ("two/b.txt", "b")]);
+    let mut run = workspace(&[("one/deep/a.txt", "a"), ("two/b.txt", "b")]);
     run.press("enter");
     run.tree_shows(&["one", "  deep", "two"]);
     run.app
-        .open(run.place.join("project/one/deep/a.txt"), false);
+        .open(run.place.join("workspace/one/deep/a.txt"), false);
     run.until("open", |app| app.documents[0].path.is_some());
     run.typed("unsaved ");
     run.drag(2, 5, 3);
@@ -2982,18 +2985,18 @@ fn a_folder_is_moved_with_the_tabs_inside_it() {
     run.notices("moved deep to two");
     run.tree_shows(&["one", "two"]);
     run.save();
-    assert_eq!(run.file("project/two/deep/a.txt"), "unsaved a");
-    assert!(!run.path("project/one/deep").exists());
+    assert_eq!(run.file("workspace/two/deep/a.txt"), "unsaved a");
+    assert!(!run.path("workspace/one/deep").exists());
 }
 
 #[test]
 fn drops_that_cannot_be_done_say_why() {
-    let mut run = project(&[("a.txt", "a"), ("sub/deep/b.txt", "b")]);
-    std::os::unix::fs::symlink("..", run.path("project/sub/up")).unwrap();
+    let mut run = workspace(&[("a.txt", "a"), ("sub/deep/b.txt", "b")]);
+    std::os::unix::fs::symlink("..", run.path("workspace/sub/up")).unwrap();
     run.press("enter");
     run.tree_shows(&["sub", "  deep", "  up", "a.txt"]);
     for (from, to, why) in [
-        (4, 8, "a.txt is already in the project folder"),
+        (4, 8, "a.txt is already in the workspace folder"),
         (2, 1, "deep is already in sub"),
         (1, 2, "a folder cannot be moved into itself"),
         (4, 3, "this link leads back to a folder above it"),
@@ -3005,7 +3008,7 @@ fn drops_that_cannot_be_done_say_why() {
         assert!(run.app.prompt.is_none());
         assert_eq!(run.app.notice, why);
     }
-    run.app.documents[0].path = Some(run.path("project/a.txt"));
+    run.app.documents[0].path = Some(run.path("workspace/a.txt"));
     run.app.documents[0].saving = Some(0);
     run.drag(4, 5, 1);
     run.mouse(UP, 5, 1);
@@ -3014,15 +3017,15 @@ fn drops_that_cannot_be_done_say_why() {
 
     // The folder goes before its listing is brought up to date.
     run.drag(4, 5, 2);
-    fs::remove_dir_all(run.path("project/sub/deep")).unwrap();
+    fs::remove_dir_all(run.path("workspace/sub/deep")).unwrap();
     run.mouse(UP, 5, 2);
     assert!(run.app.notice.ends_with("is no longer there"));
-    assert_eq!(run.file("project/a.txt"), "a");
+    assert_eq!(run.file("workspace/a.txt"), "a");
 }
 
 #[test]
 fn a_drag_that_is_cancelled_does_nothing() {
-    let mut run = project(&[("a.txt", "a"), ("sub/b.txt", "b")]);
+    let mut run = workspace(&[("a.txt", "a"), ("sub/b.txt", "b")]);
     // Back to where it began, or outside the list.
     for (column, row) in [(5, 2), (50, 2), (5, 0), (5, 11)] {
         run.drag(2, 5, 1);
@@ -3063,7 +3066,7 @@ fn a_drag_that_is_cancelled_does_nothing() {
     assert!(!run.drags());
     run.press("esc");
     run.drag(2, 5, 1);
-    fs::remove_file(run.path("project/a.txt")).unwrap();
+    fs::remove_file(run.path("workspace/a.txt")).unwrap();
     run.tree_shows(&["sub"]);
     assert!(!run.drags());
     assert_eq!(run.tree(), ["sub"]);
@@ -3071,7 +3074,7 @@ fn a_drag_that_is_cancelled_does_nothing() {
 
 #[test]
 fn selecting_text_and_dragging_in_the_tree_stay_apart() {
-    let mut run = project(&[("a.txt", "some text"), ("sub/b.txt", "b")]);
+    let mut run = workspace(&[("a.txt", "some text"), ("sub/b.txt", "b")]);
     run.mouse(LEFT, 5, 2);
     run.mouse(UP, 5, 2);
     run.until("open", |app| app.documents[0].path.is_some());
@@ -3094,7 +3097,7 @@ fn a_drag_scrolls_a_long_list() {
     let names: Vec<String> = (10..40).map(|n| format!("{n}.txt")).collect();
     let mut files: Vec<_> = names.iter().map(|name| (name.as_str(), "")).collect();
     files.push(("sub/x", ""));
-    let mut run = project(&files);
+    let mut run = workspace(&files);
     // Rows 1 to 10 show the tree.
     run.drag(3, 5, 10);
     let top = |app: &App| app.tree.as_ref().unwrap().top;
@@ -3124,15 +3127,15 @@ fn a_drag_scrolls_a_long_list() {
 
 #[test]
 fn the_move_command_asks_for_a_folder() {
-    let mut run = project(&[("a.txt", "a"), ("sub/a.txt", "b"), ("sub/deep/x", "")]);
-    fs::write(run.path("project/sub/dull"), "").unwrap();
+    let mut run = workspace(&[("a.txt", "a"), ("sub/a.txt", "b"), ("sub/deep/x", "")]);
+    fs::write(run.path("workspace/sub/dull"), "").unwrap();
     run.app.tree.as_mut().unwrap().chosen = 1;
     run.app.run_command(Command::TreeMove);
     let Some(Prompt::Move(_, path)) = &run.app.prompt else {
         panic!("did not ask");
     };
     assert_eq!(path.field.label, "Move a.txt to folder");
-    assert_eq!(path.field.text(), shown_folder(&run.path("project")));
+    assert_eq!(path.field.text(), shown_folder(&run.path("workspace")));
     // Only folders complete it.
     run.typed("sub/d");
     run.press("tab");
@@ -3144,21 +3147,21 @@ fn the_move_command_asks_for_a_folder() {
     });
     run.press("enter");
     run.notices("moved a.txt to sub/deep");
-    assert_eq!(run.file("project/sub/deep/a.txt"), "a");
+    assert_eq!(run.file("workspace/sub/deep/a.txt"), "a");
     run.tree_shows(&["sub"]);
     assert_eq!(run.chosen(), "sub");
 
     run.press("enter");
     run.tree_shows(&["sub", "  deep", "  a.txt", "  dull"]);
-    // A name that is taken, with a path that starts at the project folder.
+    // A name that is taken, with a path that starts at the workspace folder.
     run.move_to(2, "sub/deep");
     run.notices("sub/deep/a.txt already exists");
-    assert_eq!(run.file("project/sub/a.txt"), "b");
-    assert_eq!(run.file("project/sub/deep/a.txt"), "a");
+    assert_eq!(run.file("workspace/sub/a.txt"), "b");
+    assert_eq!(run.file("workspace/sub/deep/a.txt"), "a");
     for (folder, why) in [
         ("nowhere", "there is no folder"),
         ("sub/dull", "there is no folder"),
-        ("..", "is not in the project"),
+        ("..", "is not in the workspace"),
         ("", "type a folder"),
         ("sub", "a.txt is already in sub"),
     ] {
@@ -3178,7 +3181,7 @@ fn the_move_command_asks_for_a_folder() {
 fn moving_works_through_links() {
     let mut run = opened_through_a_link();
     run.typed("unsaved ");
-    fs::create_dir(run.path("project/real/other")).unwrap();
+    fs::create_dir(run.path("workspace/real/other")).unwrap();
     run.tree_shows(&["link", "  other", "  sub", "    a.txt", "real"]);
     // The same folder by its other name.
     run.move_to(3, "real/sub");
@@ -3186,15 +3189,15 @@ fn moving_works_through_links() {
     run.move_to(2, "real/sub");
     assert!(run.app.notice.contains("into itself"));
     run.move_to(3, "link/other");
-    let now = run.path("project/real/other/a.txt");
+    let now = run.path("workspace/real/other/a.txt");
     run.until("follow", |app| app.documents[0].path.as_ref() == Some(&now));
     run.save();
-    assert_eq!(run.file("project/real/other/a.txt"), "unsaved a");
+    assert_eq!(run.file("workspace/real/other/a.txt"), "unsaved a");
 
-    // A drop on a link that leaves the project says where it goes.
+    // A drop on a link that leaves the workspace says where it goes.
     fs::create_dir(run.path("outside")).unwrap();
-    std::os::unix::fs::symlink("../outside", run.path("project/out")).unwrap();
-    fs::write(run.path("project/b.txt"), "b").unwrap();
+    std::os::unix::fs::symlink("../outside", run.path("workspace/out")).unwrap();
+    fs::write(run.path("workspace/b.txt"), "b").unwrap();
     run.tree_shows(&["link", "  other", "  sub", "out", "real", "b.txt"]);
     run.drag(6, 5, 4);
     run.mouse(UP, 5, 4);
@@ -3205,11 +3208,11 @@ fn moving_works_through_links() {
     assert_eq!(run.file("outside/b.txt"), "b");
     // The command stays inside.
     run.move_to(0, "out");
-    assert!(run.app.notice.contains("is not in the project"));
+    assert!(run.app.notice.contains("is not in the workspace"));
     // A link moves by itself.
     run.move_to(3, "real");
     run.notices("moved out to real");
-    let link = fs::symlink_metadata(run.path("project/real/out")).unwrap();
+    let link = fs::symlink_metadata(run.path("workspace/real/out")).unwrap();
     assert!(link.is_symlink() && run.path("outside/b.txt").exists());
 }
 
@@ -3698,7 +3701,7 @@ fn the_text_menu_waits_a_moment_for_the_clipboard() {
 
 #[test]
 fn a_right_click_elsewhere_changes_to_the_other_menu() {
-    let mut run = project(&[("a.txt", "one")]);
+    let mut run = workspace(&[("a.txt", "one")]);
     run.screen();
     run.mouse(RIGHT, 5, 1);
     assert!(run.menu().contains(&"Rename"));
@@ -3778,7 +3781,7 @@ fn a_file_that_goes_before_it_is_reloaded_leaves_a_copy() {
     let mut run = start(&[("a.txt", "a")], &["a.txt"]);
     let path = run.path("a.txt");
     fs::remove_file(&path).unwrap();
-    let loaded = yoke_project::load(&path).unwrap();
+    let loaded = yoke_workspace::load(&path).unwrap();
     let format = Format::of(&loaded.text);
     let document = run.app.document();
     let (id, contents) = (document.id, document.buffer.contents());
@@ -3802,7 +3805,7 @@ fn commands_in_the_tree_say_what_is_missing() {
     for command in commands {
         run.app.notice.clear();
         run.app.run_command(command);
-        assert_eq!(run.app.notice, "no project: open a folder with Open File");
+        assert_eq!(run.app.notice, "no workspace: open a folder with Open File");
     }
     let folder = tempfile::tempdir().unwrap();
     fs::create_dir(folder.path().join("empty")).unwrap();
@@ -3810,17 +3813,17 @@ fn commands_in_the_tree_say_what_is_missing() {
     for command in commands {
         run.app.notice.clear();
         run.app.run_command(command);
-        assert_eq!(run.app.notice, "nothing is chosen in the project tree");
+        assert_eq!(run.app.notice, "nothing is chosen in the workspace tree");
     }
-    // This needs only the project.
+    // This needs only the workspace.
     run.app.run_command(Command::TreeNewFile);
     assert!(matches!(run.app.prompt, Some(Prompt::Name(..))));
 }
 
 #[test]
 fn text_that_is_not_utf8_is_never_replaced_and_says_so() {
-    let mut run = project(&[("a.txt", "")]);
-    let path = run.path("project/a.txt");
+    let mut run = workspace(&[("a.txt", "")]);
+    let path = run.path("workspace/a.txt");
     fs::write(&path, b"word \xff").unwrap();
     run.app.open(path, false);
     run.until("open", |app| app.documents[0].lossy);

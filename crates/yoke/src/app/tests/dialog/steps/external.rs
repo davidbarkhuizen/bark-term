@@ -9,14 +9,14 @@ fn ask(question: &str) -> String {
     json!({ "question": question }).to_string()
 }
 
-/// A dialog in a project, with the toolbox open.
+/// A dialog in a workspace, with the toolbox open.
 fn with_box(more: &str) -> (Run, Receiver<Asked>, Receiver<Put>) {
     let (address, put) = fake();
     let settings = format!(
         "{more}\n[toolboxes]\ntime = 'off'\nexternal-llm = 'open'\n\
          [external-llm]\naddress = '{address}'"
     );
-    let (run, asked) = in_project(dialog_set(&settings));
+    let (run, asked) = in_workspace(dialog_set(&settings));
     (run, asked, put)
 }
 
@@ -203,7 +203,7 @@ fn all_of_a_long_question_is_shown() {
 
 #[test]
 fn the_box_is_unknown_unless_the_user_allows_it() {
-    let (mut run, asked) = in_project(dialog_set("tools = 'on'"));
+    let (mut run, asked) = in_workspace(dialog_set("tools = 'on'"));
     run.header("(tools: on)");
     run.send("why?");
     let first = run.next(&asked);

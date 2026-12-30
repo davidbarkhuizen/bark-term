@@ -265,7 +265,7 @@ fn the_bar_leaves_and_finds_the_end_of_a_growing_reply() {
 fn a_link_opens_when_the_button_is_released() {
     let (mut run, _asked) = replied("open [a.txt](a.txt) now");
     run.app.open(run.place.clone(), false);
-    run.until("project", |app| app.tree.is_some());
+    run.until("workspace", |app| app.tree.is_some());
     run.app.toggle_tree();
     run.press("f9");
     // Selecting may begin or end on it.

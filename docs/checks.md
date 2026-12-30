@@ -1,6 +1,6 @@
 # Checks
 
-How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md), in [that of line ends and copying](archive/spec-clipboard.md), in [that of toolboxes](spec-llm-toolboxes.md), in [that of the first boxes](spec-llm-first-boxes.md) and in [that of the system prompt](spec-llm-system-prompt.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
+How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md), in [that of line ends and copying](archive/spec-clipboard.md), in [that of toolboxes](spec-llm-toolboxes.md), in [that of the first boxes](spec-llm-first-boxes.md) in [that of the system prompt](spec-llm-system-prompt.md) and in [that of workspaces](spec-workspace.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
 
 ## Requirements
 
@@ -30,7 +30,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | EDIT-10 | `the_palette_runs_commands`, `line_numbers` | |
 | EDIT-11 | `moves_over_whole_characters_and_line_endings`, `a_combining_mark_belongs_to_the_character_before_it`, `moving_past_a_short_line_keeps_the_column` | |
 | EDIT-12 | `cursor_stays_visible_and_clicks_find_it`, `long_lines_wrap_or_scroll_sideways` | |
-| EDIT-14 | `searches_the_project_and_opens_results`, `a_preview_in_a_narrow_window_replaces_the_source` | |
+| EDIT-14 | `searches_the_workspace_and_opens_results`, `a_preview_in_a_narrow_window_replaces_the_source` | |
 | EDIT-15 | `opens_edits_and_saves` | |
 | EDIT-16 | `shows_controls_tabs_and_wide_characters`, `hostile_names_are_shown_safely`, `control_characters_are_not_sent` | |
 | EDIT-17 | `redrawing_does_not_ask_the_terminal_anything` | 4 |
@@ -44,7 +44,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | FIND-1, FIND-2, FIND-3 | `finds_while_typing_and_steps_through`, `a_search_does_not_move_the_cursor_of_another_tab`, `matches_do_not_span_lines`, `the_start_and_end_of_the_text_are_not_those_of_a_block`, `a_line_pasted_into_a_prompt_loses_its_ending` | |
 | FIND-4, FIND-5 | `replaces_one_or_all_with_groups`, `a_great_many_replacements_are_one_quick_step` | |
 | FIND-6 | `patterns_are_checked_and_shown` | |
-| PROJ-1, PROJ-2 | `searches_the_project_and_opens_results` | |
+| PROJ-1, PROJ-2 | `searches_the_workspace_and_opens_results` | |
 | PROJ-3 | `a_search_can_be_stopped_or_replaced_by_another`, `a_cancelled_search_reports_nothing` | |
 | PROJ-4 | `searches_what_git_would_track` | |
 | PROJ-5 | `open_buffers_are_searched_instead_of_their_files` | |
@@ -98,7 +98,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | LLM-18, LLM-19, LLM-21 | `a_model_is_told_where_it_is`, `a_model_that_takes_over_is_told_its_own_name`, `only_the_name_of_the_model_changes`, `the_model_is_told_what_the_user_wants` | Tab 16 |
 | LLM-20 | `instructions_are_joined`, `the_model_is_told_what_the_user_wants` | Tab 16 |
 | LLM-22 | By design: there is one text, and nothing asks which server it is for | |
-| TOOL-1 | `files_are_listed_read_and_searched`, `a_model_can_read_a_project` | Tab 9 |
+| TOOL-1 | `files_are_listed_read_and_searched`, `a_model_can_read_a_workspace` | Tab 9 |
 | TOOL-2 | `tools_can_be_changed_for_a_dialog`, `another_server_has_a_setting_of_its_own`, `the_settings_for_models_are_read_and_mistakes_explained` | |
 | TOOL-3 | `nothing_that_a_tool_found_is_sent_before_the_user_agrees`, `the_user_can_refuse_or_always_agree`, `a_dialog_behind_another_tab_does_not_interrupt` | Tab 9, 10 |
 | TOOL-4 | `nothing_private_is_reached` | |
@@ -108,7 +108,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | TOOL-8 | `a_question_ends_after_a_number_of_steps`, `results_that_do_not_fit_are_not_sent`, `results_must_leave_room_in_the_context`, `the_model_is_told_the_real_limits` | |
 | TOOL-9 | `calls_arrive_whole_or_in_pieces`, `tools_and_results_are_sent_as_each_server_wants_them` | Tab 11 |
 | TOOL-10 | `steps_come_back_as_they_were_sent`, `steps_are_shown_folded_and_sent_again` | Tab 12 |
-| TOOL-11 | `a_change_is_worked_out_but_not_made`, `a_change_that_does_not_fit_is_explained`, `edits_are_only_offered_if_they_are_allowed`, `edits_are_allowed_for_a_dialog`, `stopping_edits_counts_before_the_question_about_them`, `a_model_can_read_a_project` | Tab 14 |
+| TOOL-11 | `a_change_is_worked_out_but_not_made`, `a_change_that_does_not_fit_is_explained`, `edits_are_only_offered_if_they_are_allowed`, `edits_are_allowed_for_a_dialog`, `stopping_edits_counts_before_the_question_about_them`, `a_model_can_read_a_workspace` | Tab 14 |
 | TOOL-12 | `a_change_is_made_in_a_tab_if_the_user_agrees`, `sending_and_changing_are_two_questions`, `an_error_about_what_is_in_a_file_is_not_sent_without_asking`, `errors_about_what_is_in_a_file_are_known` | Tab 14 |
 | TOOL-13 | `a_change_is_made_in_a_tab_if_the_user_agrees`, `changes_to_one_file_are_one_replacement` | Tab 14 |
 | TOOL-14 | `a_change_is_made_only_to_the_text_it_was_shown_for` | |
@@ -117,19 +117,23 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | TOOL-17 | `a_question_after_a_stopped_change_knows_of_it`, `a_question_that_changed_files_is_sent_even_if_it_was_stopped`, `a_change_that_was_not_made_never_looks_made` | Tab 15 |
 | TOOL-29 | `edits_are_only_offered_if_they_are_allowed`, `only_what_is_from_files_is_asked_about` | |
 | TOOL-30 | `the_nearest_folder_counts`, `mistakes_are_explained`, `the_settings_for_models_are_read_and_mistakes_explained` | |
-| TOOL-31 | `a_model_opens_a_toolbox_without_a_project`, `without_any_toolbox_there_are_no_tools` | |
+| TOOL-31 | `a_model_opens_a_toolbox_without_a_workspace`, `without_any_toolbox_there_are_no_tools` | |
 | TOOL-32 | `a_box_on_offer_is_opened_by_the_model`, `a_box_that_is_off_is_not_given_away` | Tab 16 |
 | TOOL-33 | `only_what_is_from_files_is_asked_about` | |
-| TOOL-34 | `a_model_opens_a_toolbox_without_a_project`, `an_opened_box_is_known_also_if_nothing_else_fits` | |
-| TOOL-35 | `a_model_opens_a_toolbox_without_a_project`, `only_what_is_from_files_is_asked_about` | Tab 16 |
+| TOOL-34 | `a_model_opens_a_toolbox_without_a_workspace`, `an_opened_box_is_known_also_if_nothing_else_fits` | |
+| TOOL-35 | `a_model_opens_a_toolbox_without_a_workspace`, `only_what_is_from_files_is_asked_about` | Tab 16 |
 | TOOL-37 | `edits_are_only_offered_if_they_are_allowed`, `nothing_that_a_tool_found_is_sent_before_the_user_agrees` | |
-| TOOL-38 | `a_model_opens_a_toolbox_without_a_project` | Tab 16 |
+| TOOL-38 | `a_model_opens_a_toolbox_without_a_workspace` | Tab 16 |
 | TOOL-39 | `the_current_time_says_where`, `without_a_zone_only_named_ones_work` | |
 | TOOL-36, TOOL-40 | `only_what_is_from_files_is_asked_about` | Tab 16 |
 | TOOL-41 | `a_question_is_sent_only_after_the_user_has_agreed`, `several_questions_are_answered_one_by_one`, `all_of_a_long_question_is_shown`, `a_question_is_cleaned_and_waits_for_the_user`, `a_question_goes_nowhere_else`, `stopping_after_sending_leaves_the_question_in_the_file`, `a_question_for_others_is_known_even_if_nothing_came_of_it`, `a_question_for_the_external_model_is_agreed_to_in_the_terminal` | |
 | TOOL-42 | `a_question_is_sent_only_after_the_user_has_agreed`, `the_box_is_unknown_unless_the_user_allows_it` | |
 | TOOL-43 | `an_answer_is_text_from_a_stranger`, `a_web_link_asks_if_tools_were_used` | |
 | TOOL-44 | `what_goes_wrong_is_explained`, `several_questions_are_answered_one_by_one`, `there_is_one_question_at_a_time` | |
+| WORK-1 | `nothing_that_a_model_or_user_reads_says_project` | |
+| WORK-2 | `mistakes_are_explained` | |
+| WORK-3 | `files_that_are_no_dialog_are_refused` | |
+| WORK-4 | `only_files_that_git_tracks_are_reached` | |
 | Web links in dialogs that used tools | `a_web_link_asks_if_tools_were_used` | |
 | Endings, errors and settings of dialogs | `replies_that_are_not_whole_say_why`, `servers_that_cannot_be_reached_are_named`, `a_dead_server_is_noticed`, `mistakes_in_the_settings_can_be_corrected`, `the_settings_begin_as_a_template_and_apply_when_saved` | |
 
@@ -145,7 +149,7 @@ Measured with `tools/measure.py` on 29 December 2026, with the release build of 
 | Memory with one small file | 50 MB | 8 MB |
 | Memory just after opening a 100 MB file | under 300 MB | 123 MB, with a peak of 223 MB |
 | Typing in a 10 MB line | exempt | 4.8 ms, 95th percentile |
-| Search a project of 10,000 files, 95 MB | 500 ms | about 40 ms |
+| Search a workspace of 10,000 files, 95 MB | 500 ms | about 40 ms |
 | Processor use when idle | about 0% | 0.0% |
 | Program size | 10 MB | 9.0 MB. It was 8.7 MB at `5025401`, before tools and selecting in dialogs |
 
@@ -157,12 +161,12 @@ Do these in Ptyxis, and again in tmux.
 2. Copy text, quit, and paste it into another program, and into a browser. Copy in another program, and paste into yoke.
 3. Open a source file with each `theme` setting. The text is easy to read, and the current line and selection stand out (the `terminal` theme marks only the line number).
 4. Open a file with emoji and Chinese text and move through it. The cursor stays on the characters. Then run **Redraw Screen** from the palette. Nothing changes.
-5. Open a project, create a file in it from another terminal, and run **Project Tree: Refresh**. The file is listed once.
+5. Open a workspace, create a file in it from another terminal, and run **Workspace Tree: Refresh**. The file is listed once.
 6. In the Markdown preview, open a web link. It opens in the browser.
 7. Run `yoke --check` and press every key that it lists.
 8. Over SSH, repeat checks 4 and 7, and open a web link. Its address is shown.
-9. Right-click a folder in the project pane, and create a folder with the menu. The terminal's own menu does not appear.
-10. Drag a file in the project pane to another folder, and press `m`. The file is in that folder, and its tab still works.
+9. Right-click a folder in the workspace pane, and create a folder with the menu. The terminal's own menu does not appear.
+10. Drag a file in the workspace pane to another folder, and press `m`. The file is in that folder, and its tab still works.
 11. In tmux with two panes, begin to drag a file, release over the other pane, and move back. Nothing moves, and nothing is asked.
 12. Right-click in the text with text, then with an image, on the desktop's clipboard. Paste is in the menu only for text. Over SSH, it is there only for text copied in yoke, and `Shift` with a right-click opens the terminal's own menu.
 13. Select part of a reply that has a tab with the mouse, press `Ctrl+C`, and paste it into a desktop program. The tab is there.
@@ -172,7 +176,7 @@ Do these in Ptyxis, and again in tmux.
 17. Over SSH, copy from a dialog in a terminal that accepts OSC 52. The text arrives. In Ptyxis nothing is copied, as the README says.
 18. Show the preview of a Markdown file, and drag its left edge. The line gets thicker, and both sides follow. In tmux, release over another pane and move back: the edge stays.
 19. Show the preview of a long Markdown file, and drag the handle on its right to both ends, with each theme. The text stays. Scroll the text: the preview follows again. In tmux, release over another pane and move back: the page stays.
-20. Open a project, and drag the line on the right of its pane. It gets thicker, and long names appear. Show a preview, and make the pane wide until the preview goes, and narrow until it is back. In tmux, release over another pane and move back: the line stays.
+20. Open a workspace, and drag the line on the right of its pane. It gets thicker, and long names appear. Show a preview, and make the pane wide until the preview goes, and narrow until it is back. In tmux, release over another pane and move back: the line stays.
 
 ### Results on 29 December 2026
 
@@ -188,7 +192,7 @@ Made at `b02d8ec` with Ptyxis (VTE 0.84). "Passed" was seen by a person; "by scr
 | 5 A file made by another program | Passed | By script | |
 | 6 Web link | Passed | Passed | By script: the address is shown |
 | 7 `--check` | Passed: 64 of 64 shortcuts, 6 of 8 widths agree | By script: 64 of 64 shortcuts, 8 of 8 widths agree | By script: 64 of 64 shortcuts |
-| 9 Menu in the project pane | Passed | By script | |
+| 9 Menu in the workspace pane | Passed | By script | |
 | 10 Dragging a file | Passed | Passed | |
 | 11 A drag that ends in another pane | | Passed | |
 | 12 Menu in the text | Passed | Passed, with text only | By script; `Shift` with a right-click, and pasting with `Ctrl+Shift+V`: passed |
@@ -233,14 +237,14 @@ The tab, for both servers:
 6. Attach a selection that is not saved, and ask about it.
 7. Show and hide past thinking, by mouse and by keyboard, also in a dialog that was opened again.
 8. Kill yoke during a second reply, and open the dialog again. The first exchange is there, and the second question says that no reply was kept.
-9. With a project open and tools on `ask`, ask something that needs a file. Close the question with `Esc`, look at the result, press `Enter`, and send it.
+9. With a workspace open and tools on `ask`, ask something that needs a file. Close the question with `Esc`, look at the result, press `Enter`, and send it.
 10. Refuse once, and then use Always. The next steps go out without a question.
 11. Change the server, and ask about what the other model has read.
 12. Quit, and open that dialog again. The steps are there, and tools are on `ask`.
 13. Drag over a part of a message that goes over two rows, and copy it with the right-click menu. Then use Copy All.
 14. With tools on `ask`, allow edits, and ask for changes in two files. Look at them, press `c`, look at the tabs, and undo one. Refuse another change.
 15. Stop the reply after a change was made, and send the question again. The model is told about its change. If it proposes the same one again, refuse it.
-16. With tools on `ask`, an instruction under `[prompt]`, and no project, ask for the days until a date. The model opens `time` without a question, the header names it, and the reply follows the instruction. **Show LLM System Prompt** shows it. In a project, ask for the days until a date that is in a file: only the file's result is asked about.
+16. With tools on `ask`, an instruction under `[prompt]`, and no workspace, ask for the days until a date. The model opens `time` without a question, the header names it, and the reply follows the instruction. **Show LLM System Prompt** shows it. In a workspace, ask for the days until a date that is in a file: only the file's result is asked about.
 
 ### Results on 29 December 2026
 
@@ -256,7 +260,7 @@ By script. Ollama 0.40.25 ran on another machine in the local network, with `qwe
 | Thinking | Passed: 657 tokens for a reply of one word, 149 s | Passed: 17 tokens, 1.8 s |
 | Whether stopping also stops the charges | | Yes: see below |
 
-**With tools, outside the editor.** By script, with `yoke --ask SERVER FOLDER`, a debug build and a small made-up project:
+**With tools, outside the editor.** By script, with `yoke --ask SERVER FOLDER`, a debug build and a small made-up workspace:
 
 | Check | Ollama | DeepSeek |
 |---|---|---|
@@ -286,7 +290,7 @@ By script. Ollama 0.40.25 ran on another machine in the local network, with `qwe
 
 For 6 with Ollama, the script itself reported a failure twice: it first waited only 150 seconds, and then did not find the answer on screen as soon as the reply ended. The answer was right in the dialog's file and in the copied reply, so the script probably looked too early.
 
-**Tools in the tab.** By script on the same day, with the debug build of `2ea65eb`'s code and real keys in tmux, and the same small project:
+**Tools in the tab.** By script on the same day, with the debug build of `2ea65eb`'s code and real keys in tmux, and the same small workspace:
 
 | Check | Ollama | DeepSeek |
 |---|---|---|
@@ -297,7 +301,7 @@ For 6 with Ollama, the script itself reported a failure twice: it first waited o
 
 **Selecting in the messages.** By script on the same day, with a debug build, real mouse events in tmux and DeepSeek: check 13 passed. A part of the question that went over two rows was pasted in the box as one line, and Copy LLM Dialog, run from the palette, kept the Markdown of the reply. Copying to the desktop was not tried.
 
-**Changing files.** By script on the same day, with `--ask SERVER FOLDER --edits` built from `2a28ad4`, and 20 tasks on a small made-up project: changing, inserting and deleting lines, lines that occur several times, CRLF, tabs, and changes in two files. The limit was 80% right.
+**Changing files.** By script on the same day, with `--ask SERVER FOLDER --edits` built from `2a28ad4`, and 20 tasks on a small made-up workspace: changing, inserting and deleting lines, lines that occur several times, CRLF, tabs, and changes in two files. The limit was 80% right.
 
 | | Ollama, thinking off | DeepSeek |
 |---|---|---|
@@ -309,7 +313,7 @@ In the task that went wrong, the text was there twice. The model corrected that 
 
 On 30 December 2026, the 20 tasks were done again with yoke 0.1.5 and the same local model with [draft tokens turned off](llm-optimizations.md): 20 of 20 right, every change fitting at the first try in 18, 50 steps in all, 30 to 84 seconds for a task. A download ran on the server at the same time.
 
-**Changing files in the tab.** By script on the same day, with debug builds, real keys in tmux and a small made-up project:
+**Changing files in the tab.** By script on the same day, with debug builds, real keys in tmux and a small made-up workspace:
 
 | Check | Ollama | DeepSeek |
 |---|---|---|
@@ -320,12 +324,12 @@ On 30 December 2026, both checks passed again with both servers, with the debug 
 
 Check 15 was done once with each server on each day. On 30 December, neither model proposed the finished change again. In a separate script with the same question, the local model proposed the finished change again in 2 of 3 tries.
 
-**Toolboxes and the system prompt in the tab.** By script on 30 December 2026, with a debug build, real keys in tmux and a small made-up project. The prompt still had the time zone in it:
+**Toolboxes and the system prompt in the tab.** By script on 30 December 2026, with a debug build, real keys in tmux and a small made-up workspace. The prompt still had the time zone in it:
 
 | Check 16 | Ollama | DeepSeek |
 |---|---|---|
-| Without a project | **Failed**: `time` was not opened, and the number of days was made up. The question asked for one line: [see the measurements](spec-llm-system-prompt.md#without-the-time-and-the-time-zone) | Passed |
-| In a project | Passed. Only the file's result was asked about | Passed, the same |
+| Without a workspace | **Failed**: `time` was not opened, and the number of days was made up. The question asked for one line: [see the measurements](spec-llm-system-prompt.md#without-the-time-and-the-time-zone) | Passed |
+| In a workspace | Passed. Only the file's result was asked about | Passed, the same |
 | The user's instruction, and Show LLM System Prompt | Passed | Passed |
 
 Found on the way: single line breaks in replies were shown as spaces. They are now kept.

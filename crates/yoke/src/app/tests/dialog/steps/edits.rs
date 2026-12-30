@@ -46,7 +46,7 @@ impl Run {
 
 #[test]
 fn a_change_is_made_in_a_tab_if_the_user_agrees() {
-    let (mut run, asked) = project("tools = 'on'\nedits = 'ask'");
+    let (mut run, asked) = workspace("tools = 'on'\nedits = 'ask'");
     run.header("(tools: on, edits)");
     fs::write(run.path("b.txt"), "one\r\ntwo\r\nthree\r\nfour\r\n").unwrap();
     run.send("fix");
@@ -140,7 +140,7 @@ fn a_change_is_made_in_a_tab_if_the_user_agrees() {
 
 #[test]
 fn sending_and_changing_are_two_questions() {
-    let (mut run, asked) = project("tools = 'ask'\nedits = 'ask'");
+    let (mut run, asked) = workspace("tools = 'ask'\nedits = 'ask'");
     let change = edit("a.txt", "text", "words");
     run.send("fix");
     run.next(&asked).call(&[READ, ("edit_file", &change)]);
@@ -173,7 +173,7 @@ fn sending_and_changing_are_two_questions() {
 
 #[test]
 fn a_change_is_made_only_to_the_text_it_was_shown_for() {
-    let (mut run, asked) = project("tools = 'on'\nedits = 'ask'");
+    let (mut run, asked) = workspace("tools = 'on'\nedits = 'ask'");
     fs::write(run.path("b.txt"), "b\n").unwrap();
     run.open_tab("a.txt");
     run.back();
@@ -243,7 +243,7 @@ fn a_change_is_made_only_to_the_text_it_was_shown_for() {
 
 #[test]
 fn a_change_that_was_not_made_never_looks_made() {
-    let (mut run, asked) = project("tools = 'on'\nedits = 'ask'\nnum-ctx = 1000");
+    let (mut run, asked) = workspace("tools = 'on'\nedits = 'ask'\nnum-ctx = 1000");
     let change = edit("a.txt", "text", "words");
     let call = [("edit_file", change.as_str())];
     let question = "Make 1 change in a.txt?";
@@ -291,7 +291,7 @@ fn a_change_that_was_not_made_never_looks_made() {
 
 #[test]
 fn a_question_after_a_stopped_change_knows_of_it() {
-    let (mut run, asked) = project("tools = 'on'\nedits = 'ask'");
+    let (mut run, asked) = workspace("tools = 'on'\nedits = 'ask'");
     run.send("fix");
     run.next(&asked)
         .call(&[("edit_file", &edit("a.txt", "text", "text\nmore"))]);
@@ -317,7 +317,7 @@ fn a_question_after_a_stopped_change_knows_of_it() {
 
 #[test]
 fn edits_are_allowed_for_a_dialog() {
-    let (mut run, _asked) = project("tools = 'off'");
+    let (mut run, _asked) = workspace("tools = 'off'");
     run.app.run_command(Command::ToggleEdits);
     assert!(run.app.notice.contains("turn on tools first"));
     run.app.use_tools(Tools::Ask);
@@ -332,7 +332,7 @@ fn edits_are_allowed_for_a_dialog() {
 
 #[test]
 fn stopping_edits_counts_before_the_question_about_them() {
-    let (mut run, asked) = project("tools = 'ask'\nedits = 'ask'");
+    let (mut run, asked) = workspace("tools = 'ask'\nedits = 'ask'");
     run.send("fix");
     run.next(&asked)
         .call(&[READ, ("edit_file", &edit("a.txt", "text", "words"))]);

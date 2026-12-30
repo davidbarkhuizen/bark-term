@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use yoke_core::{NextMatch, Query, Rope, Selection, explain, find_all, replace_all};
-use yoke_project::{CHANGED, NOT_UTF8};
 use yoke_tui::Field;
+use yoke_workspace::{CHANGED, NOT_UTF8};
 
 use super::{App, Message, Wait};
 use crate::command::Command;
@@ -82,7 +82,8 @@ impl App {
     /// The matches to mark on screen.
     pub(super) fn marked(&self) -> Vec<Range<usize>> {
         let Some(Prompt::Find(FindBar {
-            in_project: false, ..
+            in_workspace: false,
+            ..
         })) = self.prompt
         else {
             return Vec::new();
@@ -113,8 +114,8 @@ impl App {
         if let Some(error) = &self.find.error {
             return summary + error;
         }
-        let in_project = matches!(&self.prompt, Some(Prompt::Find(bar)) if bar.in_project);
-        if in_project || self.find.pattern.is_empty() {
+        let in_workspace = matches!(&self.prompt, Some(Prompt::Find(bar)) if bar.in_workspace);
+        if in_workspace || self.find.pattern.is_empty() {
             return summary;
         }
         let Some(all) = self.matches() else {
@@ -153,7 +154,7 @@ impl App {
 
     // ---- the bar ----
 
-    pub(super) fn open_find(&mut self, replace: bool, in_project: bool) {
+    pub(super) fn open_find(&mut self, replace: bool, in_workspace: bool) {
         let document = &self.documents[self.current];
         let range = document.buffer.primary().range();
         let rope = document.buffer.rope();
@@ -165,8 +166,8 @@ impl App {
                 self.find.pattern = escape(&self.find.pattern);
             }
         }
-        let label = if in_project {
-            "Find in project"
+        let label = if in_workspace {
+            "Find in workspace"
         } else {
             "Find"
         };
@@ -178,7 +179,7 @@ impl App {
             pattern,
             replacement,
             second: false,
-            in_project,
+            in_workspace,
             origin: range.start,
         }));
         self.pattern_changed();
@@ -193,7 +194,7 @@ impl App {
         if let Some(field) = &bar.replacement {
             self.find.template = field.text();
         }
-        if bar.in_project {
+        if bar.in_workspace {
             self.find.error = None;
             if !self.find.pattern.is_empty() {
                 self.find.error = self.find.query().err();
@@ -225,8 +226,8 @@ impl App {
         let Some(Prompt::Find(bar)) = &self.prompt else {
             return;
         };
-        if bar.in_project {
-            self.start_project_search();
+        if bar.in_workspace {
+            self.start_workspace_search();
         } else if bar.second {
             self.replace_one();
         } else {
@@ -302,7 +303,7 @@ impl App {
 
     /// Keeps the marks right while the bar is open and the text changes.
     pub(super) fn refresh_matches(&mut self) {
-        let open = matches!(&self.prompt, Some(Prompt::Find(bar)) if !bar.in_project);
+        let open = matches!(&self.prompt, Some(Prompt::Find(bar)) if !bar.in_workspace);
         if open && self.find.error.is_none() && self.matches().is_none() {
             self.search(None);
         }
@@ -426,11 +427,11 @@ impl App {
     pub(super) fn replace_all_in_document(&mut self) {
         let Some(Prompt::Find(FindBar {
             replacement: Some(_),
-            in_project: false,
+            in_workspace: false,
             ..
         })) = &self.prompt
         else {
-            self.notice = "open Replace or Replace in Project first".into();
+            self.notice = "open Replace or Replace in Workspace first".into();
             return;
         };
         if self.find.pattern.is_empty() || !self.may_edit() {
@@ -442,15 +443,15 @@ impl App {
         self.compute_edits(current, Arc::new(query), template, Vec::new(), None);
     }
 
-    /// Works out replacements in the background. `project` is the number of
-    /// the project search that they belong to.
+    /// Works out replacements in the background. `workspace` is the number of
+    /// the workspace search that they belong to.
     pub(super) fn compute_edits(
         &self,
         index: usize,
         query: Arc<Query>,
         template: String,
         excluded: Vec<usize>,
-        project: Option<u64>,
+        workspace: Option<u64>,
     ) {
         let document = &self.documents[index];
         let (id, version) = (document.id, document.buffer.version());
@@ -463,7 +464,7 @@ impl App {
                 version,
                 edits,
                 count,
-                project,
+                workspace,
             }));
         });
     }
@@ -504,7 +505,7 @@ pub struct Edits {
     /// By character position.
     edits: Vec<(Range<usize>, String)>,
     count: usize,
-    pub project: Option<u64>,
+    pub workspace: Option<u64>,
 }
 
 type CharEdits = Vec<(Range<usize>, String)>;

@@ -28,18 +28,18 @@ Everything else is a proposal.
 
 ## 1. Summary
 
-With [tools](archive/spec-llm-tools.md), a model can read a project, and with [edits](archive/spec-llm-edits.md) propose changes to it. It cannot find out whether the assembler code that it wrote works. These tools let it assemble, link, run and step through a program.
+With [tools](archive/spec-llm-tools.md), a model can read a workspace, and with [edits](archive/spec-llm-edits.md) propose changes to it. It cannot find out whether the assembler code that it wrote works. These tools let it assemble, link, run and step through a program.
 
 ```
  model ◄── tools ──► yoke ◄── HTTP, or by SSH ─► the service ──► sandbox: as, ld, gdb, the program
                       │
-                      └─ asks the user, reads the project, shows what happens
+                      └─ asks the user, reads the workspace, shows what happens
 ```
 
 | Part | Does |
 |---|---|
-| **yoke** | Offers the tools to the model; asks the user; takes sources from the project, with unsaved text, by the rules of the tools for reading; shows calls and results |
-| **The service** | Holds workspaces and live sessions; builds, runs and debugs in a sandbox; keeps the limits |
+| **yoke** | Offers the tools to the model; asks the user; takes sources from the workspace, with unsaved text, by the rules of the tools for reading; shows calls and results |
+| **The service** | Holds build folders and live sessions; builds, runs and debugs in a sandbox; keeps the limits |
 
 Six points shape the design:
 
@@ -67,7 +67,7 @@ Six points shape the design:
 | RISC-V, MIPS and others | The dialog names RISC-V in its notes, but no signature accepts it |
 | Attaching to a running process | Section 6, `launch_gdb_session` |
 | Docker | Section 6.21 |
-| Creating files in the project | Decided for a second version of [edits](archive/spec-llm-edits.md#12-decisions) |
+| Creating files in the workspace | Decided for a second version of [edits](archive/spec-llm-edits.md#12-decisions) |
 | Tools for Rust, C++ and other languages | The service is made so that it can have them. The tools for them would be another specification |
 
 ## 3. Requirements
@@ -81,7 +81,7 @@ TOOL-17 is the last number in use [V].
 | TOOL-20 | yoke starts no program for a model. Everything runs in the service, in its sandbox: without network, and without the user's files and environment. Without the service, these tools say so, and the rest goes on working |
 | TOOL-21 | Time, memory, processes, files and output are limited by the service. When a limit is reached, the model is told which one it was |
 | TOOL-22 | What is built sees only sources that the tools for reading can reach, as they are in the editor |
-| TOOL-23 | Nothing is written to the project. What is built stays in a workspace of the service, which is deleted with the tab |
+| TOOL-23 | Nothing is written to the workspace. What is built stays in a build folder of the service, which is deleted with the tab |
 | TOOL-24 | `Esc` ends a program that is running at once. It stops a debugger's program where it is, and the session stays. Closing the tab and quitting end all of it |
 | TOOL-25 | A result says what happened, in a form that is the same each time. If something was cut off, it says so |
 | TOOL-26 | If an external program is missing, the model is told its name, and the rest goes on working. yoke installs nothing |
@@ -116,7 +116,7 @@ TOOL-3 stays as it is: with `ask`, results are sent only after the user agrees. 
 | `simulate_cache_behavior` | Later | One of its results is not defined | |
 | `run_in_docker_container` | None | Replaced by the service's sandbox | |
 
-These 15 tools are a [toolbox](spec-llm-toolboxes.md), `assembler`. A model gets them only if the user opened the box for the project or the dialog, or if the model opened it because it needed it. The tools specification warns that many tools make a small model choose badly. The owner's answer is that the tools are made for a competent one. [Section 13](#13-trying-it-first) measures both, and a model that cannot use them does not have to be given them, as they are off at first.
+These 15 tools are a [toolbox](spec-llm-toolboxes.md), `assembler`. A model gets them only if the user opened the box for the workspace or the dialog, or if the model opened it because it needed it. The tools specification warns that many tools make a small model choose badly. The owner's answer is that the tools are made for a competent one. [Section 13](#13-trying-it-first) measures both, and a model that cannot use them does not have to be given them, as they are off at first.
 
 The parts are the order of work ([section 14](#14-order-of-work)). They are **[N]**.
 
@@ -138,7 +138,7 @@ They are checked as today: a missing, unknown or wrong argument gives an error, 
 | Argument | Rule |
 |---|---|
 | `source_code` | At most 16,000 characters, as in `edit_file`. A longer source has to be a file |
-| `source_path` | A file of the project, by the rules of `read_file`. Unsaved text counts |
+| `source_path` | A file of the workspace, by the rules of `read_file`. Unsaved text counts |
 
 **[N]** The dialog gives the assemblers only `source_code` and the C compiler only `source_path`. Here all three take either, but not both: `error: give source_code or source_path, not both`.
 
@@ -149,7 +149,7 @@ A step sees the text from before its own edits, as today. So a change and the as
 
 ### Files that are built
 
-Each dialog has a **build folder**: its workspace in the service. `output_file`, `input_objects`, `executable_path`, `binary_path` and `target_path` are names of files in it.
+Each dialog has a **build folder** in the service. `output_file`, `input_objects`, `executable_path`, `binary_path` and `target_path` are names of files in it.
 
 - A name has 1 to 100 letters, digits, `.`, `_` and `-`, and begins with a letter or digit. So it can be neither a path nor an option of a program.
 - **[C]** The dialog has full paths such as `/tmp/code.o`, and says that paths should be restricted. A name alone does that.
@@ -180,7 +180,7 @@ yoke's results are text, and errors begin with `error: ` [V]. The dialog's `Resu
 | `error: the user refused` | As today |
 | `error: session_busy: the program is still running` | For all tools of a session |
 | `error: file_not_found: there is no NAME. Built so far: code.o, sort` | A name that is not in the build folder. `execute_binary` says `not_found` instead, as in the dialog |
-| `error: there is no file src/x.asm in the project` | As for `read_file`. The model is not told why |
+| `error: there is no file src/x.asm in the workspace` | As for `read_file`. The model is not told why |
 | `error: timeout: stopped after 30 seconds` | A time limit |
 | `error: limit: more than 512 MB of memory` | Another limit that ended the program, if the service can tell |
 
@@ -198,7 +198,7 @@ Assembles a source into an object file with NASM.
 | `source_path` | text | one of the two | Section 5 | [N] |
 | `architecture` | `x86`, `x64` | yes | | [D] |
 | `output_file` | text | yes | Such as `code.o` | [C] a name |
-| `include_paths` | list of text | no | None. Folders of the project | [N] section 8 |
+| `include_paths` | list of text | no | None. Folders of the workspace | [N] section 8 |
 | `flags` | list of text | no | None | [D] |
 
 - The output format follows from `architecture`, and debug information is always asked for.
@@ -253,7 +253,7 @@ Compiles a C file that calls the assembler code, or is called by it. It makes an
 |---|---|---|---|---|
 | `source_path` | text | one of the two | Section 5 | [D] |
 | `source_code` | text | one of the two | Section 5 | [N] |
-| `include_paths` | list of text | no | None. Folders of the project | [D] |
+| `include_paths` | list of text | no | None. Folders of the workspace | [D] |
 | `libraries` | list of text | no | None | [D], but see below |
 | `output_file` | text | yes | Such as `wrapper.o` | [C] a name |
 
@@ -719,7 +719,7 @@ An example, after the workflow in the dialog. Each line is one step of the loop:
 | 7 | As step 2 | `exit_code: 0`, and the right output |
 
 - **Calls of a step run in order, and see what the earlier ones built.** If one fails, the next ones find no file, and say so.
-- A model can stay with `source_code` and never touch the project. The user then takes the source from the reply.
+- A model can stay with `source_code` and never touch the workspace. The user then takes the source from the reply.
 - The dialog's workflow begins with `generate_assembly`, which it never defines. No tool is needed: the model writes the text itself.
 - Its workflow checks the ABI before anything is assembled, but `abi_compliance_checker` needs a compiled file.
 - **20 steps for one question is too few for a debugger** that goes one instruction at a time. While a session is open, a question may have 100 [N]. This number is a guess, and a setting until it has been tested ([section 13](#13-trying-it-first)). `Esc` works as before, and the header shows the count. The other limits of the tools specification stay, also that on the size of what is sent.
@@ -745,7 +745,7 @@ The rule of the tools specification holds: reading private files, reading hostil
 
 - **The source** of the call, or the file of `source_path`, as it is in the editor
 - **What it may include:** the files in its own folder and in `include_paths`, without the folders below them, that `reach` allows. At most 300 files and 10 MB
-- **Nothing else.** The service never learns where the project is, and has no key
+- **Nothing else.** The service never learns where the workspace is, and has no key
 
 **On another machine,** these sources leave the user's machine. They go through SSH, which the service's own command `connect` keeps up. yoke itself connects only to `127.0.0.1`. The file that `connect` writes has the name of the machine, and the question to the user names it.
 
@@ -778,9 +778,9 @@ The rule of the tools specification holds: reading private files, reading hostil
 | | |
 |---|---|
 | `Esc` | Ends a job. Stops the program of a session where it is |
-| Closing the tab, quitting, turning off tools, stopping programs, opening another project | Deletes the workspace, and with it all that runs |
-| yoke crashes | The service deletes the workspace when it has not been used for a time |
-| The service ends | The next call says `no_service` or `session_invalid`. Sources are in the project or in the dialog, so nothing is lost |
+| Closing the tab, quitting, turning off tools, stopping programs, opening another workspace | Deletes the build folder, and with it all that runs |
+| yoke crashes | The service deletes the build folder when it has not been used for a time |
+| The service ends | The next call says `no_service` or `session_invalid`. Sources are in the workspace or in the dialog, so nothing is lost |
 
 ## 9. The service
 
@@ -799,7 +799,7 @@ In `llm.toml`:
 ```toml
 [toolboxes]
 # off, offer (the model opens it when it needs it) or open. For single
-# projects too: see the specification of toolboxes. This is the default.
+# workspaces too: see the specification of toolboxes. This is the default.
 assembler = "off"
 
 [programs]
@@ -827,13 +827,13 @@ The header says `tools: ask, edits, [assembler]`. While something runs, it says 
 | `yoke/src/tools/programs.rs` (new) | The tools: arguments, the sources to send, requests, and results in the form of section 6 |
 | `yoke/src/tools/service.rs` (new) | The client: finding the service, the secret, waiting, `after_stop`, errors |
 | `yoke/src/app/dialog/steps.rs` | The question, `Doing::Waiting` for it, the number of steps, and the words in the header |
-| `yoke/src/app/dialog.rs` | The workspace, the session and the user's answer belong to the `Dialog`, and end with it |
+| `yoke/src/app/dialog.rs` | The build folder, the session and the user's answer belong to the `Dialog`, and end with it |
 | `yoke/src/dialogs.rs` | None beyond that for toolboxes. Calls and results fit as they are |
 | `yoke/src/llm.rs`, `main.rs` | The settings of the service. `--boxes assembler` for `--ask` comes with toolboxes |
 | `yoke/src/command.rs` | The command |
 
 - **HTTP.** `yoke-llm` has `ureq` for the models' servers [V]. The client uses the same, so no new crate is expected. The size of the program is measured.
-- **Threads.** `Project::run` works on a thread already, with a flag that cancels it [V]. A request waits for a short time only, and then looks at the flag.
+- **Threads.** `Workspace::run` works on a thread already, with a flag that cancels it [V]. A request waits for a short time only, and then looks at the flag.
 - **No sandbox, no GDB and no process handling in yoke.** This is the main gain from the service.
 
 A tool looks like this to the model, as the others do:
@@ -860,7 +860,7 @@ A tool looks like this to the model, as the others do:
 - **Address:** any but `127.0.0.1` is refused, and the secret is not sent to it
 - **Connections** that break before, during and after a step
 - **Agreeing:** nothing runs before the answer, with `ask` and with `on`; refusing; taking it back while something runs; a dialog that is opened again
-- **Ending:** `Esc`, closing the tab and quitting, in each state. The workspace is deleted
+- **Ending:** `Esc`, closing the tab and quitting, in each state. The build folder is deleted
 - **A session across questions,** and across 100 steps
 
 **With the real service,** not in CI at first: the example `seven`, and the loop of section 7. The sandbox and its limits are tested in the service's own repository.
@@ -909,8 +909,8 @@ Open. The text above assumes the recommendations.
 | 4 | Add `continue_execution`, `run_gdb_command` and `close_gdb_session`, which the dialog does not have? | **Yes.** Debugging does not work without the first. The second replaces a tool for each feature of GDB |
 | 5 | `source_path` for assemblers, and `source_code` for C? | **Yes, both** |
 | 6 | Link with `cc` if the C library is used, in a tool that is named after `ld`? | **Yes.** The description says so |
-| 7 | May the tools look at programs that the project already has? The dialog wants to analyse existing code, but such files are mostly ignored by Git, and so out of reach | **Not at first.** Only what was built in the dialog |
-| 8 | How does a finished program get into the project? | **The source, through `edit_file`** or by the user's own hand. Creating files is planned for edits. Built files are not kept |
+| 7 | May the tools look at programs that the workspace already has? The dialog wants to analyse existing code, but such files are mostly ignored by Git, and so out of reach | **Not at first.** Only what was built in the dialog |
+| 8 | How does a finished program get into the workspace? | **The source, through `edit_file`** or by the user's own hand. Creating files is planned for edits. Built files are not kept |
 | 9 | Should the user be able to look into the session, or step by hand? | **Not at first.** The service would allow it, as a debugger in yoke that shares the session. That is a feature of its own |
 
 The questions about the service itself are in [its section 16](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#16-decisions-and-open-questions).

@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use toml::de::DeTable;
 use toml::{Table, Value};
 use yoke_core::{Indent, Rope};
-use yoke_project::{Fingerprint, Loaded, NOT_UTF8, SaveError, Store, absolute_var};
 use yoke_tui::LineEnds;
+use yoke_workspace::{Fingerprint, Loaded, NOT_UTF8, SaveError, Store, absolute_var};
 
 use crate::command::{COMMANDS, Keymap};
 use crate::themes;
@@ -153,12 +153,12 @@ pub fn create_settings(path: &Path) {
         // If this fails, changing a setting will say why.
         let _ = path.parent().map(fs::create_dir_all);
         let text = Rope::from_str(&Settings::default().file());
-        let _ = yoke_project::save(path, &text, false, &Fingerprint::Absent, None);
+        let _ = yoke_workspace::save(path, &text, false, &Fingerprint::Absent, None);
     }
 }
 
 fn load(path: &Path) -> Result<Loaded, String> {
-    match yoke_project::load(path) {
+    match yoke_workspace::load(path) {
         Ok(loaded) if loaded.lossy => Err(NOT_UTF8.into()),
         other => other.map_err(|error| error.to_string()),
     }
@@ -191,7 +191,7 @@ pub fn change_setting(
         };
         let new = with_setting(&old, name, value)?;
         let text = Rope::from_str(&new);
-        match yoke_project::save(path, &text, loaded.bom, &loaded.print, store) {
+        match yoke_workspace::save(path, &text, loaded.bom, &loaded.print, store) {
             Ok(_) => return Ok(new),
             Err(SaveError::Changed(_)) if tries.next().is_some() => {}
             Err(error) => return Err(error.to_string()),

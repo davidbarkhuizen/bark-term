@@ -4,9 +4,9 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use yoke_core::{Buffer, Format, Indent, Rope, Selection};
-use yoke_project::{Contents, Details, Fingerprint, Loaded};
 use yoke_syntax::{Highlights, Language, Request};
 use yoke_tui::{View, printable};
+use yoke_workspace::{Contents, Details, Fingerprint, Loaded};
 
 use crate::app::{Dialog, Page, Preview};
 use crate::disk::Id;

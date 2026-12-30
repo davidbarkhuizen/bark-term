@@ -1,4 +1,4 @@
-//! The edges that can be moved: that of the project tree, and that between a
+//! The edges that can be moved: that of the workspace tree, and that between a
 //! text and its preview.
 
 use yoke_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
@@ -23,7 +23,7 @@ const STEP: u16 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
-    /// On the right of the project tree.
+    /// On the right of the workspace tree.
     Tree,
     /// On the left of the preview.
     Preview,
@@ -143,13 +143,13 @@ impl App {
 
     /// Makes the tree wider or narrower by a command, or as wide as usual.
     pub(super) fn move_tree_edge(&mut self, wider: Option<bool>) {
-        if self.need_project().is_none() {
+        if self.need_workspace().is_none() {
             return;
         }
         // Not its place on screen, as the tree may have been shown since.
         let window = self.places.window;
         if self.tree.as_ref().is_some_and(|tree| !tree.visible) {
-            self.notice = "the project tree is hidden".into();
+            self.notice = "the workspace tree is hidden".into();
         } else if !tree_moves(window) {
             self.notice = "the window is too narrow to move the edge of the tree".into();
         } else {
