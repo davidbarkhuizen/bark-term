@@ -73,6 +73,128 @@ fn the_mouse_selects_in_the_messages() {
     assert_eq!(run.copied(), "x");
 }
 
+impl Run {
+    /// The column, start and height of the handle beside the messages.
+    fn bar(&mut self) -> Option<(u16, u16, u16)> {
+        self.screen();
+        let handle = self.app.document().page()?.handle()?;
+        Some((handle.x, handle.y, handle.height))
+    }
+}
+
+/// A reply that makes 24 rows with what is above it.
+fn long_reply() -> (Run, Receiver<Asked>) {
+    let lines: Vec<_> = (0..20).map(|i| format!("line {i}")).collect();
+    let (mut run, asked) = replied(&lines.join("\\n"));
+    run.shows("line 19");
+    (run, asked)
+}
+
+#[test]
+fn the_messages_have_a_scroll_bar() {
+    let (mut run, _asked) = long_reply();
+    assert_eq!((run.top(), run.bar()), (19, Some((69, 6, 1))));
+    assert!(run.screen()[6].ends_with('│'));
+    // Taking it scrolls nothing. It selects nothing either, and the keys
+    // still go to the box.
+    run.mouse(DOWN, 69, 6);
+    assert_eq!(run.top(), 19);
+    run.mouse(DRAG, 5, 2);
+    assert_eq!((run.top(), run.bar()), (0, Some((69, 2, 1))));
+    run.mouse(DRAG, 5, 11);
+    assert_eq!(run.top(), 19);
+    run.mouse(UP, 5, 11);
+    run.mouse(DRAG, 69, 2);
+    assert_eq!(run.top(), 19);
+    run.mouse(DOWN, 69, 4);
+    run.mouse(UP, 69, 4);
+    assert_eq!((run.top(), run.bar()), (10, Some((69, 4, 1))));
+    assert!(!run.marked());
+    assert_eq!(run.app.focus, Focus::Editor);
+    // The box below has a bar of its own.
+    for _ in 0..9 {
+        run.press("alt+enter");
+    }
+    run.screen();
+    let (box_bar, top) = (run.app.places.handle.unwrap(), run.top());
+    assert!(box_bar.y > 6 && box_bar.x == 69);
+    let line = run.app.document().view.top_line();
+    run.mouse(DOWN, 69, box_bar.y);
+    run.mouse(DRAG, 69, 1);
+    assert!(run.app.document().view.top_line() < line);
+    assert_eq!(run.top(), top);
+
+    // Without a handle, the column is part of the messages.
+    let (mut run, _asked) = replied("short");
+    assert_eq!(run.bar(), None);
+    assert_eq!(run.app.document().page().unwrap().area.width, 69);
+    run.mouse(DOWN, 69, 3);
+    run.mouse(UP, 69, 3);
+    assert_eq!(run.app.focus, Focus::Preview);
+}
+
+#[test]
+fn the_bar_and_a_selection_in_the_messages_stay_apart() {
+    let (mut run, _asked) = long_reply();
+    // A selection goes on over the bar.
+    run.mouse(DOWN, 0, 3);
+    run.mouse(DRAG, 69, 4);
+    assert_eq!(run.top(), 19);
+    run.press("ctrl+c");
+    assert_eq!(run.copied(), "line 16\nline 17");
+    // Its release was missed. The bar scrolls, and leaves it as it is.
+    run.mouse(DOWN, 69, 6);
+    run.mouse(DRAG, 3, 2);
+    assert_eq!(run.top(), 0);
+    run.mouse(UP, 3, 2);
+    run.mouse(DRAG, 3, 5);
+    assert_eq!(run.top(), 0);
+    run.press("ctrl+c");
+    assert_eq!(run.copied(), "line 16\nline 17");
+}
+
+#[test]
+fn the_bar_leaves_and_finds_the_end_of_a_growing_reply() {
+    let (mut run, asked) = dialog();
+    run.typed("ask");
+    run.press("enter");
+    let mut reply = next(&asked);
+    for i in 0..20 {
+        reply.reply(&format!("row {i}\\n\\n"));
+    }
+    run.shows("row 19");
+    let grow = |run: &mut Run, reply: &mut Asked, text: &str| {
+        let page = |run: &mut Run| run.app.document().page().unwrap().sheet.height();
+        let before = page(run);
+        reply.reply(&format!("{text}\\n\\n"));
+        let end = Instant::now() + Duration::from_secs(10);
+        while page(run) == before {
+            assert!(Instant::now() < end);
+            run.screen();
+            run.app.ask_for_dialog();
+            if let Ok(message) = run.messages.recv_timeout(Duration::from_millis(5)) {
+                run.app.handle(message);
+            }
+        }
+        run.screen();
+    };
+    // Held at the end, that stays in sight.
+    run.mouse(DOWN, 69, 6);
+    let top = run.top();
+    grow(&mut run, &mut reply, "row 20");
+    assert_eq!(run.top(), top + 2);
+    // Away from it, the messages stay where they are.
+    run.mouse(DRAG, 69, 4);
+    let top = run.top();
+    grow(&mut run, &mut reply, "row 21");
+    assert_eq!(run.top(), top);
+    run.mouse(DRAG, 69, 7);
+    run.mouse(UP, 69, 7);
+    let top = run.top();
+    grow(&mut run, &mut reply, "row 22");
+    assert_eq!(run.top(), top + 2);
+}
+
 #[test]
 fn a_link_opens_when_the_button_is_released() {
     let (mut run, _asked) = replied("open [a.txt](a.txt) now");
@@ -150,7 +272,10 @@ fn a_selection_stays_while_a_reply_grows() {
     run.press("enter");
     let mut reply = next(&asked);
     reply.reply("one\\n\\ntwo\\n\\n");
-    let row = |screen: Vec<String>| screen.iter().position(|row| row == "one").unwrap() as u16;
+    let row = |screen: Vec<String>| {
+        let one = screen.iter().position(|row| without_bar(row) == "one");
+        one.unwrap() as u16
+    };
     let first = row(run.shows("two"));
     run.mouse(DOWN, 0, first);
     reply.reply("three\\n\\n");

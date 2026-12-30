@@ -1444,6 +1444,7 @@ impl App {
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
             // The end of an earlier selection may never have been reported.
             self.dragging = false;
+            self.selecting = false;
         }
         let (x, y) = (mouse.column, mouse.row);
         if mouse.kind == MouseEventKind::Down(MouseButton::Right)
@@ -1454,8 +1455,8 @@ impl App {
             return;
         }
         if self.mouse_on_edge(mouse)
-            || self.mouse_in_messages(mouse)
             || self.mouse_on_scroll_bar(mouse)
+            || self.mouse_in_messages(mouse)
         {
             return;
         }

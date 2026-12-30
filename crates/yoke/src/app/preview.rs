@@ -295,8 +295,6 @@ impl App {
             (MouseEventKind::Down(MouseButton::Left), _) => {
                 let Some(edge) = over else { return false };
                 self.edge.held = Some(mouse.column - edge.x);
-                // Its end may not have been reported either.
-                self.selecting = false;
             }
             (MouseEventKind::Drag(MouseButton::Left), Some(column)) if edge.is_some() => {
                 let area = self.places.text;
