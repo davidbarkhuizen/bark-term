@@ -1,0 +1,21 @@
+# Archive
+
+Specifications, results and plans of finished work. They say why something was built as it is, and how it was at that time, with paths and lines of the code from then. They are no longer kept up to date.
+
+**What holds today** is in [the specification](../spec-v0.1.md), which has every requirement, and in [the checks](../checks.md).
+
+| Document | About | Requirements | Built |
+|---|---|---|---|
+| [m0-results.md](m0-results.md) | The first prototype: speed, toolkit, keys | Targets of section 5 | 27 December 2026 |
+| [spec-project-pane.md](spec-project-pane.md) | Menu of the project pane, and moving files | TREE | 28 December 2026 |
+| [spec-editor-menu.md](spec-editor-menu.md) | Menu in the text | EDIT-19, EDIT-20 | 29 December 2026 |
+| [spec-settings.md](spec-settings.md) | Settings file and themes | CONF-3 to CONF-9 | 29 December 2026 |
+| [spec-llm-dialog.md](spec-llm-dialog.md) | Dialogs with language models, and the two servers | LLM-1 to LLM-17 | 29 December 2026 |
+| [spec-llm-tools.md](spec-llm-tools.md) | Tools with which a model reads the project | TOOL-1 to TOOL-10 | 29 December 2026 |
+| [spec-llm-edits.md](spec-llm-edits.md) | Changes that a model proposes | TOOL-11 to TOOL-17 | 29 December 2026 |
+| [workplan-review-fixes.md](workplan-review-fixes.md) | Seven bugs from a review of the code | | 29 December 2026 |
+| [spec-clipboard.md](spec-clipboard.md) | Windows line ends, and copying from dialogs | EDIT-22 to EDIT-24, LLM-14, LLM-15 | 30 December 2026 |
+| [spec-preview-scroll-bar.md](spec-preview-scroll-bar.md) | Scroll bar of the Markdown preview | MD-7, MD-8 | 30 December 2026 |
+| [spec-project-pane-edge.md](spec-project-pane-edge.md) | Movable edge of the project pane | TREE-11 | 30 December 2026 |
+
+When a feature is built, its requirements go into the specification, and its own document comes here.

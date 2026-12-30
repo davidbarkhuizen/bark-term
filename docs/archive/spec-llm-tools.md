@@ -396,7 +396,7 @@ Running programs is a different matter. It would need a sandbox, as a program ca
 - **The screen:** rows folded and unfolded, a hostile tool name with control characters, a narrow window
 - **Links:** a web link asks after a tool was used, and not before
 
-**With the real servers,** in each pull request that touches `yoke-llm`, with results in [checks.md](checks.md):
+**With the real servers,** in each pull request that touches `yoke-llm`, with results in [checks.md](../checks.md):
 
 1. A question that needs one file, and one that needs a search and then a file.
 2. Stopping during the second request.
@@ -434,4 +434,4 @@ All of it is merged. One pull request at a time, each merged before the next beg
 | 1 | `yoke-llm`: thinking sent back in every dialog; tools, calls and results on the wire. `tools.rs` and the rules of section 5. The loop in `--ask SERVER FOLDER` | The tests for the wire, the tools and their reach pass. The four questions in section 9 have answers, and this document is corrected. The dialog specification no longer says that thinking is left out | #54 |
 | 2 | Steps in the dialog's file and on screen, with rows that fold | A file with steps, made by a test, is shown, folded and sent again | #55 |
 | 3 | The loop in the tab, with limits, stopping, asking, the setting and Change LLM Tools; asking before web links | TOOL-1 to TOOL-10, with both servers | #56 |
-| 4 | README, the changes to LLM-9 and to the dialog specification, and the checks by hand | [checks.md](checks.md) has a row for each requirement | #57 |
+| 4 | README, the changes to LLM-9 and to the dialog specification, and the checks by hand | [checks.md](../checks.md) has a row for each requirement | #57 |

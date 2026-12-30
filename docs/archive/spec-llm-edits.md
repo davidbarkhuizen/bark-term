@@ -251,7 +251,7 @@ For each server, at least 20 tasks. Recorded are how many changes fit at the fir
 
 **The limit:** at least 80% with the right effect. If the local model stays below that, the form in section 3 is reconsidered before anything else is built.
 
-**Result:** DeepSeek got 20 of 20 right, and the local model 19 of 20. [checks.md](checks.md#results-on-29-december-2026-1) has the details.
+**Result:** DeepSeek got 20 of 20 right, and the local model 19 of 20. [checks.md](../checks.md#results-on-29-december-2026-1) has the details.
 
 Also tried here: a question that directly follows a result (section 5). Both servers accept it. DeepSeek saw that the change was made. The local model often proposed the same change again, in 2 of 3 tries, and a note that the change was made did not reliably prevent it. So there is no such note. The user sees the change again, and can refuse it.
 
@@ -277,10 +277,10 @@ One pull request at a time, each merged before the next begins.
 
 | PR | What | Done when |
 |---|---|---|
-| 1 | `edit_file` in `tools.rs`, and `--ask` with `--edits` | Section 9 is done, and its results are in [checks.md](checks.md) |
+| 1 | `edit_file` in `tools.rs`, and `--ask` with `--edits` | Section 9 is done, and its results are in [checks.md](../checks.md) |
 | 2 | Errors that tell something; exchanges with changes are sent again | The tests for each pass. The model still cannot change anything in the editor |
 | 3 | The rows, the question, making the changes, the setting and the command | TOOL-11 to TOOL-17, with both servers |
-| 4 | README, the changes to the other two specifications, and the checks by hand | [checks.md](checks.md) has a row for each requirement |
+| 4 | README, the changes to the other two specifications, and the checks by hand | [checks.md](../checks.md) has a row for each requirement |
 
 ## 12. Decisions
 

@@ -1,6 +1,6 @@
 # Checks
 
-How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](spec-llm-dialog.md), in [that of their tools](spec-llm-tools.md) and in [that of line ends and copying](spec-clipboard.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
+How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md) and in [that of line ends and copying](archive/spec-clipboard.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
 
 ## Requirements
 
@@ -117,7 +117,7 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 
 ## Quality targets
 
-Measured with `tools/measure.py` on 29 December 2026, with the release build of `4d26515` and soft wrap on, on the reference machine described in [the M0 results](m0-results.md).
+Measured with `tools/measure.py` on 29 December 2026, with the release build of `4d26515` and soft wrap on, on the reference machine described in [the M0 results](archive/m0-results.md).
 
 | Measure | Target | Result |
 |---|---|---|
@@ -177,7 +177,7 @@ Made at `b02d8ec` with Ptyxis (VTE 0.84). "Passed" was seen by a person; "by scr
 | 13 to 17 Line ends and copying from dialogs | 13 to 16 by script: see below | See below | 17 only imitated: see below |
 | The connection is lost with unsaved text (SSH-3) | | | By script: the editor ends, the file is unchanged, and the text is offered and restored |
 
-The scripts for tmux ran in a private tmux that was not shown in Ptyxis. The two widths that differ in Ptyxis are those of joined emoji and ❤️, as in [the M0 results](m0-results.md).
+The scripts for tmux ran in a private tmux that was not shown in Ptyxis. The two widths that differ in Ptyxis are those of joined emoji and ❤️, as in [the M0 results](archive/m0-results.md).
 
 On 30 December 2026, with the code of #67, scripts tried parts of checks 13, 15 and 16 without the real desktop:
 
@@ -203,7 +203,7 @@ They were not tried in Ptyxis on Wayland.
 
 ## Checks of language models
 
-Do these with `yoke --ask ollama` and `yoke --ask deepseek` in every pull request that touches `yoke-llm`. The list is in [the specification](spec-llm-dialog.md#10-tests).
+Do these with `yoke --ask ollama` and `yoke --ask deepseek` in every pull request that touches `yoke-llm`. The list is in [the specification](archive/spec-llm-dialog.md#10-tests).
 
 The tab, for both servers:
 
@@ -287,6 +287,8 @@ For 6 with Ollama, the script itself reported a failure twice: it first waited o
 | Steps in all | 45 | 49 |
 
 In the task that went wrong, the text was there twice. The model corrected that after the error, but also added an empty line. Ollama ran without a GPU, and took 42 to 109 seconds for a task when nothing else used it.
+
+On 30 December 2026, the 20 tasks were done again with yoke 0.1.5 and the same local model with [draft tokens turned off](llm-optimizations.md): 20 of 20 right, every change fitting at the first try in 18, 50 steps in all, 30 to 84 seconds for a task. A download ran on the server at the same time.
 
 **Changing files in the tab.** By script on the same day, with debug builds, real keys in tmux and a small made-up project:
 
