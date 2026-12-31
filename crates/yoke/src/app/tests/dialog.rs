@@ -4,11 +4,12 @@ mod export;
 mod messages;
 mod steps;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::thread;
 
 use super::*;
+use crate::tools::tests::http::{Request, closed};
 
 /// One question to the server.
 struct Asked {
@@ -39,10 +40,8 @@ impl Asked {
     }
 
     /// Waits until the editor closes the connection.
-    fn closed(mut self) {
-        let wait = Some(Duration::from_secs(10));
-        self.stream.set_read_timeout(wait).unwrap();
-        assert!(matches!(self.stream.read(&mut [0]), Ok(0)));
+    fn closed(self) {
+        closed(self.stream);
     }
 }
 
@@ -88,24 +87,14 @@ fn dialog_set(more: &str) -> (Run, Receiver<Asked>) {
 
 /// The first question loads a model, and only then has `late` a size.
 fn serve(mut stream: TcpStream, asked: &Sender<Asked>, loaded: &mut bool) {
-    let mut reader = BufReader::new(stream.try_clone().unwrap());
-    let (mut first, mut line, mut length) = (String::new(), String::new(), 0);
-    reader.read_line(&mut first).unwrap();
-    while reader.read_line(&mut line).unwrap() > 2 {
-        let lower = line.to_lowercase();
-        if let Some(value) = lower.strip_prefix("content-length:") {
-            length = value.trim().parse().unwrap();
-        }
-        line.clear();
-    }
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body).unwrap();
+    let request = Request::read(&stream);
+    let first = &request.line;
     write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
     if first.starts_with("GET /api/tags") {
         let models = r#"{"models":[{"name":"small:latest"},{"name":"big","remote_model":"b"}]}"#;
         write!(stream, "{models}").unwrap();
     } else if first.starts_with("POST /api/show") {
-        let big = String::from_utf8(body).unwrap().contains("big");
+        let big = request.json()["model"] == "big";
         let details = if big {
             r#"{"thinking":{"values":["low","high"]},"serving_context_length":8,"capabilities":[]}"#
         } else {
@@ -113,7 +102,7 @@ fn serve(mut stream: TcpStream, asked: &Sender<Asked>, loaded: &mut bool) {
         };
         write!(stream, "{details}").unwrap();
     } else if first.starts_with("POST /api/chat") {
-        let mut body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let mut body = request.json();
         let messages = body["messages"].as_array_mut().unwrap();
         // A dialog from an older yoke has none.
         let first = if messages[0]["role"] == "system" {

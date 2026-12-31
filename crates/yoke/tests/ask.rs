@@ -7,10 +7,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
-use std::time::Duration;
 
 use rustix::process::{Pid, Signal, kill_process};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+
+use http::{Request, WAIT, respond};
+
+// Also for the tests inside the program, which use all of it.
+#[allow(dead_code)]
+#[path = "../src/tools/tests/http.rs"]
+mod http;
 
 /// Nothing is there, so going through it would fail.
 const NOWHERE: &str = "http://127.0.0.1:1";
@@ -34,22 +40,9 @@ fn ollama_at(listener: TcpListener) -> (String, Receiver<String>) {
 }
 
 fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
-    let mut reader = BufReader::new(stream.try_clone().unwrap());
-    let (mut line, mut length) = (String::new(), 0);
-    let mut heading = String::new();
-    reader.read_line(&mut heading).unwrap();
-    while reader.read_line(&mut line).unwrap() > 2 {
-        let lower = line.to_lowercase();
-        if let Some(value) = lower.strip_prefix("content-length:") {
-            length = value.trim().parse().unwrap();
-        }
-        line.clear();
-    }
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body).unwrap();
-    let body = String::from_utf8(body).unwrap();
+    let request = Request::read(&stream);
     // The system prompt has words that mean something here.
-    let mut dialog: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let mut dialog = request.json();
     if let Some(messages) = dialog["messages"].as_array_mut() {
         messages.retain(|message| message["role"] != "system");
     }
@@ -57,13 +50,9 @@ fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
     let has = |text| dialog.contains(text);
     let wait = has("wait");
     // What the model can do. This is not a question.
-    if !heading.starts_with("POST /api/chat ") {
+    if !request.line.starts_with("POST /api/chat ") {
         let shown = r#"{"capabilities":["tools"],"serving_context_length":100000}"#;
-        let length = shown.len();
-        let _ = write!(
-            stream,
-            "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n{shown}"
-        );
+        let _ = respond(&mut stream, "200 OK", shown);
         return;
     }
     let edits = has("change it") && !has("tool_name");
@@ -72,7 +61,7 @@ fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
     let outside = has("ask others") && !has("tool_name");
     let calls =
         edits || creates || opens || outside || has("for ever") || has("look") && !has("tool_name");
-    asked(body);
+    asked(String::from_utf8(request.body).unwrap());
     if calls {
         let function = if outside {
             r#"{"name":"query_external_llm","arguments":{"question":"Which\nversion?"}}"#
@@ -94,7 +83,7 @@ fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
         return;
     }
     if wait {
-        let _ = reader.read(&mut [0]);
+        let _ = stream.read(&mut [0]);
         return;
     }
     let reply = "{\"message\":{\"content\":\"yes\\u001b[2J\"}}\n\
@@ -197,12 +186,12 @@ fn an_interrupt_stops_the_reply_and_not_the_dialog() {
     let mut child = start(folder.path(), &address, "");
     let mut input = child.stdin.take().unwrap();
     input.write_all(b"please wait\n").unwrap();
-    let body = sent.recv_timeout(Duration::from_secs(10)).unwrap();
+    let body = sent.recv_timeout(WAIT).unwrap();
     assert!(body.contains("please wait"));
     kill_process(Pid::from_child(&child), Signal::INT).unwrap();
     input.write_all(b"next\n").unwrap();
     // The question that was stopped is not sent again.
-    let body = sent.recv_timeout(Duration::from_secs(10)).unwrap();
+    let body = sent.recv_timeout(WAIT).unwrap();
     assert!(
         body.contains("next") && !body.contains("please wait"),
         "{body}"
@@ -325,7 +314,7 @@ fn the_terminal_keeps_the_steps_of_a_stopped_question() {
     let mut input = child.stdin.take().unwrap();
     // It reads the file, and then waits.
     input.write_all(b"look and wait\n").unwrap();
-    let body = || sent.recv_timeout(Duration::from_secs(10)).unwrap();
+    let body = || sent.recv_timeout(WAIT).unwrap();
     body();
     assert!(body().contains("1: from the file"));
     kill_process(Pid::from_child(&child), Signal::INT).unwrap();
@@ -369,7 +358,7 @@ fn the_terminal_waits_for_a_server_that_is_away() {
     input.write_all(b"two\n").unwrap();
     until("Trying again in 2 s]");
     let (_, sent) = ollama_at(TcpListener::bind(address).unwrap());
-    let body = sent.recv_timeout(Duration::from_secs(10)).unwrap();
+    let body = sent.recv_timeout(WAIT).unwrap();
     assert!(body.contains("two") && !body.contains("one"), "{body}");
     until("[5 tokens read, 1 written]");
     drop(input);
@@ -384,24 +373,11 @@ fn query_proxy() -> (String, Receiver<String>) {
     thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let (mut line, mut length) = (String::new(), 0);
-            while reader.read_line(&mut line).unwrap() > 2 {
-                if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
-                    length = value.trim().parse().unwrap();
-                }
-                line.clear();
-            }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let body = Request::read(&stream).json();
             send.send(body["query"].as_str().unwrap().to_owned())
                 .unwrap();
             let answer = serde_json::json!({ "uuid": body["uuid"], "answer": "seven" });
-            let answer = answer.to_string();
-            let length = answer.len();
-            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
-            write!(stream, "{head}{answer}").unwrap();
+            respond(&mut stream, "200 OK", &answer.to_string()).unwrap();
         }
     });
     (address, sent)

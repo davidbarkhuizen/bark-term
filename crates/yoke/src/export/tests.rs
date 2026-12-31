@@ -8,7 +8,7 @@ use super::*;
 use crate::approval::By;
 use crate::dialogs::{Attachment, Step};
 use crate::llm::Tools;
-use crate::tools::{Boxes, Served};
+use crate::tools::{self, Boxes, Served};
 
 fn exchange(question: &str, reply: &str, end: Option<End>) -> Exchange {
     Exchange {
@@ -36,11 +36,7 @@ fn exchange(question: &str, reply: &str, end: Option<End>) -> Exchange {
 }
 
 fn call(name: &str, arguments: &str, result: &str, why: Option<&str>) -> (Call, Outcome) {
-    let call = Call {
-        id: "x".into(),
-        name: name.into(),
-        arguments: arguments.into(),
-    };
+    let call = tools::tests::call(name, arguments);
     let why = why.map(str::to_owned);
     let outcome = Outcome::again(&call, result.into(), why.is_some(), why);
     (call, outcome)

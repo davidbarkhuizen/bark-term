@@ -1384,4 +1384,4 @@ fn label(call: &Call) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

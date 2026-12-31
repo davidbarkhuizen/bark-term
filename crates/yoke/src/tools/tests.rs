@@ -1,3 +1,5 @@
+pub(crate) mod http;
+
 use super::*;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -45,12 +47,7 @@ impl Place {
         });
         let private = [self.path("private")];
         let workspace = Workspace::new(&self.path(""), &private, open.collect()).unwrap();
-        let call = |(name, arguments): &(&str, &str)| Call {
-            id: "x".into(),
-            name: (*name).into(),
-            arguments: (*arguments).into(),
-        };
-        let calls: Vec<_> = calls.iter().map(call).collect();
+        let calls: Vec<_> = calls.iter().map(|(name, all)| call(name, all)).collect();
         workspace
             .with_edits(vec![
                 self.path("unsaved").canonicalize().unwrap_or_default(),
@@ -485,7 +482,7 @@ fn results_must_leave_room_in_the_context() {
     assert!(fits(None, used(1_000_000), &outcomes));
 }
 
-fn edit(path: &str, old: &str, new: &str) -> String {
+pub(crate) fn edit(path: &str, old: &str, new: &str) -> String {
     json!({ "path": path, "old_text": old, "new_text": new }).to_string()
 }
 
@@ -724,7 +721,7 @@ fn edits_are_only_offered_if_they_are_allowed() {
     assert!(outcome.result.contains("no tool named edit_file"));
 }
 
-fn call(name: &str, arguments: &str) -> Call {
+pub(crate) fn call(name: &str, arguments: &str) -> Call {
     Call {
         id: "x".into(),
         name: name.into(),
@@ -732,7 +729,7 @@ fn call(name: &str, arguments: &str) -> Call {
     }
 }
 
-fn names(allowed: &Allowed) -> Vec<String> {
+pub(crate) fn names(allowed: &Allowed) -> Vec<String> {
     allowed
         .tools()
         .iter()
@@ -740,15 +737,14 @@ fn names(allowed: &Allowed) -> Vec<String> {
         .collect()
 }
 
-/// Without a workspace.
+/// Without a workspace and tool servers.
+pub(crate) fn outcomes(allowed: &mut Allowed, calls: &[Call]) -> Vec<Outcome> {
+    let never = AtomicBool::new(false);
+    run(None, &Servers::default(), allowed, calls, &never)
+}
+
 fn step(allowed: &mut Allowed, calls: &[Call]) -> Vec<String> {
-    let outcomes = run(
-        None,
-        &Servers::default(),
-        allowed,
-        calls,
-        &AtomicBool::new(false),
-    );
+    let outcomes = outcomes(allowed, calls);
     outcomes.into_iter().map(|o| o.result).collect()
 }
 
@@ -826,13 +822,7 @@ fn an_opened_box_is_known_also_if_nothing_else_fits() {
     let mut allowed = Allowed::default();
     allowed.set(Toolbox::Time, State::Offer);
     let calls = [call("open_toolbox", TIME), call("get_day_of_week", DAY)];
-    let outcomes = run(
-        None,
-        &Servers::default(),
-        &mut allowed,
-        &calls,
-        &AtomicBool::new(false),
-    );
+    let outcomes = outcomes(&mut allowed, &calls);
     let outcomes = refuse_found(&calls, outcomes, FULL);
     assert!(outcomes[0].result.starts_with("Opened time."));
     assert_eq!(outcomes[1].result, format!("error: {FULL}"));
@@ -945,7 +935,7 @@ fn nothing_that_a_model_or_user_reads_says_project() {
     }
 }
 
-fn whole(path: &str, text: &str) -> String {
+pub(crate) fn whole(path: &str, text: &str) -> String {
     json!({ "path": path, "text": text }).to_string()
 }
 
@@ -1228,20 +1218,21 @@ fn only_a_file_that_was_read_in_full_is_replaced() {
     assert_eq!(place.good("read_file", end), "1: two\n");
     refused(place.replace_after(&[("read_file", end)], "ends", "x"));
 
+    // Whether the model knows a text of a file from what came of a call.
+    let knows = |call: &Call, outcome: &Outcome, name: &str, text: &str| {
+        let model = Message::Model {
+            text: String::new(),
+            thinking: String::new(),
+            calls: vec![call.clone()],
+        };
+        let known = Known::of(&[model, outcome.message(call, None)]);
+        let root = place.path("").canonicalize().unwrap();
+        known.has(&root, &root.join(name), &Rope::from_str(text))
+    };
     // It is not what the model read.
     let known = |changed: &str| {
-        let call = call(all.0, all.1);
         let outcome = place.call(all.0, all.1);
-        let calls = vec![call.clone()];
-        let (text, thinking) = (String::new(), String::new());
-        let model = Message::Model {
-            text,
-            thinking,
-            calls,
-        };
-        let known = Known::of(&[model, outcome.message(&call, None)]);
-        let root = place.path("").canonicalize().unwrap();
-        known.has(&root, &root.join("a.txt"), &Rope::from_str(changed))
+        knows(&call(all.0, all.1), &outcome, "a.txt", changed)
     };
     assert!(known("one\ntwo \nthree\n"));
     for changed in [
@@ -1258,17 +1249,8 @@ fn only_a_file_that_was_read_in_full_is_replaced() {
     fs::write(place.path("c"), "one\n").unwrap();
     let place_with = |name: &str, result: &str| {
         let call = call(name, &written.replace("\"b\"", "\"c\""));
-        let calls = vec![call.clone()];
-        let (text, thinking) = (String::new(), String::new());
         let result = Outcome::again(&call, result.into(), false, None);
-        let model = Message::Model {
-            text,
-            thinking,
-            calls,
-        };
-        let known = Known::of(&[model, result.message(&call, None)]);
-        let root = place.path("").canonicalize().unwrap();
-        known.has(&root, &root.join("c"), &Rope::from_str("one\n"))
+        knows(&call, &result, "c", "one\n")
     };
     assert!(place_with("create_file", "created c") && place_with("replace_file", "replaced c"));
     assert!(!place_with("create_file", "error: the user refused"));
