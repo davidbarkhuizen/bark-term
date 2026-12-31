@@ -406,3 +406,114 @@ fn text_in_a_line_is_exactly_as_it_is() {
         assert_eq!((spans.len(), spans[0].text.as_str()), (1, text));
     }
 }
+
+fn page(exchanges: &[Exchange], version: Version) -> String {
+    Export::of(exchanges, version, &zone()).html()
+}
+
+/// What comes after the styles, without white space between the tags.
+fn body(page: &str) -> String {
+    let body = page.split_once("<body>\n").unwrap().1;
+    body.replace(">\n", ">")
+}
+
+#[test]
+fn the_html_has_the_same_parts_in_the_same_order() {
+    let summary = body(&page(&dialog(), Version::Summary));
+    let expected = "<h1 class=\"title\">Why does this lock?</h1>\
+        <p class=\"note\">31 December 2026</p>\
+        <section class=\"you\"><h2 class=\"speaker\">You</h2>\
+        <p class=\"question\">Why does\nthis lock?</p>\
+        <p class=\"note\">attached: src/app.rs, lines 1-2 (1 KB)</p></section>\
+        <section class=\"model\"><h2 class=\"speaker\">small</h2>\
+        <div class=\"reply\"><p>I&#39;ll look.</p></div>\
+        <p class=\"tool\"><code>read_file a.rs (1 KB)</code></p>\
+        <p class=\"tool\"><code>read_file b: outside the workspace</code></p>\
+        <p class=\"tool\"><code>edit_file a.rs [yolo]</code></p>\
+        <p class=\"tool\"><code>edit_file: bad</code></p>\
+        <div class=\"reply\"><p>The <em>second</em> one:</p>\
+        <div class=\"language\">rust</div><pre><code>lock()\n</code></pre></div></section>\
+        <section class=\"you\"><h2 class=\"speaker\">You</h2>\
+        <p class=\"question\">And then?</p></section>\
+        <section class=\"model\"><h2 class=\"speaker\">big_one</h2>\
+        <div class=\"reply\"><p>Then it wor</p></div><p class=\"note\">[stopped]</p></section>";
+    assert!(summary.starts_with(expected), "{summary}");
+    assert!(summary.ends_with("</section></body></html>"));
+    for private in [
+        "You are",
+        "where?",
+        "aha",
+        "&lt;b&gt;",
+        "three",
+        "requests",
+        "10.0.0.7",
+    ] {
+        assert!(!summary.contains(private), "{private}");
+    }
+
+    let detail = body(&page(&dialog(), Version::Detail));
+    let mut rest = detail.as_str();
+    for part in [
+        "With file contents, thinking and the system prompt",
+        "<details><summary>system prompt: 14 characters</summary><pre>You are small.</pre></details>",
+        "<summary>attached: src/app.rs, lines 1-2 (1 KB)</summary><pre>a\n```\nb</pre>",
+        "<summary>thinking: 6 characters</summary><pre>where?</pre>",
+        "<p>I&#39;ll look.</p>",
+        "<summary><code>read_file a.rs (1 KB)</code></summary>\
+         <pre>{&quot;path&quot;:&quot;a.rs&quot;}</pre><pre>1: &lt;b&gt;\n</pre>",
+        "<summary><code>edit_file a.rs [yolo]</code> (2 lines go, 1 come)</summary>\
+         <pre><span class=\"gone\">- one\n</span><span class=\"gone\">- two\n</span>\
+         <span class=\"new\">+ three\n</span></pre><pre>changed a.rs</pre>",
+        "<pre>{</pre><pre>error: bad</pre>",
+        "<pre>aha</pre>",
+        "<p>The <em>second</em>",
+        "<p class=\"note\">3 requests, 5k tokens read, 40 written</p></section>",
+        "<pre>You are big.</pre></details><section class=\"you\">",
+        "(address left out)",
+    ] {
+        let at = rest.find(part);
+        rest = &rest[at.unwrap_or_else(|| panic!("no {part} in {rest}"))..];
+    }
+}
+
+#[test]
+fn nothing_from_outside_acts_in_the_html() {
+    for version in [Version::Summary, Version::Detail] {
+        let page = page(&hostile(), version);
+        assert!(!page.contains(['\u{1b}', '\u{202e}']), "{page}");
+        let mut open = Vec::new();
+        for part in page.split('<').skip(2) {
+            let tag = part.split_once('>').unwrap().0;
+            if let Some(end) = tag.strip_prefix('/') {
+                assert_eq!(open.pop(), Some(end), "{page}");
+                continue;
+            }
+            let name = tag.split(' ').next().unwrap();
+            let alone = ["meta", "br"].contains(&name);
+            let known = [
+                "html", "head", "title", "style", "body", "h1", "h2", "section", "p", "div",
+                "code", "pre", "details", "summary",
+            ];
+            assert!(alone || known.contains(&name), "{tag}: {page}");
+            // The words of the messages are nowhere in a tag.
+            assert!(
+                !["alert", "javascript", "[x]"]
+                    .iter()
+                    .any(|w| tag.contains(w)),
+                "{tag}"
+            );
+            if !alone {
+                open.push(name);
+            }
+        }
+        assert!(open.is_empty(), "{open:?}");
+        assert_eq!(page.matches("<section").count(), 4);
+        // It refers to nothing else.
+        assert!(
+            !["src=", "href=", "url(", "@import"]
+                .iter()
+                .any(|w| page.contains(w))
+        );
+        assert!(page.contains("default-src 'none'"));
+    }
+}

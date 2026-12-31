@@ -98,6 +98,18 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | LLM-18, LLM-19, LLM-21 | `a_model_is_told_where_it_is`, `a_model_that_takes_over_is_told_its_own_name`, `only_the_name_of_the_model_changes`, `the_model_is_told_what_the_user_wants` | Tab 16 |
 | LLM-20 | `instructions_are_joined`, `the_model_is_told_what_the_user_wants` | Tab 16 |
 | LLM-22 | By design: there is one text, and nothing asks which server it is for | |
+| LLM-23 | `markdown_opens_in_a_tab_and_is_saved_from_there`, `html_is_saved_without_a_tab`, `quitting_waits_for_an_export`, `names_come_from_the_first_question` | Tab 19 |
+| LLM-24 | `the_summary_is_the_conversation`, `the_html_has_the_same_parts_in_the_same_order`, `only_a_whole_dialog_is_exported` | Tab 19 |
+| LLM-25 | `the_summary_is_the_conversation`, `the_detail_has_all_of_it`, `the_html_has_the_same_parts_in_the_same_order` | Tab 19 |
+| LLM-26 | `folding_changes_neither_a_copy_nor_an_export` | |
+| LLM-27 | `nothing_reaches_the_next_message`, `commonmark_examples_stay_apart`, `no_message_changes_those_after_it`, `every_element_of_the_commonmark_examples_is_closed` | Tab 19 |
+| LLM-28 | `html_is_shown_as_text`, `a_browser_only_gets_what_is_harmless`, `nothing_from_outside_acts_in_the_html`, `no_message_changes_those_after_it` | |
+| LLM-29 | `the_summary_is_the_conversation`, `the_html_has_the_same_parts_in_the_same_order` | |
+| LLM-30 | By design: an export only reads the dialog, and nothing in it uses the network | |
+| LLM-31 | `nothing_from_outside_acts_in_the_html` | Tab 19 |
+| LLM-32 | | Tab 19 |
+| LLM-33 | `what_cannot_be_shown_is_there_as_source`, `a_browser_only_gets_what_is_harmless` | |
+| LLM-34 | `folding_changes_neither_a_copy_nor_an_export`, `only_a_whole_dialog_is_exported`, `the_mouse_selects_in_the_messages`, `copies_from_a_dialog_have_tabs_and_no_control_characters` | Tab 13 |
 | TOOL-1 | `files_are_listed_read_and_searched`, `a_model_can_read_a_workspace` | Tab 9 |
 | TOOL-2 | `tools_can_be_changed_for_a_dialog`, `another_server_has_a_setting_of_its_own`, `the_settings_for_models_are_read_and_mistakes_explained` | |
 | TOOL-3 | `nothing_that_a_tool_found_is_sent_before_the_user_agrees`, `the_user_can_refuse_or_always_agree`, `a_dialog_behind_another_tab_does_not_interrupt` | Tab 9, 10 |
@@ -276,6 +288,7 @@ The tab, for both servers:
 16. With tools on `ask`, an instruction under `[prompt]`, and no workspace, ask for the days until a date. The model opens `time` without a question, the header names it, and the reply follows the instruction. **Show LLM System Prompt** shows it. In a workspace, ask for the days until a date that is in a file: only the file's result is asked about.
 17. With tools on `on` and edits allowed, ask for a new file in a new folder. Nothing is there before `c`, and then it is in front. Ask for a file to be read and replaced completely. Then turn on yolo mode, and ask for a new file and a change: both are on disk without a question.
 18. With tools and edits on `ask`, choose each answer of the stand-in in **Change LLM Approval**, and ask for a change each time. The header names the answer. `ask` asks, `allow` changes the file without a question, and with `refuse` nothing changes and the row says why.
+19. Export a dialog with tools in all four ways. Look at the Markdown with `F8` and on GitHub, with a made-up dialog. Look at the HTML in Firefox and Chromium: narrow and wide, light and dark, folded and open, and with the network panel open, which stays empty except for the file.
 
 ### Results on 29 December 2026
 

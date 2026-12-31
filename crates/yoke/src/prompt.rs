@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use yoke_core::Rope;
 use yoke_tui::Field;
 use yoke_workspace::tree::Kind;
 use yoke_workspace::{Copy, Fingerprint};
@@ -7,7 +8,7 @@ use yoke_workspace::{Copy, Fingerprint};
 use crate::approval::Approval;
 use crate::command::{COMMANDS, Command, Keymap, Movement};
 use crate::disk::Id;
-use crate::export::Version;
+use crate::export::{Format, Version};
 use crate::llm::Tools;
 
 /// What a prompt can lead to.
@@ -37,7 +38,9 @@ pub enum Action {
     OpenDialog(PathBuf),
     ClearDialogs,
     /// Export the dialog in front, in one of its forms.
-    Export(Version),
+    Export(Format, Version),
+    /// Write it over what is there now.
+    OverwriteExport(PathBuf, Fingerprint, Rope),
     /// For the dialog in front.
     LlmServer(yoke_llm::Kind),
     LlmModel(String),
@@ -66,6 +69,8 @@ pub enum ToolAnswer {
 pub enum Prompt {
     Open(PathField),
     SaveAs(Id, PathField),
+    /// Asks where to save this text, which has no tab.
+    ExportTo(Rope, PathField),
     Line(Field),
     Find(FindBar),
     Name(Naming, Field),

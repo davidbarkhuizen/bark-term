@@ -723,7 +723,10 @@ fn draw_prompt(
         Prompt::Line(field) | Prompt::Name(_, field) => field,
         Prompt::Menu(_) => return None,
         Prompt::Find(bar) => &mut bar.pattern,
-        Prompt::Open(path) | Prompt::SaveAs(_, path) | Prompt::Move(_, path) => {
+        Prompt::Open(path)
+        | Prompt::SaveAs(_, path)
+        | Prompt::ExportTo(_, path)
+        | Prompt::Move(_, path) => {
             let area = above(path.names.len(), LIST);
             blank(screen, area, theme.bar);
             let more = path.names.len().saturating_sub(area.height.into());

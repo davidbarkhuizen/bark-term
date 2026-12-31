@@ -304,6 +304,18 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | LLM-20 | The user can add instructions, in general and for single workspaces. A workspace cannot add any by itself |
 | LLM-21 | The user can see exactly what is sent |
 | LLM-22 | It is the same for every server, except for that name |
+| LLM-23 | A dialog can be exported as one Markdown text, which opens in a tab of its own and can be saved from there, or as one HTML file, which is saved without a tab |
+| LLM-24 | An export has every question and reply in order, says who wrote what, and marks replies that were cut off, stopped or failed |
+| LLM-25 | Each format has two versions. The summary names attachments and tool calls, but has neither the texts of attachments, nor what tools found, nor thinking, nor the system prompt. The detail has all of these |
+| LLM-26 | It does not depend on what is folded on screen |
+| LLM-27 | No message can change how those after it are shown |
+| LLM-28 | HTML in a message is shown as text, and control characters are replaced as in copied text (LLM-15) |
+| LLM-29 | yoke adds nothing that says where the dialog was held: no address of a server, no path of the workspace |
+| LLM-30 | Exporting changes neither the dialog nor its file, and sends nothing |
+| LLM-31 | The HTML is a single file. It has no scripts, and showing it loads nothing from anywhere |
+| LLM-32 | The HTML can be read on narrow and wide screens, light and dark |
+| LLM-33 | Nothing that a message contains is lost in the HTML. What cannot be shown as meant, such as a formula or a diagram, is shown as its source |
+| LLM-34 | **Copy LLM Dialog** copies the text of the Markdown summary. While a reply arrives, it has what is there so far, marked as still arriving |
 
 **Tools** let the model read the workspace, and propose changes to it.
 
