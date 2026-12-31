@@ -73,6 +73,9 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | CONF-7 | `change_theme_applies_and_keeps_a_valid_theme` | |
 | CONF-8 | `lines_wrap_unless_the_settings_say_otherwise` | |
 | CONF-9 | `a_changed_settings_file_reaches_every_editor`, `a_read_from_before_a_change_does_not_undo_it` | |
+| DESK-1, DESK-2 | `the_launcher_is_two_files_that_can_be_taken_away`, `the_icon_is_small_and_has_nothing_from_elsewhere` | 21 |
+| DESK-3 | `the_launcher_is_two_files_that_can_be_taken_away` | 21 |
+| DESK-4 | `any_path_is_written_so_that_it_can_be_started`, `the_launcher_is_two_files_that_can_be_taken_away` | 21 |
 | KEY-1 | `everything_at_once`, `every_default_key_is_checked`, `keys_have_readable_names` | 7 |
 | KEY-2 | `names_and_default_keys_are_unique` | |
 | KEY-3 | `the_mouse_places_the_cursor_selects_scrolls_and_changes_tabs`, `the_mouse_uses_the_tree_and_the_results`, `the_move_command_asks_for_a_folder`, `pieces_are_never_typed` | |
@@ -268,6 +271,7 @@ Do these in Ptyxis, and again in tmux.
 18. Show the preview of a Markdown file, and drag its left edge. The line gets thicker, and both sides follow. In tmux, release over another pane and move back: the edge stays.
 19. Show the preview of a long Markdown file, and drag the handle on its right to both ends, with each theme. The text stays. Scroll the text: the preview follows again. In tmux, release over another pane and move back: the page stays.
 20. Open a workspace, and drag the line on the right of its pane. It gets thicker, and long names appear. Show a preview, and make the pane wide until the preview goes, and narrow until it is back. In tmux, release over another pane and move back: the line stays.
+21. Run `yoke --install-desktop`. yoke is among the apps with its icon, and starts. With Ptyxis, the dock shows its icon, and two windows are one entry. In Files, open a text file, two files, a folder and a file with a space in its name with yoke. Double-click a `.txt`, a `.md` and a `.toml` file: they open where they did before. After `yoke --remove-desktop`, the icon is gone.
 
 ### Results on 29 December 2026
 

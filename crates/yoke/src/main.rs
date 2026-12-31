@@ -7,6 +7,7 @@ mod disk;
 mod document;
 mod draw;
 mod export;
+mod launcher;
 mod llm;
 mod notes;
 mod prompt;
@@ -50,6 +51,8 @@ An LLM-integrated work environment for the terminal.
                                agree in the terminal to whatever goes to others
        --offer NAME,...        let the model open these itself
        --prompt FILE           replace the system prompt by the text of a file
+  yoke --install-desktop       add an icon among your apps, and to Open With
+  yoke --remove-desktop        take it away again
   yoke --version
 
 Use -- before a file name that starts with a dash.";
@@ -66,6 +69,8 @@ fn main() -> ExitCode {
             println!("yoke {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
+        ["--install-desktop"] => launcher::install(),
+        ["--remove-desktop"] => launcher::remove(),
         ["--check"] => require_terminal().and_then(|()| {
             let keys: Vec<_> = command::default_keys().map(command::Key::event).collect();
             yoke_tui::check(&keys)

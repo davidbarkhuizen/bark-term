@@ -234,6 +234,17 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 
 [The settings specification](archive/spec-settings.md) has the details.
 
+## Launcher
+
+| ID | Requirement |
+|---|---|
+| DESK-1 | `yoke --install-desktop` adds yoke with its icon to the user's apps, and `yoke --remove-desktop` takes it away. Both change only the launcher and the icon in the user's own folder for data, and need no root |
+| DESK-2 | With Ptyxis, the window has yoke's name and icon in the dock. Without it, yoke starts in the default terminal, and the window has that one's icon |
+| DESK-3 | Files offers yoke for text files and folders. Installing it does not make it the default for anything |
+| DESK-4 | The launcher starts the program that wrote it, wherever that is, and is hidden if it is not there any more |
+
+[The launcher's specification](archive/spec-launcher.md) says why. An icon needs a terminal that lets a window have another name, so a yoke that is started by typing `yoke` has the icon of its terminal.
+
 ## Keyboard and mouse
 
 | ID | Requirement |
