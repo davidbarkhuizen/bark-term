@@ -355,8 +355,13 @@ Tools let the model read the workspace, and propose changes to it.
 | TOOL-54 | Only a file that the model has read in full in that dialog can be replaced, and only if its text is still the same |
 | TOOL-55 | Once the user agrees, the text is replaced in the tab as one undo step, and saved |
 | TOOL-56 | Once the user agrees, a change from `edit_file` is saved too. Only a file with unsaved text of the user is changed and not saved |
+| TOOL-57 | A model can search a single file as well as a folder |
+| TOOL-58 | A search by a model says which files it left out because they are binary, and which it could not search completely. It names them, or the first of them if there are many |
+| TOOL-59 | If a search finds nothing because a pattern with a `\|` was taken literally, the model is told how to search for alternatives |
+| TOOL-60 | A model can read all of a line, however long it is |
+| TOOL-61 | A list of files says how large each is, and which are binary. A PDF counts as binary, for the user too |
 
-TOOL-18 to TOOL-28 are proposed in [the specification of tools for assembler](spec-llm-assembler-tools.md), and are not built.
+Some are only proposed, and are not built: TOOL-18 to TOOL-28 in [tools for assembler](spec-llm-assembler-tools.md), TOOL-62 to TOOL-68 in [reading PDF files](spec-llm-pdf.md), and TOOL-70 to TOOL-78 in [searching the web and fetching pages](spec-llm-fetch.md).
 
 The details and reasons are in the specifications of [tools](archive/spec-llm-tools.md), [toolboxes](archive/spec-llm-toolboxes.md), [the first boxes](archive/spec-llm-first-boxes.md), [changes](archive/spec-llm-edits.md) and [new files](archive/spec-llm-create-file.md).
 

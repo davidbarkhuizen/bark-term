@@ -53,6 +53,8 @@ pub enum SearchEvent {
         cut_short: bool,
         /// Files that may hold more matches, and why.
         incomplete: Vec<(PathBuf, String)>,
+        /// Files that were left out as they are binary.
+        binary: Vec<PathBuf>,
     },
 }
 
@@ -161,6 +163,7 @@ fn has_unread_rules(file: &Path) -> bool {
 impl Search<'_> {
     pub fn run(&self, send: impl Fn(SearchEvent) + Sync) {
         let incomplete = Mutex::new(Vec::new());
+        let binary = Mutex::new(Vec::new());
         let files = AtomicUsize::new(0);
         let count = AtomicUsize::new(0);
         let report = |path: &Path, why: String| {
@@ -208,7 +211,11 @@ impl Search<'_> {
                         }
                         add(found);
                     }
-                    Ok(None) => {}
+                    Ok(None) => {
+                        if let Ok(mut binary) = binary.lock() {
+                            binary.push(path.to_owned());
+                        }
+                    }
                     Err(error) => report(path, error.to_string()),
                 }
                 WalkState::Continue
@@ -225,6 +232,7 @@ impl Search<'_> {
                 files: files.into_inner(),
                 cut_short: full(),
                 incomplete: incomplete.into_inner().unwrap_or_default(),
+                binary: binary.into_inner().unwrap_or_default(),
             });
         }
     }

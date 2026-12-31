@@ -83,11 +83,11 @@ fn files_are_listed_read_and_searched() {
     ]);
     assert_eq!(
         place.good("list_files", ""),
-        ".hidden\nb.txt\nempty\nsrc/deep/a.rs\n"
+        ".hidden (1 B)\nb.txt (17 B)\nempty (0 B)\nsrc/deep/a.rs (11 B)\n"
     );
     assert_eq!(
         place.good("list_files", r#"{"folder":"./src/"}"#),
-        "src/deep/a.rs\n"
+        "src/deep/a.rs (11 B)\n"
     );
     let read = |arguments| place.good("read_file", arguments);
     assert_eq!(read(r#"{"path":"b.txt"}"#), "1: one\n2: two\n3: Two two\n");
@@ -227,11 +227,15 @@ fn nothing_private_is_reached() {
     place.open.push(("target/gone", "secret"));
 
     let listed = place.good("list_files", "{}");
-    assert_eq!(listed, ".gitignore\nsub/.gitignore\nsub/seen\n");
+    assert_eq!(
+        listed,
+        ".gitignore (14 B)\nsub/.gitignore (6 B)\nsub/seen (6 B)\n"
+    );
     let found = place.good("search_files", r#"{"pattern":"secret"}"#);
     assert_eq!(found, "[nothing found]\n");
     // One rule for all three.
-    for file in listed.lines() {
+    for line in listed.lines() {
+        let (file, _) = line.split_once(' ').unwrap();
         place.good("read_file", &format!(r#"{{"path":"{file}"}}"#));
     }
     assert_eq!(place.good("read_file", r#"{"path":"fine"}"#), "1: public\n");
@@ -293,7 +297,8 @@ fn long_results_are_cut_and_say_how_to_go_on() {
     let cut = place.good("read_file", r#"{"path":"wide"}"#);
     assert!(cut.starts_with("1: éé") && cut.chars().count() < LONGEST + 200);
     assert!(cut.ends_with(
-        "[this line is cut off: it is too long]\n\
+        "\n[this line is cut off: characters 1-15997 of 50000. Call read_file again with \
+         first_line 1 and first_character 15998 for more]\n\
          [lines 1-1 of 2. Call read_file again with first_line 2 for more]\n"
     ));
 
@@ -313,12 +318,94 @@ fn long_results_are_cut_and_say_how_to_go_on() {
     fs::write(place.path("one/x"), "").unwrap();
     assert_eq!(
         place.good("list_files", "{}"),
-        "long\nmany/ (300 files)\none/ (1 file)\nwide\n\
+        "long (49 KB)\nmany/ (300 files)\none/ (1 file)\nwide (101 KB)\n\
          [303 files in all. Use a folder to see what is in it]"
     );
     let many = place.good("list_files", r#"{"folder":"many"}"#);
     assert_eq!(many.lines().count(), FILES);
     place.open.clear();
+}
+
+#[test]
+fn all_of_a_very_long_line_can_be_read() {
+    let text: String = (0..40_000).map(|i| ['a', 'é', '日'][i % 3]).collect();
+    let place = Place::new(&[
+        ("wide", format!("{text}\r\nnext\n").as_bytes()),
+        ("fits", "x".repeat(LONGEST - 3).as_bytes()),
+    ]);
+    let read = |from: usize| {
+        let arguments = json!({ "path": "wide", "first_line": 1, "first_character": from });
+        place.good("read_file", &arguments.to_string())
+    };
+    let (mut whole, mut from) = (String::new(), 1);
+    let rest = loop {
+        let result = read(from);
+        assert!(result.chars().count() < LONGEST + 300);
+        let (line, rest) = result.split_once('\n').unwrap();
+        whole += line.strip_prefix("1: ").unwrap();
+        let Some((_, next)) = rest.split_once("first_character ") else {
+            break rest.to_owned();
+        };
+        from = next.split(' ').next().unwrap().parse().unwrap();
+    };
+    assert!(whole == text);
+    // The lines after it follow.
+    assert_eq!(rest, "2: next\n");
+    let place = |arguments| place.call("read_file", arguments);
+    assert_eq!(
+        place(r#"{"path":"wide","first_character":40001}"#).result,
+        "error: wide has only 40000 characters in line 1"
+    );
+    // One that just fits is not cut off.
+    assert!(!place(r#"{"path":"fits"}"#).result.contains('['));
+}
+
+#[test]
+fn a_search_says_what_it_left_out() {
+    let mut pdf = b"%PDF-1.1\n".to_vec();
+    pdf.resize(10_000, b'x');
+    let place = Place::new(&[
+        (".gitignore", b"hidden*\n"),
+        ("docs/a", b"one\ntwo\n"),
+        ("docs/b.pdf", &pdf),
+        ("docs/latin", b"one \xe9\n"),
+        ("hidden.pdf", &pdf),
+        ("zero", b"one\0"),
+    ]);
+    let search = |arguments| place.good("search_files", arguments);
+    assert_eq!(
+        search(r#"{"pattern":"two"}"#),
+        "docs/a:2: two\n[not searched completely: docs/latin]\n\
+         [not searched, as binary: docs/b.pdf, zero]\n"
+    );
+    // A single file.
+    assert_eq!(
+        search(r#"{"pattern":"one","folder":"docs/a"}"#),
+        "docs/a:1: one\n"
+    );
+    assert_eq!(
+        search(r#"{"pattern":"one","folder":"docs/b.pdf"}"#),
+        "[nothing found]\n[not searched, as binary: docs/b.pdf]\n"
+    );
+    // A model that forgets to say that it is a regular expression.
+    let literal = search(r#"{"pattern":"one|two","folder":"docs/a"}"#);
+    assert!(literal.starts_with("[nothing found]\n[the pattern was taken literally"));
+    let regex = search(r#"{"pattern":"one|two","regex":true,"folder":"docs/a"}"#);
+    assert_eq!(regex, "docs/a:1: one\ndocs/a:2: two\n");
+    assert_eq!(
+        search(r#"{"pattern":"six|ten","regex":true,"folder":"docs/a"}"#),
+        "[nothing found]\n"
+    );
+    assert_eq!(
+        place.good("list_files", r#"{"folder":"docs"}"#),
+        "docs/a (8 B)\ndocs/b.pdf (10 KB, binary)\ndocs/latin (6 B)\n"
+    );
+
+    for i in 0..NAMED {
+        fs::write(place.path(&format!("zero{i}")), b"\0").unwrap();
+    }
+    let many = place.good("search_files", r#"{"pattern":"two"}"#);
+    assert!(many.ends_with("zero7 and 2 more]\n"), "{many}");
 }
 
 #[test]
@@ -342,6 +429,10 @@ fn calls_have_short_labels() {
     assert_eq!(
         read(r#","first_line":"5","line_count":2"#),
         "read_file a, lines 5-6"
+    );
+    assert_eq!(
+        read(r#","first_line":5,"first_character":9"#),
+        "read_file a, from line 5, from character 9"
     );
     assert_eq!(label(&"é".repeat(99), "{bad").chars().count(), 61);
 }
@@ -942,10 +1033,13 @@ fn a_file_that_is_only_in_a_tab_is_seen_like_any_other() {
         ("c", "one\n"),
     ];
     let listed = place.good("list_files", "{}");
-    assert_eq!(listed, ".gitignore\na.txt\nc\nnew/b.txt\n");
+    assert_eq!(
+        listed,
+        ".gitignore (7 B)\na.txt (4 B)\nc (4 B)\nnew/b.txt (8 B)\n"
+    );
     assert_eq!(
         place.good("list_files", r#"{"folder":"new"}"#),
-        "new/b.txt\n"
+        "new/b.txt (8 B)\n"
     );
     assert_eq!(
         place.good("read_file", r#"{"path":"new/b.txt"}"#),
@@ -1095,6 +1189,12 @@ fn only_a_file_that_was_read_in_full_is_replaced() {
     let rest = read("long", 1350, 651);
     let rest = [parts[0], parts[1], ("read_file", &rest)];
     place.replace_after(&rest, "long", "x").change.unwrap();
+
+    // The end of a line is not the line.
+    fs::write(place.path("ends"), "one two\n").unwrap();
+    let end = r#"{"path":"ends","first_character":5}"#;
+    assert_eq!(place.good("read_file", end), "1: two\n");
+    refused(place.replace_after(&[("read_file", end)], "ends", "x"));
 
     // It is not what the model read.
     let known = |changed: &str| {

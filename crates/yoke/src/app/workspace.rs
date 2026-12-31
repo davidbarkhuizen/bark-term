@@ -255,6 +255,7 @@ impl App {
                 files,
                 cut_short,
                 incomplete,
+                ..
             } => {
                 results.finished = true;
                 results.searched = files;

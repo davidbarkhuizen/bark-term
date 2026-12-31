@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 use yoke_core::{Query, Rope, explain, with_line_ends};
 use yoke_llm::{Call, Message, Tool, Usage};
 use yoke_workspace::{
-    LoadError, OpenText, Rules, Search, SearchEvent, files, is_writable, load, place,
+    LoadError, OpenText, Rules, Search, SearchEvent, files, glance, is_writable, load, place,
 };
 
 pub use self::boxes::{Allowed, Boxes, State, Toolbox, is_opening};
@@ -48,13 +48,18 @@ const FILES: usize = 300;
 /// The most lines that a search returns. The model is told this.
 const LINES: usize = 100;
 
+/// The most files that a search names in one note.
+const NAMED: usize = 10;
+
 pub const NO_MORE: &str = "no more tools for this question: answer with what you have";
 /// What a classifier refused. It does not say who that was, or why.
 pub const NOT_ALLOWED: &str = "not allowed";
 pub const NOT_MADE: &str = "not made, as another change in this step failed";
 /// What `read_file` says about odd files.
 const EMPTY: &str = "[the file is empty]\n";
-const CUT_OFF: &str = "[this line is cut off: it is too long]";
+/// How a note begins about a line that is too long. It is also in the files of
+/// older dialogs.
+const CUT_OFF: &str = "[this line is cut off";
 
 pub const FULL: &str = "not sent: the context is nearly full. Answer with what you have";
 
@@ -76,7 +81,7 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
         tool(
             "list_files",
             "List the files in the user's workspace, or in one of its folders and all folders \
-             below it. If there are many, lists only what is directly in the folder. Files \
+             below it, each with its size, and marked if it is binary. If there are many, lists only what is directly in the folder. Files \
              that Git ignores are left out here and in the other tools, so they may exist.",
             json!({ "folder": text(folder) }),
             &[],
@@ -89,18 +94,28 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
                 "path": text("Relative to the workspace folder, such as src/main.rs"),
                 "first_line": number("Counting from 1. Default: 1"),
                 "line_count": number("Default: as many as fit"),
+                "first_character": number(
+                    "Where to begin in first_line, to read on in a very long line. Counting from \
+                     1. Default: 1",
+                ),
             }),
             &["path"],
         ),
         tool(
             SEARCH,
             "Find lines in the files of the user's workspace. Returns at most 100 lines, each \
-             as path:line: text.",
+             as path:line: text. Binary files, such as PDFs, are not searched.",
             json!({
-                "pattern": text("What to find, within one line"),
+                "pattern": text(
+                    "What to find, within one line. Taken literally, also | and *, unless regex \
+                     is true",
+                ),
                 "regex": flag("The pattern is a regular expression. Default: false"),
                 "match_case": flag("Default: false"),
-                "folder": text(folder),
+                "folder": text(
+                    "A folder, or a single file, relative to the workspace folder. Default: the \
+                     whole workspace",
+                ),
             }),
             &["pattern"],
         ),
@@ -517,7 +532,8 @@ impl Workspace {
         Ok((real, found))
     }
 
-    /// The model is not told why, or it might ask the user to change it.
+    /// A folder or a single file. The model is not told why there is nothing, or
+    /// it might ask the user to change it.
     fn folder(
         &self,
         arguments: &Arguments,
@@ -529,9 +545,6 @@ impl Workspace {
             why: Some(why),
             tells: false,
         })?;
-        if found == [real.clone()] {
-            return Err(format!("{folder} is a file, not a folder").into());
-        }
         Ok((real, found))
     }
 
@@ -540,9 +553,39 @@ impl Workspace {
         path.to_string_lossy().into_owned()
     }
 
+    /// A file in a list: its name, its size, and whether it is binary.
+    fn entry(&self, path: &Path) -> String {
+        let name = self.name(path);
+        let known = match self.open.get(path) {
+            Some(open) => Ok((open.text.len_bytes() as u64, false)),
+            None => glance(path),
+        };
+        match known {
+            Ok((bytes, false)) => format!("{name} ({})", size(bytes)),
+            Ok((bytes, true)) => format!("{name} ({}, binary)", size(bytes)),
+            Err(_) => name,
+        }
+    }
+
+    /// Some of these files, for a note.
+    fn some(&self, mut files: Vec<PathBuf>) -> String {
+        files.sort();
+        let names: Vec<_> = files.iter().take(NAMED).map(|f| self.name(f)).collect();
+        let more = match files.len() - names.len() {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        names.join(", ") + &more
+    }
+
     fn list(&self, arguments: &Arguments, cancel: &AtomicBool) -> Found {
         let (folder, found) = self.folder(arguments, cancel)?;
-        let mut names: Vec<_> = found.iter().map(|file| self.name(file)).collect();
+        if found == [folder.clone()] {
+            let name = arguments.text("folder")?.unwrap_or(".");
+            return Err(format!("{name} is a file, not a folder").into());
+        }
+        let mut names = Vec::new();
+        let mut total = found.len();
         if found.len() > FILES {
             // Folders are counted, and stand among the files in order.
             let mut direct: BTreeMap<PathBuf, usize> = BTreeMap::new();
@@ -554,14 +597,17 @@ impl Workspace {
                 *direct.entry(first.unwrap_or_default()).or_default() += below;
             }
             let name = |(path, count): (&PathBuf, &usize)| match count {
-                0 => self.name(path),
+                0 => self.entry(path),
                 1 => format!("{}/ (1 file)", self.name(path)),
                 _ => format!("{}/ ({count} files)", self.name(path)),
             };
-            names = direct.iter().map(name).collect();
+            // Only what is shown is looked at.
+            names.extend(direct.iter().take(FILES).map(name));
+            total = direct.len();
+        } else {
+            names.extend(found.iter().map(|file| self.entry(file)));
         }
-        let total = names.len();
-        let (mut list, shown) = lines(names.into_iter().take(FILES));
+        let (mut list, shown) = lines(names.into_iter());
         if shown < total {
             list += &format!("[the first {shown} of {total}. Use {SEARCH}, or a folder]");
         } else if found.len() > FILES {
@@ -772,8 +818,9 @@ impl Workspace {
         let count = arguments.number("line_count")?.unwrap_or(usize::MAX);
         let real = self.file(path, cancel)?;
         let (text, lossy, _) = self.text(&real, path)?;
-        let mut result = numbered(&text, first, count)
-            .ok_or_else(|| telling(format!("{path} has only {} lines", line_count(&text))))?;
+        let from = arguments.number("first_character")?.unwrap_or(1);
+        let mut result = numbered(&text, first, count, from)
+            .map_err(|error| telling(format!("{path} {error}")))?;
         if lossy {
             result += "[not valid UTF-8: some characters are replaced]";
         }
@@ -813,7 +860,7 @@ impl Workspace {
             }
         });
         let mut found = Vec::new();
-        let (mut unread, mut cut) = (0, false);
+        let (mut unread, mut skipped, mut cut) = (Vec::new(), Vec::new(), false);
         let visible = |path: &Path| seen.binary_search_by(|s| s.as_path().cmp(path)).is_ok();
         for event in events.into_inner().unwrap_or_default() {
             match event {
@@ -821,10 +868,14 @@ impl Workspace {
                 SearchEvent::File(_) => {}
                 SearchEvent::Finished {
                     incomplete,
+                    binary,
                     cut_short,
                     ..
                 } => {
-                    unread = incomplete.iter().filter(|(path, _)| visible(path)).count();
+                    unread = incomplete.into_iter().map(|(path, _)| path).collect();
+                    unread.retain(|path: &PathBuf| visible(path));
+                    skipped = binary;
+                    skipped.retain(|path| visible(path));
                     cut = cut_short;
                 }
             }
@@ -846,6 +897,10 @@ impl Workspace {
         let (mut result, shown) = lines(all.into_iter().take(LINES));
         if total == 0 {
             result += "[nothing found]\n";
+            if !regex && pattern.contains('|') {
+                result += "[the pattern was taken literally, with its |. To find any of several \
+                           texts, set regex to true]\n";
+            }
         } else if shown < total {
             result += &format!(
                 "[the first {shown} of {total} lines. Use a longer pattern, or a folder]\n"
@@ -854,8 +909,11 @@ impl Workspace {
         if cut {
             result += "[the search stopped early: there were too many matches]\n";
         }
-        if unread > 0 {
-            result += &format!("[{unread} of the files could not be searched completely]\n");
+        if !unread.is_empty() {
+            result += &format!("[not searched completely: {}]\n", self.some(unread));
+        }
+        if !skipped.is_empty() {
+            result += &format!("[not searched, as binary: {}]\n", self.some(skipped));
         }
         Ok(result)
     }
@@ -948,6 +1006,15 @@ fn lines(all: impl Iterator<Item = String>) -> (String, usize) {
     (text, count)
 }
 
+/// A size in few characters.
+fn size(bytes: u64) -> String {
+    match bytes {
+        0..1_000 => format!("{bytes} B"),
+        1_000..1_000_000 => format!("{} KB", bytes.div_ceil(1_000)),
+        _ => format!("{:.1} MB", bytes as f64 / 1e6),
+    }
+}
+
 /// What is after the last line end counts only if there is something.
 fn line_count(text: &Rope) -> usize {
     let count = text.len_lines();
@@ -960,26 +1027,44 @@ fn line(text: &Rope, number: usize) -> String {
     line.trim_end_matches(['\n', '\r']).to_owned()
 }
 
-/// Lines of a file with their numbers, from `first` on. None if there is no
-/// such line.
-fn numbered(text: &Rope, first: usize, count: usize) -> Option<String> {
+/// Lines of a file with their numbers, from `first` on, and in that one from the
+/// character `from` on. The error says what the file has instead.
+fn numbered(text: &Rope, first: usize, count: usize, from: usize) -> Result<String, String> {
     let total = line_count(text);
     if total == 0 && first == 1 {
-        return Some(EMPTY.into());
+        return Ok(EMPTY.into());
     }
     if first > total {
-        return None;
+        return Err(format!("has only {total} lines"));
+    }
+    let long = text.line(first - 1);
+    let end = long.chars_at(long.len_chars()).reversed();
+    let end = end.take_while(|c| matches!(c, '\n' | '\r')).count();
+    let length = long.len_chars() - end;
+    if from > length.max(1) {
+        return Err(format!("has only {length} characters in line {first}"));
     }
     let wanted = count.min(total - first + 1);
     let line = |number: usize| {
+        let skipped = if number == first { from - 1 } else { 0 };
+        let rest = text.line(number - 1);
         // More could not be shown, and a line can be very long.
-        let start: String = text.line(number - 1).chars().take(LONGEST + 2).collect();
+        let rest = rest.slice(skipped..).chars().take(LONGEST + 2);
+        let start: String = rest.collect();
         format!("{number}: {}", start.trim_end_matches(['\n', '\r']))
     };
     let (mut result, mut shown) = lines((first..first + wanted).map(line));
     if shown == 0 {
         result = line(first).chars().take(LONGEST).collect();
-        result += &format!("\n{CUT_OFF}\n");
+        let last = from - 1 + result.chars().count() - format!("{first}: ").len();
+        result.push('\n');
+        if last < length {
+            result += &format!(
+                "{CUT_OFF}: characters {from}-{last} of {length}. Call read_file again with \
+                 first_line {first} and first_character {} for more]\n",
+                last + 1
+            );
+        }
         shown = 1;
     }
     let last = first + shown - 1;
@@ -991,7 +1076,7 @@ fn numbered(text: &Rope, first: usize, count: usize) -> Option<String> {
     } else if shown < total {
         result += &format!("[lines {first}-{last} of {total}]\n");
     }
-    Some(result)
+    Ok(result)
 }
 
 /// The arguments of a call, which are only known to have the right names.
@@ -1132,6 +1217,9 @@ fn label(call: &Call) -> String {
             let first = first.unwrap_or(1);
             label += &format!(", lines {first}-{}", first + count - 1);
         }
+    }
+    if let Ok(Some(from)) = arguments.number("first_character") {
+        label += &format!(", from character {from}");
     }
     label
 }

@@ -154,6 +154,9 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | TOOL-54 | `only_a_file_that_was_read_in_full_is_replaced`, `a_file_is_replaced_after_it_was_read` | |
 | TOOL-55 | `a_file_is_replaced_after_it_was_read` | Tab 17 |
 | TOOL-56 | `a_change_is_made_in_a_tab_if_the_user_agrees`, `unsaved_text_of_the_user_is_not_saved_with_a_change`, `if_one_file_cannot_be_saved_nothing_of_the_step_is_made` | |
+| TOOL-57, TOOL-58, TOOL-59 | `a_search_says_what_it_left_out`, `searches_what_git_would_track` | |
+| TOOL-60 | `all_of_a_very_long_line_can_be_read`, `long_results_are_cut_and_say_how_to_go_on`, `only_a_file_that_was_read_in_full_is_replaced` | |
+| TOOL-61 | `files_are_listed_read_and_searched`, `a_search_says_what_it_left_out`, and `unusual_files_are_recognised` | |
 | WORK-1 | `nothing_that_a_model_or_user_reads_says_project` | |
 | WORK-2 | `mistakes_are_explained` | |
 | WORK-3 | `files_that_are_no_dialog_are_refused` | |
