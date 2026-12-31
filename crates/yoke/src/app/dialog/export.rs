@@ -112,10 +112,7 @@ impl App {
             }
             Err(SaveError::Changed(found)) => {
                 let action = Action::OverwriteExport(path.to_owned(), found, text);
-                self.ask(
-                    format!("{} already exists.", shown(path)),
-                    vec![('o', "Overwrite it", action)],
-                );
+                self.exists_already(path, action);
             }
             Err(error) => self.not_saved(path, &error),
         }

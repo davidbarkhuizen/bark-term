@@ -1285,6 +1285,12 @@ impl App {
         self.notice = format!("NOT saved: {}: {error}", shown(path));
     }
 
+    /// Something else is where the user wants to save.
+    fn exists_already(&mut self, path: &Path, overwrite: Action) {
+        let question = format!("{} already exists.", shown(path));
+        self.ask(question, vec![('o', "Overwrite it", overwrite)]);
+    }
+
     fn cannot_write(&mut self) {
         self.flow = None;
         self.notice = format!("NOT saved: {NO_WRITER}");
@@ -1356,20 +1362,20 @@ impl App {
             }
             Err(SaveError::Changed(found)) => {
                 self.current = index;
-                let mut options = vec![(
-                    'o',
-                    "Overwrite it",
-                    Action::Overwrite(id, path.clone(), found),
-                )];
+                let overwrite = Action::Overwrite(id, path.clone(), found);
                 let own = self.documents[index].path.as_ref() == Some(&path);
-                let question = if save_as || !own {
-                    format!("{} already exists.", shown(&path))
-                } else {
-                    options.push(('r', "Reload it, losing your changes", Action::Reload(id)));
-                    self.documents[index].conflict = true;
-                    format!("{} was changed by another program.", shown(&path))
-                };
-                self.ask(question, options);
+                if save_as || !own {
+                    self.exists_already(&path, overwrite);
+                    return;
+                }
+                self.documents[index].conflict = true;
+                self.ask(
+                    format!("{} was changed by another program.", shown(&path)),
+                    vec![
+                        ('o', "Overwrite it", overwrite),
+                        ('r', "Reload it, losing your changes", Action::Reload(id)),
+                    ],
+                );
             }
             Err(error) => self.not_saved(&path, &error),
         }
@@ -2257,34 +2263,28 @@ impl App {
                 menu.step(code == KeyCode::Down);
                 return;
             }
-            (
-                KeyCode::Tab,
-                Prompt::Open(path) | Prompt::SaveAs(_, path) | Prompt::ExportTo(_, path),
-            ) => {
-                let typed = path.field.text();
-                let path = expand(&typed);
-                self.send(Job::Complete {
-                    typed,
-                    path,
-                    folders_only: false,
-                });
-                return;
-            }
-            (KeyCode::Tab, Prompt::Move(_, path)) => {
-                let typed = path.field.text();
-                let path = self.in_workspace(&typed);
-                self.send(Job::Complete {
-                    typed,
-                    path,
-                    folders_only: true,
-                });
-                return;
-            }
             (KeyCode::Tab | KeyCode::BackTab, Prompt::Find(bar)) => {
                 bar.second = bar.replacement.is_some() && !bar.second;
                 return;
             }
-            (KeyCode::Tab | KeyCode::BackTab, _) => return,
+            (KeyCode::Tab, prompt) => {
+                let folders_only = matches!(prompt, Prompt::Move(..));
+                let typed = prompt.path_mut().map(|path| path.field.text());
+                if let Some(typed) = typed {
+                    let path = if folders_only {
+                        self.in_workspace(&typed)
+                    } else {
+                        expand(&typed)
+                    };
+                    self.send(Job::Complete {
+                        typed,
+                        path,
+                        folders_only,
+                    });
+                }
+                return;
+            }
+            (KeyCode::BackTab, _) => return,
             _ => {}
         }
         if let (Prompt::Find(bar), Some(command)) = (&*prompt, command) {
