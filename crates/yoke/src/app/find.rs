@@ -1,13 +1,14 @@
 //! Finding and replacing in the current document.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use yoke_core::{NextMatch, Query, Rope, Selection, explain, find_all, replace_all};
+use yoke_core::{NextMatch, Query, Rope, Selection, explain, find_all};
 use yoke_tui::Field;
-use yoke_workspace::{CHANGED, NOT_UTF8};
+use yoke_workspace::{CHANGED, NOT_UTF8, replace_most};
 
 use super::{App, Message, Wait};
 use crate::command::Command;
@@ -121,10 +122,9 @@ impl App {
         let Some(all) = self.matches() else {
             return summary + "searching";
         };
-        let selected = self.primary_bytes();
-        match all.binary_search_by_key(&(selected.start, selected.end), |m| (m.start, m.end)) {
-            Ok(index) => summary + &format!("{} of {}", index + 1, all.len()),
-            Err(_) => summary + &format!("{} found", all.len()),
+        match self.selected_match() {
+            Some(index) => summary + &format!("{} of {}", index + 1, all.len()),
+            None => summary + &format!("{} found", all.len()),
         }
     }
 
@@ -134,13 +134,20 @@ impl App {
         buffer.rope().char_to_byte(range.start)..buffer.rope().char_to_byte(range.end)
     }
 
+    /// Which of the matches is selected.
+    fn selected_match(&self) -> Option<usize> {
+        let selected = self.primary_bytes();
+        let place = |m: &Range<usize>| (m.start, m.end);
+        self.matches()?
+            .binary_search_by_key(&place(&selected), place)
+            .ok()
+    }
+
     /// Whether the last pattern matches exactly what is selected.
     fn is_match_selected(&self) -> bool {
         let selected = self.primary_bytes();
         let rope = self.documents[self.current].buffer.rope();
-        let line = rope.byte_to_line(selected.start);
-        let start = rope.line_to_byte(line);
-        let text: Vec<u8> = rope.line(line).bytes().collect();
+        let (start, text) = line_of(rope, selected.start);
         let mut same = false;
         if !self.find.pattern.is_empty()
             && let Ok(query) = self.find.query()
@@ -393,10 +400,7 @@ impl App {
     /// Replaces the selected match, if there is one, and goes to the next.
     fn replace_one(&mut self) {
         let selected = self.primary_bytes();
-        let all = self.matches().unwrap_or_default();
-        let is_match =
-            all.binary_search_by_key(&(selected.start, selected.end), |m| (m.start, m.end));
-        if is_match.is_ok()
+        if self.selected_match().is_some()
             && let Ok(query) = self.find.query()
         {
             if !self.may_edit() {
@@ -405,9 +409,7 @@ impl App {
             let template = self.find.template.clone();
             let buffer = &mut self.document().buffer;
             let rope = buffer.rope();
-            let line = rope.byte_to_line(selected.start);
-            let start = rope.line_to_byte(line);
-            let text: Vec<u8> = rope.line(line).bytes().collect();
+            let (start, text) = line_of(rope, selected.start);
             let mut new = None;
             query.replace(&text, &template, |(range, text)| {
                 if start + range.start == selected.start {
@@ -440,7 +442,7 @@ impl App {
         let Ok(query) = self.find.query() else { return };
         let template = self.find.template.clone();
         let current = self.current;
-        self.compute_edits(current, Arc::new(query), template, Vec::new(), None);
+        self.compute_edits(current, Arc::new(query), template, BTreeSet::new(), None);
     }
 
     /// Works out replacements in the background. `workspace` is the number of
@@ -450,7 +452,7 @@ impl App {
         index: usize,
         query: Arc<Query>,
         template: String,
-        excluded: Vec<usize>,
+        excluded: BTreeSet<usize>,
         workspace: Option<u64>,
     ) {
         let document = &self.documents[index];
@@ -508,16 +510,21 @@ pub struct Edits {
     pub workspace: Option<u64>,
 }
 
+/// The line that a byte is in, and where it starts.
+fn line_of(rope: &Rope, byte: usize) -> (usize, Vec<u8>) {
+    let line = rope.byte_to_line(byte);
+    (rope.line_to_byte(line), rope.line(line).bytes().collect())
+}
+
 type CharEdits = Vec<(Range<usize>, String)>;
 
-fn edits(rope: &Rope, query: &Query, template: &str, excluded: &[usize]) -> (CharEdits, usize) {
-    let all = replace_all(rope, query, template, &AtomicBool::new(false)).unwrap_or_default();
-    let mut all: Vec<_> = all
-        .into_iter()
-        .enumerate()
-        .filter(|(number, _)| excluded.binary_search(number).is_err())
-        .map(|(_, edit)| edit)
-        .collect();
+fn edits(
+    rope: &Rope,
+    query: &Query,
+    template: &str,
+    excluded: &BTreeSet<usize>,
+) -> (CharEdits, usize) {
+    let mut all = replace_most(rope, query, template, excluded);
     let count = all.len();
     if count > MANY {
         // One large change is much faster to apply than many small ones.

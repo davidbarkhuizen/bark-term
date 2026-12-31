@@ -419,7 +419,7 @@ impl App {
                 None => on_disk.push(Replace {
                     path: file.found.path.clone(),
                     print: file.found.print,
-                    excluded: file.excluded.iter().copied().collect(),
+                    excluded: file.excluded.clone(),
                 }),
             }
         }
@@ -427,7 +427,7 @@ impl App {
         for (id, version, file) in open {
             match self.replaceable(id, version) {
                 Ok(index) => {
-                    let excluded = file.excluded.iter().copied().collect();
+                    let excluded = file.excluded.clone();
                     let (query, template) = (Arc::clone(&query), template.clone());
                     self.compute_edits(index, query, template, excluded, Some(number));
                     waiting += 1;

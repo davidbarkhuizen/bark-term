@@ -27,6 +27,8 @@ pub struct Rules {
     /// Characters allowed in names, besides letters, digits and `_`.
     pub name_extra: &'static [u8],
     pub keywords: &'static [&'static str],
+    /// For a language that adds to those of another.
+    pub more_keywords: &'static [&'static str],
     pub constants: &'static [&'static str],
     pub types: &'static [&'static str],
     /// Names that start with a capital letter are types.
@@ -40,6 +42,7 @@ const PLAIN: Rules = Rules {
     quotes: &[],
     name_extra: b"",
     keywords: &[],
+    more_keywords: &[],
     constants: &[],
     types: &[],
     capital_types: false,
@@ -143,62 +146,23 @@ pub static JAVASCRIPT: Rules = Rules {
 };
 
 pub static TYPESCRIPT: Rules = Rules {
-    keywords: &[
+    more_keywords: &[
         "abstract",
         "as",
-        "async",
-        "await",
-        "break",
-        "case",
-        "catch",
-        "class",
-        "const",
-        "continue",
-        "debugger",
         "declare",
-        "default",
-        "delete",
-        "do",
-        "else",
         "enum",
-        "export",
-        "extends",
-        "finally",
-        "for",
-        "from",
-        "function",
-        "if",
         "implements",
-        "import",
-        "in",
         "infer",
-        "instanceof",
         "interface",
         "is",
         "keyof",
-        "let",
         "namespace",
-        "new",
-        "of",
         "private",
         "protected",
         "public",
         "readonly",
-        "return",
         "satisfies",
-        "static",
-        "super",
-        "switch",
-        "this",
-        "throw",
-        "try",
         "type",
-        "typeof",
-        "var",
-        "void",
-        "while",
-        "with",
-        "yield",
     ],
     types: &[
         "any", "bigint", "boolean", "never", "number", "object", "string", "symbol", "unknown",
@@ -277,7 +241,12 @@ mod tests {
             &YAML,
         ];
         for rules in all {
-            for list in [rules.keywords, rules.constants, rules.types] {
+            for list in [
+                rules.keywords,
+                rules.more_keywords,
+                rules.constants,
+                rules.types,
+            ] {
                 assert!(list.is_sorted(), "{list:?}");
             }
         }

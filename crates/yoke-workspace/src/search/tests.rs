@@ -159,7 +159,7 @@ fn plan(found: Found) -> Vec<Replace> {
     let plan = |f: FileMatches| Replace {
         path: f.path,
         print: f.print,
-        excluded: HashSet::new(),
+        excluded: BTreeSet::new(),
     };
     found.files.into_iter().map(plan).collect()
 }

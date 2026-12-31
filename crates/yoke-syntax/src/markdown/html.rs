@@ -7,7 +7,7 @@ use pulldown_cmark::{
     Alignment, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd,
 };
 
-use super::COMMON;
+use super::{COMMON, is_web, whole_address};
 
 /// With formulas only so that nothing in them is taken for Markdown.
 const OPTIONS: Options = COMMON.union(Options::ENABLE_MATH);
@@ -77,10 +77,7 @@ fn with_definitions(mut source: String) -> String {
 /// Whether a browser may go there.
 fn is_safe(address: &str) -> bool {
     let scheme = address.split_once(':').map(|(scheme, _)| scheme);
-    scheme.is_some_and(|scheme| {
-        let known = ["http", "https", "mailto"];
-        known.iter().any(|name| scheme.eq_ignore_ascii_case(name))
-    })
+    scheme.is_some_and(is_web)
 }
 
 #[derive(Default)]
@@ -185,10 +182,7 @@ impl Writer {
     }
 
     fn link(&mut self, kind: LinkType, address: &str, title: &str) {
-        let address = match kind {
-            LinkType::Email => format!("mailto:{address}"),
-            _ => address.to_owned(),
-        };
+        let address = whole_address(kind, address);
         if is_safe(&address) && self.links == 0 {
             self.links += 1;
             self.html += &format!("<a href=\"{}\">", escaped(&address));

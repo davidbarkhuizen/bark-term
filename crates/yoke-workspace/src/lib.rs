@@ -13,5 +13,5 @@ pub use file::{
 pub use recovery::{Contents, Copy, Details, Store, absolute_var};
 pub use search::{
     CHANGED, FileMatches, LineMatch, NOT_UTF8, OpenText, Replace, Report, Rules, Search,
-    SearchEvent, files, replace_files,
+    SearchEvent, files, replace_files, replace_most,
 };

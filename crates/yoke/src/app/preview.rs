@@ -10,6 +10,7 @@ use std::sync::mpsc::Sender;
 use std::thread;
 
 use yoke_core::Motion;
+use yoke_syntax::markdown::is_web;
 use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{Extent, PageRequest, Sheet, Theme, folded, is_remote, printable, start_preview};
 
@@ -352,10 +353,10 @@ fn target(address: &str) -> Target {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
     {
-        // Others could make the desktop run any program.
-        return match &*scheme.to_ascii_lowercase() {
-            "http" | "https" | "mailto" => Target::Web,
-            _ => Target::Other,
+        return if is_web(scheme) {
+            Target::Web
+        } else {
+            Target::Other
         };
     }
     let path = address.split(['#', '?']).next().unwrap_or("");
