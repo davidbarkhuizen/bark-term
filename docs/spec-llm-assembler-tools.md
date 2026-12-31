@@ -949,5 +949,5 @@ None is made yet. If this is agreed:
 - **[spec-llm-tools.md](archive/spec-llm-tools.md):** TOOL-1; "Not included" in section 1; "Nothing can be run" in section 5; the last paragraph of section 11
 - **[spec-llm-edits.md](archive/spec-llm-edits.md):** "running programs" in section 1, and decision 4
 - **[spec-llm-dialog.md](archive/spec-llm-dialog.md):** point 4 of section 1: "nothing in them is ever run"
-- **[spec-v0.1.md](spec-v0.1.md):** a debugger and linters in "Out of scope"; "Language servers and linter integration" in section 10, if the linter is built; a link to this document
+- **[spec.md](spec.md):** a debugger, and linters if the linter is built, in "Out of scope"; a link to this document
 - **README** and **[checks.md](checks.md):** the settings, the command, the service, and a row for each requirement

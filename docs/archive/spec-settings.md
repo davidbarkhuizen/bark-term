@@ -1,6 +1,6 @@
 # Settings file and themes
 
-Agreed on 29 December 2026, for release 0.1, and built. "Today" means the code at `a9c349c`. As each part is built, its requirements move to section 4.7 of [the v0.1 specification](../spec-v0.1.md); this document keeps the details and the reasons.
+Agreed on 29 December 2026, for release 0.1, and built. "Today" means the code at `a9c349c`. As each part is built, its requirements move to [the specification](../spec.md#configuration); this document keeps the details and the reasons.
 
 ## 1. Summary
 

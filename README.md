@@ -44,7 +44,7 @@ Then run `yoke --version`. If the command is not found, add `~/.cargo/bin` (or `
 
 ## Use
 
-Status: every feature in the [specification](docs/spec-v0.1.md) works, and so do [dialogs with language models](docs/archive/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026, and on the same day 0.1.1, with small fixes, 0.1.2, with scroll bars and a movable edge for the preview, 0.1.3, with a movable edge for the workspace tree, 0.1.4, without the keys that moved these edges, 0.1.5, which can copy to browsers on GNOME, 0.1.6, with toolboxes for language models, 0.1.7, in which they can query another model, 0.1.8, which shows its version in the top left, and 0.1.9, which tells a model its name. 0.2.0 followed on 31 December, with [yolo mode](#yolo-mode) and with workspaces in place of projects: see [what to change](#from-01-to-02). 0.2.1, from the same day, lets a model create and replace files, and saves what you agree to. 0.2.2, also from that day, has a place for [a classifier](#a-classifier-in-place-of-you) that approves in place of you, with a stand-in until there is a real one. 0.2.3, again from that day, [exports dialogs](#copying-and-dialogs-from-before) as Markdown and HTML. [The checks](docs/checks.md) say what was tested, and how.
+Status: every feature in the [specification](docs/spec.md) works, and so do [dialogs with language models](docs/archive/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026, and on the same day 0.1.1, with small fixes, 0.1.2, with scroll bars and a movable edge for the preview, 0.1.3, with a movable edge for the workspace tree, 0.1.4, without the keys that moved these edges, 0.1.5, which can copy to browsers on GNOME, 0.1.6, with toolboxes for language models, 0.1.7, in which they can query another model, 0.1.8, which shows its version in the top left, and 0.1.9, which tells a model its name. 0.2.0 followed on 31 December, with [yolo mode](#yolo-mode) and with workspaces in place of projects: see [what to change](#from-01-to-02). 0.2.1, from the same day, lets a model create and replace files, and saves what you agree to. 0.2.2, also from that day, has a place for [a classifier](#a-classifier-in-place-of-you) that approves in place of you, with a stand-in until there is a real one. 0.2.3, again from that day, [exports dialogs](#copying-and-dialogs-from-before) as Markdown and HTML. [The checks](docs/checks.md) say what was tested, and how.
 
 ```
 yoke                # start with an empty file
@@ -311,9 +311,10 @@ To paste from your desktop, use the terminal's own paste command.
 
 ## More
 
-- [Specification](docs/spec-v0.1.md), with details of [the workspace pane](docs/archive/spec-project-pane.md), [the menu in the text](docs/archive/spec-editor-menu.md), [settings and themes](docs/archive/spec-settings.md), and [line ends and copying](docs/archive/spec-clipboard.md)
+- [Specification](docs/spec.md), with details of [the workspace pane](docs/archive/spec-project-pane.md), [the menu in the text](docs/archive/spec-editor-menu.md), [settings and themes](docs/archive/spec-settings.md), and [line ends and copying](docs/archive/spec-clipboard.md)
 - [Specification of dialogs with language models](docs/archive/spec-llm-dialog.md)
 - [Making local language models faster](docs/llm-optimizations.md)
+- [Architecture](docs/architecture.md)
 - [Checks and their results](docs/checks.md)
 - [Prototype results](docs/archive/m0-results.md)
 

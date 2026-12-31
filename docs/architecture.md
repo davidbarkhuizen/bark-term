@@ -1,0 +1,88 @@
+# Architecture
+
+How yoke is built, and why so. What it does is in [the specification](spec.md).
+
+## Structure
+
+A Cargo workspace separates editing logic from the interface:
+
+| Crate | Responsibility |
+|---|---|
+| `yoke-core` | Buffers, selections, edits, undo, in-file search. No interface or file access |
+| `yoke-workspace` | File loading and saving, file tree, watching, workspace search |
+| `yoke-syntax` | Highlighting, the parsed Markdown model, and Markdown and HTML for exports |
+| `yoke-tui` | Terminal input, drawing, panels, preview, the messages of a dialog |
+| `yoke-llm` | Asking language models |
+| `yoke` | The program: configuration, commands, dialogs, tools and wiring |
+
+Four rules hold the design together:
+
+1. **The interface thread never waits** for disk, search, parsing or another process. Background work reports back by message.
+2. **Every action is a named command.** Shortcuts and the palette use the same list.
+3. **Every edit is a transaction against a numbered buffer version.** Undo, highlighting and multiple cursors all rely on this.
+4. **Background results carry the version they were computed from,** so stale results can be discarded or adjusted.
+
+Text is stored in a rope, a tree structure that keeps edits fast at any file size. Background tasks can take cheap snapshots of it.
+
+Our own crates forbid `unsafe` code.
+
+## Interface toolkit
+
+`ratatui` does layout and drawing, and `crossterm` terminal output and modes. `ratatui` is widely used, sends only changed cells, which keeps yoke responsive over SSH, and supplies basic building blocks. The editing area, tree, input fields and Markdown preview are our own: existing text-area widgets are not designed for multiple cursors, large files or incremental highlighting.
+
+**yoke parses terminal input itself,** because of two problems of `crossterm` 0.29:
+
+- Several terminals, including Ptyxis, send a sequence for `Shift+F3` that it mistakes for a cursor-position report. No default shortcut uses `F3` with a modifier key.
+- Terminals send `Alt+S` as `Esc` followed by `s`. If the two arrive separately, it reports an `Esc` key press and then a typed "s", which would break SSH-2.
+
+The first screen never waits for the terminal to answer a query, such as which features it supports. Some terminals do not reply, and `crossterm` can wait up to 2 seconds.
+
+## Highlighting
+
+yoke highlights with its own scanner, which reads one line at a time. All it carries from one line to the next is a small state, such as "inside a block comment", and it saves that state every 64 lines. To colour the screen it starts from the nearest saved state. After an edit it rescans only until the state matches what was saved before. Scintilla, Lite XL and micro work in a similar way.
+
+The first prototype used `tree-sitter`, which builds a syntax tree of the whole file. That took about 40 times the file's size in memory, for detail that yoke does not use. `syntect` needs little memory but was too slow ([measurements](archive/m0-results.md)).
+
+The cost is that yoke maintains its own language rules, and colours do not depend on the deeper structure of the code.
+
+## Searching
+
+In a file and in a workspace, the same `grep-regex` matcher is used, so both accept the same patterns and give the same results. In a file it runs line by line on a background snapshot, which avoids copying the whole file. This is why a pattern cannot span lines.
+
+## Dependencies
+
+The versions are in `Cargo.toml` and `Cargo.lock`. The minimum Rust version is 1.96, which the ripgrep libraries require.
+
+| Purpose | Crate | Notes |
+|---|---|---|
+| Text storage | `ropey` | 1.x, as 2.0 is in beta. Without its default `unicode_lines` and `cr_lines` features, so lines are counted as ripgrep and compilers count them |
+| Layout and drawing | `ratatui` | |
+| Terminal output and modes | `crossterm` | |
+| Character boundaries and widths | `unicode-segmentation`, `unicode-width` | |
+| Markdown | `pulldown-cmark` | Without its HTML writer: [why](archive/spec-llm-export.md#how-it-is-made) |
+| Search | `grep-regex`, `grep-matcher`, `memchr`, `ignore` | Libraries behind ripgrep. `ignore` finds the files that Git would track |
+| File watching | `notify` | |
+| System trash | `trash` | For TREE-4 |
+| Desktop clipboard | `arboard` | Local sessions only, with the `wayland-data-control` feature |
+| Copying by X11, also on GNOME | `x11rb`, `wl-clipboard-rs` | `arboard` uses them too, but refuses formats that it offers: see [that specification](archive/spec-clipboard.md) |
+| System calls | `rustix` | Renaming without replacing, for TREE-4; file attributes, for FILE-6; waiting for terminal input |
+| Temporary files | `tempfile` | |
+| Settings files | `toml` | |
+| Signals | `signal-hook` | Handling signals needs `unsafe` code, which ours cannot have |
+| Asking servers of language models | `ureq`, `rustls` | `rustls` with `ring`, as its default makes the program 2 MB larger |
+| Messages and files of dialogs | `serde_json` | |
+| Dates and time zones | `jiff` | |
+
+## Testing
+
+[The checks](checks.md) list the tests of each requirement, and what is checked by hand. Beyond unit tests:
+
+- **Editing:** random edits, after which undo must restore the original text.
+- **Saving:** failures forced at each step, for both ways of saving (FILE-6).
+- **Recovery:** the editor is killed while typing, two run at once, and a copy is restored over a file that has changed.
+- **Markdown:** the CommonMark examples are checked against the parsed model, and against what an export makes of them.
+- **Terminal:** snapshots of the screen, and runs in a pseudo-terminal for start-up, resizing, crashes, lost connections, and shortcuts whose bytes arrive 50 ms apart.
+- **Dialogs:** a server inside the test. No test uses a key or the network.
+- **Speed and memory:** `tools/measure.py`, against [the targets](spec.md#speed-and-size).
+
+CI runs formatting, `clippy`, the tests, a build with the oldest supported Rust, and a check of the licences and vulnerabilities of dependencies on every pull request.

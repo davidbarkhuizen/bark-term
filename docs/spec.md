@@ -1,47 +1,22 @@
-# yoke: v0.1 specification
-
-| | |
-|---|---|
-| Status | Built, [checked](checks.md), and released on 30 December 2026. 0.1.1 has small fixes. 0.1.2 has scroll bars for the preview and dialogs, and a movable edge for the preview. 0.1.3 has one for the workspace pane. 0.1.4 drops the keys that moved these edges. 0.1.5 can copy to browsers on GNOME, and dialogs keep their place. 0.1.6 has [toolboxes](archive/spec-llm-toolboxes.md) and a [system prompt](archive/spec-llm-system-prompt.md) for dialogs. 0.1.7 lets a model [query another one](archive/spec-llm-first-boxes.md#5-external-llm). 0.1.8 shows its version in the top left. 0.1.9 tells a model its name. 0.2.0 has [yolo mode](archive/spec-llm-approval.md#4-yolo-mode), and calls the open folder a [workspace](archive/spec-workspace.md). 0.2.1 lets a model [create and replace files](archive/spec-llm-create-file.md). 0.2.2 has [the wiring for an approval classifier](archive/spec-llm-classifier.md). 0.2.3 [exports dialogs](archive/spec-llm-export.md) as Markdown and HTML |
-| Date | 2026-12-27 |
-| Owner | David Barkhuizen |
-| Licence | MIT |
-
-## 1. Summary
+# yoke: specification
 
 yoke is a small, fast, LLM-integrated work environment for the Linux terminal, written in Rust. A user and a language model work there on the same files. It brings the feel of Sublime Text to the console: modeless editing, tabs, a workspace tree, strong search, multiple cursors, and settings kept in plain text files. It also previews Markdown, using placeholders for anything a terminal cannot show.
 
-v0.1 delivers file handling, editing, find and replace (in a file and across a workspace), the workspace tree, syntax highlighting, and Markdown preview. Dialogs with language models are part of v0.1 too ([section 4.10](#410-dialogs-with-language-models)).
+This document says what yoke does today, and has every requirement. Other documents have the rest:
 
-This is the one document with every requirement. The details and reasons of single features are in [the archive](archive/README.md), as they were when each was built.
-
-The owner's decisions are recorded in [section 10](#10-decisions).
-
-## 2. Analysis of the brief
-
-| Brief | Interpretation |
+| Document | Has |
 |---|---|
-| Rust, for performance and safety | Rust throughout; measurable performance targets (section 5) |
-| Create, load, edit, save, save as | Section 4.1, including protection against data loss |
-| Text-mode based | Runs in a terminal |
-| Like Sublime Text, not Vim | Modeless editing, familiar shortcuts, multiple cursors, command palette |
-| Sublime as a reference | One reference among several small, fast editors, not a model to copy |
-| Find, and find and replace, in file and workspace folder | Sections 4.3 and 4.4 |
-| Workspace tree panel | Section 4.5 |
-| Markdown rendering | Drawn in the terminal, with placeholders for unsupported content (section 4.6) |
+| [Checks](checks.md) | How each requirement is tested, and the results |
+| [Architecture](architecture.md) | How yoke is built, and why so |
+| [Archive](archive/README.md) | The details and reasons of single features, as they were when each was built |
 
-**Running in a terminal** makes the editor simpler, quicker to start and usable over SSH. In return, it gives up:
+A feature that is only proposed has a document of its own, and comes here once it is built. The IDs of requirements never change, so that tests and issues can refer to them. Shortcuts are defaults, and can be changed.
 
-- font sizes, images, smooth scrolling and native file dialogs
-- some of Sublime's shortcuts, which many terminals cannot send (section 4.8)
+## Scope
 
-**The brief is silent on** syntax highlighting, undo and crash recovery. The first two are included because a Sublime-like editor is not usable for code without them. Crash recovery is included because closing the terminal window or losing an SSH connection ends the editor.
+**Platforms.** Linux only.
 
-## 3. Scope
-
-**Platforms.** v0.1 supports Linux only.
-
-**Terminals.** v0.1 supports Ptyxis, the default terminal in Ubuntu, with or without tmux, locally and over SSH. Other terminals that offer UTF-8, 256 colours and xterm-style key and mouse input will probably work, but are not tested. The light and dark themes use the 256-colour palette; the terminal theme uses the terminal's own 16 colours. The minimum size is 80 columns by 24 rows; in a smaller window it asks the user to enlarge it, but goes on working (EDIT-18). "The test terminals" below means Ptyxis and tmux.
+**Terminals.** yoke supports Ptyxis, the default terminal in Ubuntu, with or without tmux, locally and over SSH. Other terminals that offer UTF-8, 256 colours and xterm-style key and mouse input will probably work, but are not tested. The light and dark themes use the 256-colour palette; the terminal theme uses the terminal's own 16 colours. The minimum size is 80 columns by 24 rows; in a smaller window it asks the user to enlarge it, but goes on working (EDIT-18).
 
 **Out of scope:**
 
@@ -57,13 +32,7 @@ The owner's decisions are recorded in [section 10](#10-decisions).
 - Split panes, apart from the Markdown preview
 - Compatibility with Sublime Text packages
 
-## 4. Functional requirements
-
-Requirement IDs are stable, so that issues and tests can refer to them. Every requirement listed is part of v0.1.
-
-Shortcuts shown are defaults and can be changed. Section 4.8 explains how they were chosen.
-
-### 4.1 Files
+## Files
 
 | ID | Requirement |
 |---|---|
@@ -104,9 +73,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 
 **Line endings.** A line ends at LF or CRLF only. Existing endings are kept line by line, so an edit never rewrites the rest of a mixed file. New lines use the file's most common ending, or LF in a new file. In pasted text, CR, LF and CRLF all become that ending, because some terminals change line endings when pasting.
 
-"File CRUD" in the brief lists create, load, edit and save, but not delete. Deleting is handled in the workspace tree (TREE-4).
-
-### 4.2 Editing
+## Editing
 
 | ID | Requirement |
 |---|---|
@@ -141,7 +108,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 
 Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YAML, HTML, CSS, shell and Markdown. Other files open as plain text.
 
-### 4.3 Find and replace in a file
+## Find and replace in a file
 
 | ID | Requirement |
 |---|---|
@@ -152,7 +119,9 @@ Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YA
 | FIND-5 | Capture groups in regular-expression replacements |
 | FIND-6 | An invalid expression shows an error in the find bar |
 
-### 4.4 Find and replace in a workspace
+Patterns are those of the Rust `regex` family. They match in linear time, and have no look-around or backreferences.
+
+## Find and replace in a workspace
 
 | ID | Requirement |
 |---|---|
@@ -163,19 +132,30 @@ Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YA
 | PROJ-5 | Search the unsaved contents of open buffers, not the version on disk; report files that are not valid UTF-8 as possibly incomplete |
 | PROJ-6 | Replace in all workspace files (`Alt+R`): preview replacements, including capture groups (FIND-5), and exclude individual matches or files |
 
-**Replacing across files is the riskiest operation in v0.1**, so it follows these rules:
+Replacing across files follows these rules:
 
 - Nothing changes until the user confirms the preview.
 - Files open in the editor are changed in their buffers and left unsaved, so undo works normally.
-- Other files are saved using the method in section 4.1.
+- Other files are saved in the way described under [Files](#files).
 - Each unopened file is loaded again in the normal way and its matches are found afresh. Search positions are never applied to raw bytes.
 - A file whose fingerprint changed after the search is skipped and reported. It is checked again immediately before the rename. For open buffers, the buffer version is checked instead.
 - Read-only files and buffers, and unopened files that are not valid UTF-8, are skipped and reported.
 - The final report lists the files that were changed, skipped or failed.
 
-There is no single undo across unopened files in v0.1, and the confirmation says so.
+There is no single undo across unopened files, and the confirmation says so.
 
-### 4.5 Workspace tree
+## Workspace
+
+**The workspace** is the folder that is open.
+
+| ID | Requirement |
+|---|---|
+| WORK-1 | yoke says *workspace* for the open folder: on the screen, in commands, in settings, to the model and in the documentation |
+| WORK-2 | Old names in the settings are not read any more, and get the error for an unknown name ([why](archive/spec-workspace.md#4-a-breaking-change)) |
+| WORK-3 | Dialogs from yoke 0.1 are refused with a message that says why, and are not listed. Their files stay where they are |
+| WORK-4 | What Git ignores is not searched, not replaced in, and not reachable for a model |
+
+The tree shows it in a side panel.
 
 | ID | Requirement |
 |---|---|
@@ -195,9 +175,9 @@ There is no single undo across unopened files in v0.1, and the confirmation says
 
 Creating, renaming and moving use an operation that fails if the target exists, rather than checking first. If the filesystem cannot do this for a rename or a move, it is refused with a message.
 
-If the trash is unavailable, permanent deletion needs a separate confirmation. The tree shows all files, including hidden and ignored ones. It must not loop on symbolic links that point back to a parent folder. v0.1 supports one workspace folder per window.
+If the trash is unavailable, permanent deletion needs a separate confirmation. The tree shows all files, including hidden and ignored ones. It must not loop on symbolic links that point back to a parent folder. There is one workspace folder per window.
 
-### 4.6 Markdown preview
+## Markdown preview
 
 | ID | Requirement |
 |---|---|
@@ -238,7 +218,7 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 - Images are never opened or downloaded.
 - The source is always one key away, so a placeholder does not make content unreachable.
 
-### 4.7 Configuration
+## Configuration
 
 | ID | Requirement |
 |---|---|
@@ -254,29 +234,29 @@ If the trash is unavailable, permanent deletion needs a separate confirmation. T
 
 [The settings specification](archive/spec-settings.md) has the details.
 
-### 4.8 Keyboard and mouse
+## Keyboard and mouse
 
 | ID | Requirement |
 |---|---|
-| KEY-1 | Every action with a default shortcut has at least one that works in all the test terminals |
+| KEY-1 | Every action with a default shortcut has at least one that works in all the [supported terminals](#scope) |
 | KEY-2 | Every action is in the command palette, so none depends on a shortcut that a terminal might intercept |
 | KEY-3 | The mouse can place the cursor, select text, scroll, switch tabs, use the tree and move the edges of the tree and the preview; every mouse action has a keyboard equivalent, if only in the palette |
 
-Many terminals cannot distinguish `Ctrl+Shift+P` from `Ctrl+P`, treat `Ctrl+H` as Backspace and `Ctrl+M` as Enter, or keep some shortcuts for themselves. This is why some defaults differ from Sublime Text. Finding and replacing use `Ctrl` for the file and `Alt` for the workspace, because Ptyxis cannot tell `Ctrl+Shift+R` from `Ctrl+R` and keeps `Ctrl+Shift+F` for itself. For example, kitty uses `Ctrl+Shift+Left` and `Ctrl+Shift+Right` for its own tabs, so selecting by word has a second shortcut (EDIT-11).
+Many terminals cannot distinguish `Ctrl+Shift+P` from `Ctrl+P`, treat `Ctrl+H` as Backspace and `Ctrl+M` as Enter, or keep some shortcuts for themselves. This is why some defaults differ from Sublime Text. Finding and replacing use `Ctrl` for the file and `Alt` for the workspace, because Ptyxis cannot tell `Ctrl+Shift+R` from `Ctrl+R` and keeps `Ctrl+Shift+F` for itself. kitty, for example, uses `Ctrl+Shift+Left` and `Ctrl+Shift+Right` for its own tabs, so selecting by word has a second shortcut (EDIT-11).
 
 Holding `Shift` usually bypasses the editor's mouse handling and uses the terminal's own selection.
 
-### 4.9 Working over SSH
+## Working over SSH
 
 yoke can run on a remote machine, inside an SSH session, with or without tmux.
 
 | ID | Requirement |
 |---|---|
-| SSH-1 | Every requirement in section 4 works over SSH and needs no desktop on the remote machine. Copying to the local desktop and opening web links depend on the user's terminal, as described in the Clipboard paragraph and MD-4 |
+| SSH-1 | Every requirement here works over SSH and needs no desktop on the remote machine. Copying to the local desktop and opening web links depend on the user's terminal, as described in the Clipboard paragraph and MD-4 |
 | SSH-2 | A shortcut whose bytes arrive up to 50 ms apart is still recognised, and never types stray text. `Esc` alone takes effect after that wait |
 | SSH-3 | If the connection is lost, unsaved text is kept as a recovery copy (FILE-9) and the program exits |
 
-### 4.10 Dialogs with language models
+## Dialogs with language models
 
 A tab can hold a dialog with a language model, on the user's own [Ollama](https://ollama.com) server or on DeepSeek's paid service.
 
@@ -304,6 +284,11 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | LLM-20 | The user can add instructions, in general and for single workspaces. A workspace cannot add any by itself |
 | LLM-21 | The user can see exactly what is sent |
 | LLM-22 | It is the same for every server, except for that name |
+
+### Exporting
+
+| ID | Requirement |
+|---|---|
 | LLM-23 | A dialog can be exported as one Markdown text, which opens in a tab of its own and can be saved from there, or as one HTML file, which is saved without a tab |
 | LLM-24 | An export has every question and reply in order, says who wrote what, and marks replies that were cut off, stopped or failed |
 | LLM-25 | Each format has two versions. The summary names attachments and tool calls, but has neither the texts of attachments, nor what tools found, nor thinking, nor the system prompt. The detail has all of these |
@@ -317,7 +302,11 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | LLM-33 | Nothing that a message contains is lost in the HTML. What cannot be shown as meant, such as a formula or a diagram, is shown as its source |
 | LLM-34 | **Copy LLM Dialog** copies the text of the Markdown summary. While a reply arrives, it has what is there so far, marked as still arriving |
 
-**Tools** let the model read the workspace, and propose changes to it.
+The details and reasons are in the specifications of [dialogs](archive/spec-llm-dialog.md), [the system prompt](archive/spec-llm-system-prompt.md) and [the export](archive/spec-llm-export.md).
+
+## Tools of a model
+
+Tools let the model read the workspace, and propose changes to it.
 
 | ID | Requirement |
 |---|---|
@@ -340,13 +329,13 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | TOOL-17 | The model is told of every change that was made, also after its exchange was stopped or failed, while tools are on |
 | TOOL-29 | Every tool is in one toolbox. A model gets only the tools of open boxes |
 | TOOL-30 | Each box is `off`, `offer` or `open`, in general and for single workspaces. Unless the user changes it, `workspace` is open, `time` is on offer, and all that need another program are off |
-| TOOL-31 | The boxes of a dialog are those of the settings when it began. Choosing them for a single dialog is left out until somebody misses it |
+| TOOL-31 | The boxes of a dialog are those of the settings when it began. They cannot be chosen for a single dialog |
 | TOOL-32 | A model sees the name and purpose of each box on offer, and can open one by a call. It never learns of a box that is off |
 | TOOL-33 | A box can be open from the first question on, so that a server never has to read a dialog again because of it |
 | TOOL-34 | An open box stays open until the dialog ends, also after a question that was stopped or failed, and when the dialog is opened again |
 | TOOL-35 | The header names the open boxes besides `workspace`, and the messages show when a model opened one |
 | TOOL-36 | Opening a box gives no permission. Tools ask the user as they would without boxes |
-| TOOL-37 | The tools for the workspace are the box `workspace`. With it open and nothing on offer, a model gets the same as before there were boxes |
+| TOOL-37 | The tools for the workspace are the box `workspace`. With it open and nothing on offer, a model gets these tools and no others |
 | TOOL-38 | A dialog can have tools without a workspace: `workspace` is then left out, and the other boxes work |
 | TOOL-39 | The tools for time use the clock and time zone of the computer that yoke runs on, and those for the current time always say the zone |
 | TOOL-40 | A result that has nothing of the user's in it does not cause the question whether to send it |
@@ -369,7 +358,11 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 
 TOOL-18 to TOOL-28 are proposed in [the specification of tools for assembler](spec-llm-assembler-tools.md), and are not built.
 
-**Approval** decides what a model may do without a question.
+The details and reasons are in the specifications of [tools](archive/spec-llm-tools.md), [toolboxes](archive/spec-llm-toolboxes.md), [the first boxes](archive/spec-llm-first-boxes.md), [changes](archive/spec-llm-edits.md) and [new files](archive/spec-llm-create-file.md).
+
+## Approval
+
+Approval decides what a model may do without a question.
 
 | ID | Requirement |
 |---|---|
@@ -377,9 +370,9 @@ TOOL-18 to TOOL-28 are proposed in [the specification of tools for assembler](sp
 | APPR-2 | The decision is to allow, to refuse, or to ask the user |
 | APPR-3 | Yolo mode is turned on and off with one command, for all dialogs. While it is on, no action of a model waits for the user |
 | APPR-4 | While yolo mode is on, every dialog says so, where it cannot be missed |
-| APPR-5 | Yolo mode takes away questions, not limits: what tools cannot reach today, they cannot reach then |
+| APPR-5 | Yolo mode takes away questions, not limits: what tools cannot reach without it, they cannot reach with it |
 | APPR-6 | Each action says in the dialog, and in its file, who allowed it |
-| APPR-7 | With yolo mode off and no classifier, everything is as before |
+| APPR-7 | With yolo mode off and no classifier, the settings alone decide |
 | APPR-8 | Approval is by the settings, by the classifier or by yolo mode, for all dialogs. The user can change it in the palette and in `llm.toml` |
 | APPR-9 | The classifier is asked only where the settings would ask the user. It can never allow what is `off`, nor what tools cannot reach |
 | APPR-10 | It answers allow, refuse or ask, with a reason. The user sees the reason. The model does not |
@@ -391,20 +384,11 @@ TOOL-18 to TOOL-28 are proposed in [the specification of tools for assembler](sp
 | APPR-16 | While the classifier is a stand-in, every dialog says so and names its answer. Nobody can take it for a check |
 | APPR-17 | With the answer `ask`, everything is as with the settings alone, except for what the header, the question and the file say |
 
-**The workspace** is the folder that is open.
+The details and reasons are in the specifications of [approval](archive/spec-llm-approval.md) and [the wiring for a classifier](archive/spec-llm-classifier.md).
 
-| ID | Requirement |
-|---|---|
-| WORK-1 | yoke says *workspace* for the open folder: on the screen, in commands, in settings, to the model and in the documentation |
-| WORK-2 | Old names in the settings are not read any more, and get the error for an unknown name ([why](archive/spec-workspace.md#4-a-breaking-change)) |
-| WORK-3 | Dialogs from yoke 0.1 are refused with a message that says why, and are not listed. Their files stay where they are |
-| WORK-4 | Git's rules apply exactly as before: what Git ignores is not searched, not replaced in, and not reachable for a model |
+## Speed and size
 
-The details and reasons are in the specifications of [dialogs](archive/spec-llm-dialog.md), [the system prompt](archive/spec-llm-system-prompt.md), [tools](archive/spec-llm-tools.md), [toolboxes](archive/spec-llm-toolboxes.md), [the first boxes](archive/spec-llm-first-boxes.md), [changes](archive/spec-llm-edits.md), [new files](archive/spec-llm-create-file.md), [approval](archive/spec-llm-approval.md), [the wiring for a classifier](archive/spec-llm-classifier.md) and [the workspace](archive/spec-workspace.md).
-
-## 5. Quality targets
-
-These are starting targets, not measurements. Milestone M0 records the reference machine and confirms or revises them.
+These are targets. [The checks](checks.md#quality-targets) have the measurements, and the machine that they were made on.
 
 | Measure | Target |
 |---|---|
@@ -420,154 +404,12 @@ These are starting targets, not measurements. Milestone M0 records the reference
 
 The terminal adds its own delay, which the editor cannot control. Only changed cells are sent, which keeps the editor responsive over SSH.
 
-Highlighting works at every supported file size, but lines over 100 KB are left uncoloured and the status bar says so. Markdown preview may switch off for files over 10 MB, with a status bar message. Typing must still meet the key press target, except in lines longer than a limit set in M0. Files over the supported size are refused with a message.
+Highlighting works at every supported file size, but lines over 100 KB are left uncoloured and the status bar says so. There is no Markdown preview of a text over 10 MB, and the status bar says so. Files over the supported size are refused with a message.
 
 The first screen never waits for the terminal to answer a query, such as which features it supports. Some terminals do not reply, and `crossterm` can wait up to 2 seconds.
 
-**Safety and privacy.** Our own crates forbid `unsafe` code, except in small, documented modules where a platform requires it. yoke collects no telemetry. It makes no network request unless the user starts [an LLM dialog](archive/spec-llm-dialog.md).
+## Safety, privacy and accessibility
 
-**Accessibility.** All v0.1 functions work from the keyboard. Colour is never the only signal. Text size is set in the terminal. Full-screen terminal programs work poorly with screen readers, and v0.1 does not solve this.
+yoke collects no telemetry. It makes no network request unless the user starts an LLM dialog (LLM-12).
 
-## 6. Architecture
-
-### 6.1 Structure
-
-A Cargo workspace separates editing logic from the interface:
-
-| Crate | Responsibility |
-|---|---|
-| `yoke-core` | Buffers, selections, edits, undo, in-file search. No interface or file access |
-| `yoke-workspace` | File loading and saving, file tree, watching, workspace search |
-| `yoke-syntax` | Highlighting and the parsed Markdown model |
-| `yoke-tui` | Terminal input, drawing, panels, preview, the messages of a dialog |
-| `yoke-llm` | Asking language models |
-| `yoke` | The program: configuration, commands and wiring |
-
-Four rules hold the design together:
-
-1. **The interface thread never waits** for disk, search, parsing or another process. Background work reports back by message.
-2. **Every action is a named command.** Shortcuts and the palette use the same list.
-3. **Every edit is a transaction against a numbered buffer version.** Undo, highlighting and multiple cursors all rely on this.
-4. **Background results carry the version they were computed from,** so stale results can be discarded or adjusted.
-
-Text is stored in a rope, a tree structure that keeps edits fast at any file size. Background tasks can take cheap snapshots of it.
-
-### 6.2 Interface toolkit
-
-**Recommendation:** `ratatui` for layout and drawing, with `crossterm` for terminal output and modes, and our own input parser (see below). `ratatui` is widely used, sends only changed cells, and supplies basic building blocks such as lists, tables and scrollbars. `crossterm` switches on mouse reporting and bracketed paste.
-
-We write the editing area, tree, input fields and Markdown preview ourselves. Existing text-area widgets are not designed for multiple cursors, large files or incremental highlighting.
-
-**Alternative considered:** using `crossterm` alone gives more control over drawing, but means rebuilding layout and change tracking. It is the fallback if `ratatui` misses the latency target in M0.
-
-**Known problem: `Shift+F3`.** Several terminals, including Ptyxis, send a sequence that `crossterm` 0.29 mistakes for a cursor-position report. No default shortcut uses `F3` with a modifier key.
-
-**Known problem: `Alt` shortcuts over slow connections.** Terminals send `Alt+S` as `Esc` followed by `s`. If the two arrive separately, `crossterm` 0.29 reports an `Esc` key press and then a typed "s", which breaks SSH-2. M0 reproduced this.
-
-**Decision:** yoke parses terminal input itself, which solves both problems. `crossterm` is still used for output and for switching terminal modes.
-
-### 6.3 Highlighting
-
-yoke highlights with its own scanner, which reads one line at a time. All it carries from one line to the next is a small state, such as "inside a block comment", and it saves that state every 64 lines. To colour the screen it starts from the nearest saved state. After an edit it rescans only until the state matches what was saved before. Scintilla, Lite XL and micro work in a similar way.
-
-M0 first tried `tree-sitter`, which builds a syntax tree of the whole file. That took about 40 times the file's size in memory, for detail that v0.1 does not use. `syntect` needs little memory but was too slow ([measurements](archive/m0-results.md)).
-
-The cost is that yoke maintains its own language rules, and colours do not depend on the deeper structure of the code.
-
-### 6.4 Dependencies
-
-Versions are those in `Cargo.lock` on 2026-12-29. Dialogs with language models need [three more](archive/spec-llm-dialog.md#9-dependencies).
-
-| Purpose | Crate | Version | Notes |
-|---|---|---|---|
-| Text storage | `ropey` | 1.6.1 | 2.0 is in beta; stay on 1.x. Turn off its default `unicode_lines` and `cr_lines` features, so lines are counted as ripgrep and compilers count them |
-| Layout and drawing | `ratatui` | 0.30.2 | |
-| Terminal output and modes | `crossterm` | 0.29.0 | `ratatui` 0.30 accepts 0.28 or 0.29 |
-| Character boundaries and widths | `unicode-segmentation`, `unicode-width` | 1.14.0, 0.2.3 | |
-| Markdown | `pulldown-cmark` | 0.13.6 |  |
-| Search | `grep-regex`, `ignore` | 0.1.15, 0.4.35 | Two of the libraries behind ripgrep. `ignore` finds the files that Git would track |
-| File watching | `notify` | 9.0.1 | |
-| System trash | `trash` | 5.4.2 | For TREE-4 |
-| Desktop clipboard | `arboard` | 3.7.0 | Local sessions only, with the `wayland-data-control` feature; OSC 52 is written directly |
-| Copying by X11, also on GNOME | `x11rb`, `wl-clipboard-rs` | 0.13.2, 0.9.5 | `arboard` uses them too, but refuses formats that it offers: see [that specification](archive/spec-clipboard.md) |
-| System calls | `rustix` | 1.1.7 | Renaming without replacing, for TREE-4; file attributes, for FILE-6; waiting for terminal input |
-| Temporary files | `tempfile` | 3.27.0 | |
-| Settings files | `toml` | 1.2.3 | |
-| Signals | `signal-hook` | 0.4.6 | Our own crates forbid the `unsafe` code that handling signals needs |
-
-The minimum Rust version is 1.96, which the ripgrep libraries require.
-
-In-file and workspace search use the same `grep-regex` matcher, so they accept the same patterns and give the same results. In-file search runs line by line on a background snapshot, which avoids copying the whole file. This is why a pattern cannot span lines in v0.1.
-
-The Rust `regex` family guarantees linear-time matching but has no look-around or backreferences, which Sublime Text users may miss. We accept both limits for v0.1.
-
-## 7. Testing
-
-- **Core:** unit tests, plus property tests that apply random edits and check that undo restores the original text.
-- **Files:** tests for failed saves, permissions, symbolic links, invalid UTF-8 and line endings. FILE-6 is tested by forcing failures at each step, for both ways of saving. Round-trip tests check that files with mixed line endings or invalid bytes are never changed silently, and that read-only files are never replaced.
-- **Recovery:** tests that kill the editor while typing, run two editors at once, and restore over a file that has changed.
-- **Workspace replace:** tests that files changed after a search and files that are not UTF-8 are skipped, and that failures are reported.
-- **Markdown:** the CommonMark examples checked against the parsed model, plus stored screen snapshots covering every supported element and every placeholder.
-- **Terminal:** screen snapshots at several sizes; automated runs in a pseudo-terminal that check start-up, resizing and terminal restoration after a crash; a manual shortcut check in each test terminal.
-- **SSH:** automated runs that deliver every shortcut with its bytes 50 ms apart and that hang up during editing (SSH-2, SSH-3); a manual run of the M0 checks over a real SSH connection.
-- **Performance:** automated benchmarks for the section 5 targets, tracked over time.
-- **CI:** formatting, `clippy`, tests and a dependency licence and vulnerability check on every pull request.
-
-## 8. Milestones
-
-| Milestone | Outcome | Done when |
-|---|---|---|
-| M0 Prototype | Showing and editing a 10 MB file in the terminal | Toolkit and default shortcuts confirmed in the test terminals; section 5 targets confirmed or revised |
-| M1 Editor | Terminal input, files, recovery copies, editing, tabs, undo, settings | We can use it to edit its own source |
-| M2 Search and workspace | In-file find and replace, tree, workspace search and replace | Sections 4.3 to 4.5 pass |
-| M3 Highlighting and Markdown | Syntax highlighting and preview | EDIT-8 and section 4.6 pass, including every placeholder |
-| M4 Release | Performance work, packaging | Acceptance criteria met |
-
-**M0 also checks,** in each test terminal where it applies:
-
-- every default shortcut in section 4
-- `Alt` shortcuts whose bytes arrive separately
-- copying, quitting, then pasting into another program, on GNOME with Wayland
-- pasting several lines with the terminal's own paste command
-- copying over SSH, with and without tmux
-- cursor position with wide characters and emoji
-- in-file search speed on a 100 MB file, and editing a 10 MB single-line file
-- size of the program with highlighting for all languages
-
-### Acceptance criteria for v0.1
-
-1. Every requirement is implemented and has a test or a written manual check.
-2. The section 5 targets, as confirmed at M0, are met on the reference machine.
-3. No known defect can lose or corrupt user data.
-4. The editor has been used for its own development for two weeks.
-
-The owner decided to release on 30 December 2026, before the two weeks of criterion 4 were over.
-
-## 9. Risks
-
-| Risk | Effect | Response |
-|---|---|---|
-| Terminals differ in keys, colours and mouse support | Shortcuts or display break for some users | Requirements in section 4.8; test in each listed terminal |
-| The editor and terminal disagree on a character's width | Misplaced cursor or damaged display | Test wide characters and emoji; redraw command (EDIT-17) |
-| Clipboard access fails over SSH or tmux | Copy appears to do nothing | Always set the internal clipboard; never claim that an SSH copy succeeded |
-| The terminal closes with unsaved work | Lost edits | Recovery copies (FILE-9) |
-| The preview shows too little of image-heavy documents | Preview is less useful | Informative placeholders that name the image and its path |
-| Scope grows towards a full IDE | v0.1 never ships | Anything outside section 4 is refused |
-
-## 10. Decisions
-
-| Decision | Choice |
-|---|---|
-| Name | yoke |
-| Interface | Terminal application, not graphical |
-| Unsupported Markdown | Shown as placeholders |
-| Multiple cursors | Included in v0.1 |
-| Syntax highlighting | Included in v0.1 |
-| Working over SSH | Required |
-| Text encoding | UTF-8 only |
-| Language servers and linter integration | Not included |
-| Platform | Linux only |
-| Terminals | Ptyxis and tmux |
-| Licence | MIT |
-
-There are no open questions.
+Everything works from the keyboard. Colour is never the only signal. Text size is set in the terminal. Full-screen terminal programs work poorly with screen readers, and yoke does not solve this.
