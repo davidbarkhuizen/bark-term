@@ -248,7 +248,6 @@ pub struct Start {
     /// For the first question of a dialog, which then keeps what they say.
     pub toolboxes: Toolboxes,
     pub instructions: Instructions,
-    /// For questions to another model.
     /// The user's address, for tool servers.
     pub email: Option<String>,
     pub common: Common,
