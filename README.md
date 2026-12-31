@@ -148,6 +148,14 @@ If you stop a reply after a change was made and ask again, a small model may pro
 
 Each row that yolo mode allowed says `[yolo]`. A file that the model reads can mislead it, and nobody looks before it acts. yoke keeps no earlier versions of your files, so **use a Git repository as the workspace, and commit first**. To have it always, put `approval = "yolo"` at the top of the settings for language models.
 
+### A classifier in place of you
+
+**Change LLM Approval** in the palette lists all the ways to approve what a model does, for all dialogs. Between the settings and yolo mode is a place for a classifier: a program that looks at what you would be asked, and allows it, refuses it, or asks you.
+
+**There is no real classifier yet, only a stand-in that looks at nothing.** It always gives the answer that you choose: `ask` leaves everything to you, as the settings do, `allow` agrees to everything that you would be asked, and `refuse` refuses it. What is `off` stays off. The top row of each dialog says so, for example `STAND-IN: ALLOW`. With `allow`, nobody checks anything, so commit to Git first.
+
+To have it always, put `approval = "classifier"` at the top of the settings, and `stand-in = "ask"`, or another answer, under `[classifier]`.
+
 ### Toolboxes
 
 Tools come in toolboxes. If tools are on or set to `ask`, each box is `off`, on `offer`, so that the model can open it when it needs it, or `open` from the start:

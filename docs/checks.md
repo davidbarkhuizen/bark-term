@@ -1,6 +1,6 @@
 # Checks
 
-How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md), in [that of line ends and copying](archive/spec-clipboard.md), in [that of toolboxes](archive/spec-llm-toolboxes.md), in [that of the first boxes](archive/spec-llm-first-boxes.md) in [that of the system prompt](archive/spec-llm-system-prompt.md), in [that of workspaces](archive/spec-workspace.md), in [that of approval](archive/spec-llm-approval.md) and in [that of new files](archive/spec-llm-create-file.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
+How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md), in [that of line ends and copying](archive/spec-clipboard.md), in [that of toolboxes](archive/spec-llm-toolboxes.md), in [that of the first boxes](archive/spec-llm-first-boxes.md) in [that of the system prompt](archive/spec-llm-system-prompt.md), in [that of workspaces](archive/spec-workspace.md), in [that of approval](archive/spec-llm-approval.md), in [that of the classifier](archive/spec-llm-classifier.md) and in [that of new files](archive/spec-llm-create-file.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
 
 ## Requirements
 
@@ -153,6 +153,16 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | APPR-6 | `nothing_is_asked_in_yolo_mode`, `yolo_mode_answers_what_waits_and_what_comes_after_it_is_asked_again` | |
 | Saving in yolo mode | `unsaved_text_of_the_user_is_not_saved_in_yolo_mode`, `if_one_file_cannot_be_saved_nothing_of_the_step_is_made`, `stopping_while_a_change_is_saved_does_not_hide_it` | |
 | APPR-7 | The tests for TOOL-3, TOOL-11, TOOL-12 and TOOL-41 | |
+| APPR-8 | `approval_is_chosen_in_the_palette_or_the_settings`, `another_way_to_approve_takes_over_what_is_being_decided` | Tab 18 |
+| APPR-9 | `the_settings_decide_about_every_action`, `a_classifier_cannot_allow_what_is_off_or_out_of_reach` | |
+| APPR-10 | `a_stand_in_that_refuses_says_so_only_to_the_user`, `a_stand_in_that_asks_leaves_it_to_the_user` | Tab 18 |
+| APPR-11 | `a_classifier_gets_all_of_an_action_and_only_what_the_user_would_be_asked` | |
+| APPR-12 | `what_the_user_does_while_a_classifier_decides_counts` | |
+| APPR-13 | `whatever_goes_wrong_the_user_is_asked`, `if_a_classifier_fails_the_user_is_asked` | |
+| APPR-14 | `a_change_that_is_worked_out_again_is_decided_again`, `what_the_user_does_while_a_classifier_decides_counts` | |
+| APPR-15 | `a_stand_in_that_allows_takes_the_place_of_the_user`, and the two for the other answers | Tab 18 |
+| APPR-16 | The same three | Tab 18 |
+| APPR-17 | `a_stand_in_that_asks_leaves_it_to_the_user` | Tab 18 |
 | Web links in dialogs that used tools | `a_web_link_asks_if_tools_were_used` | |
 | Endings, errors and settings of dialogs | `replies_that_are_not_whole_say_why`, `servers_that_cannot_be_reached_are_named`, `a_dead_server_is_noticed`, `mistakes_in_the_settings_can_be_corrected`, `the_settings_begin_as_a_template_and_apply_when_saved` | |
 
@@ -265,6 +275,7 @@ The tab, for both servers:
 15. Stop the reply after a change was made, and send the question again. The model is told about its change. If it proposes the same one again, refuse it.
 16. With tools on `ask`, an instruction under `[prompt]`, and no workspace, ask for the days until a date. The model opens `time` without a question, the header names it, and the reply follows the instruction. **Show LLM System Prompt** shows it. In a workspace, ask for the days until a date that is in a file: only the file's result is asked about.
 17. With tools on `on` and edits allowed, ask for a new file in a new folder. Nothing is there before `c`, and then it is in front. Ask for a file to be read and replaced completely. Then turn on yolo mode, and ask for a new file and a change: both are on disk without a question.
+18. With tools and edits on `ask`, choose each answer of the stand-in in **Change LLM Approval**, and ask for a change each time. The header names the answer. `ask` asks, `allow` changes the file without a question, and with `refuse` nothing changes and the row says why.
 
 ### Results on 29 December 2026
 
@@ -344,6 +355,8 @@ On 30 December 2026, the 20 tasks were done again with yoke 0.1.5 and the same l
 The local model is just below the limit. In 3 of its 4 misses, its call was garbled, and Ollama answered with an error (`status 500: expected element type <function> but have <parameter>`) before yoke got anything. That was not seen in the earlier trials. In the fourth, it imported a module by another name than it was told. The owner decided to release all the same, as the fault is not in yoke. The task with a file of more than 16,000 characters was not given to the local model. DeepSeek did it with one `create_file` and three `edit_file`. In its one miss, DeepSeek also created an empty `tests/__init__.py`, which nobody had asked for.
 
 Check 17 passed with DeepSeek, with a debug build, real keys in tmux and a made-up workspace. It was not done with the local model.
+
+**The stand-in for a classifier.** Check 18 passed on 31 December 2026 with DeepSeek, by script, with a debug build, real keys in tmux and a made-up workspace. It was not done with the local model.
 
 **Changing files in the tab.** By script on 29 December, with debug builds, real keys in tmux and a small made-up workspace:
 

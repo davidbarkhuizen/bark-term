@@ -3,6 +3,7 @@
 use yoke_workspace::Fingerprint;
 
 use super::*;
+use crate::approval::Approval;
 use crate::tools::external::tests::fake;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -242,7 +243,7 @@ fn if_one_file_cannot_be_saved_nothing_of_the_step_is_made() {
 #[test]
 fn the_settings_can_turn_on_yolo_mode() {
     let (mut run, _asked) = workspace("tools = 'off'");
-    assert!(!run.app.yolo);
+    assert_eq!(run.app.approval, Approval::Settings);
     let settings = run.on_disk("config/llm.toml");
     fs::write(
         run.path("config/llm.toml"),
@@ -261,7 +262,7 @@ fn the_settings_can_turn_on_yolo_mode() {
     run.until("settings", |app| {
         !front(app).header(None).contains("reading")
     });
-    assert!(!run.app.yolo);
+    assert_eq!(run.app.approval, Approval::Settings);
 }
 
 #[test]

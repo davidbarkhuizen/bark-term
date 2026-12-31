@@ -1,5 +1,6 @@
 //! Dialogs whose model uses tools.
 
+mod classifier;
 mod edits;
 mod external;
 mod files;

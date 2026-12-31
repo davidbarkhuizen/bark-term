@@ -1,12 +1,12 @@
 # The approval classifier: wiring, with a stand-in
 
-Proposed on 31 December 2026. **Not built.** "Today" means the code at `91cc85a`.
+Proposed and built on 31 December 2026. A real classifier is not built. "Today" means the code at `91cc85a`.
 
 **[V]** was read in the code. **[A]** is assumed.
 
 ## 1. Summary
 
-[Approval](archive/spec-llm-approval.md) has a place for a classifier: something that looks at each action of a model, and allows it, refuses it, or asks the user. This document puts the wiring in that place, and **a stand-in** where the classifier will be. The stand-in looks at nothing. It always gives the one answer that the user has set.
+[Approval](spec-llm-approval.md) has a place for a classifier: something that looks at each action of a model, and allows it, refuses it, or asks the user. This document puts the wiring in that place, and **a stand-in** where the classifier will be. The stand-in looks at nothing. It always gives the one answer that the user has set.
 
 **Why no real one yet:** it would be a model, and would have to run locally, as it sees everything that it decides about. Each decision would then wait for a slow machine, several times for each question. That needs a fast local model first (decided by the owner).
 
@@ -33,7 +33,7 @@ Proposed on 31 December 2026. **Not built.** "Today" means the code at `91cc85a`
 | APPR-14 | An answer counts only for exactly what it was given, and only while the settings still allow it |
 | APPR-15 | The dialog and its file say what the classifier answered, also if it refused, or asked and the user then decided |
 | APPR-16 | While the classifier is a stand-in, every dialog says so and names its answer. Nobody can take it for a check |
-| APPR-17 | With the answer `ask`, everything is as with the settings alone, except for what the header and the file say |
+| APPR-17 | With the answer `ask`, everything is as with the settings alone, except for what the header, the question and the file say |
 
 ## 3. What the user sees
 
@@ -41,11 +41,11 @@ Proposed on 31 December 2026. **Not built.** "Today" means the code at `91cc85a`
 
 ```
  Approval, for all dialogs
- > settings            in use: tools and edits decide
-   stand-in: ask       as the settings, by way of the classifier
-   stand-in: allow     what would be asked is allowed. Nothing checks it
-   stand-in: refuse    what would be asked is refused
-   yolo                nothing is asked, also what is off is allowed
+ > settings            in use: what is set for tools and edits
+   stand-in: ask       you are asked, as with the settings
+   stand-in: allow     what you would be asked is allowed, and nothing checks it. Commit to Git first
+   stand-in: refuse    what you would be asked is refused
+   yolo                nothing is asked, and what is off is allowed
 ```
 
 **Turn Yolo Mode On or Off** stays. Turning it off goes back to what was in use before it.
@@ -60,7 +60,7 @@ The header, in the colour for warnings, where `YOLO` is in yolo mode:
 |---|---|
 | While it decides | The header says `deciding 0:02` |
 | Allowed | The row of the call ends in `[stand-in]` |
-| Refused | `edit_file a.txt: refused by the stand-in` |
+| Refused | `edit_file a.txt: refused by the stand-in, set to refuse` |
 | Asks | The question of today, with the reason after it: `Make 1 change in a.txt? (stand-in: set to ask)` |
 
 A real classifier will say `CLASSIFIER` and `[classifier]` in the same places.
@@ -73,7 +73,7 @@ At the three places where approval is decided today: `tools_ran`, `ask_outside` 
 |---|---|---|---|
 | Send what tools found to the model's server | With `tools = "ask"` | All results of a step | Each call and its result, the server, and whether that is `remote` |
 | Send a question to a third party | Always | Each question | The question exactly as it would be sent, and to whom |
-| Change, create or replace files | With `edits = "ask"` | All changes of a step, as all are made or none | For each file: its path, whether it is new, changed or replaced, and the text before and after |
+| Change, create or replace files | With `edits = "ask"` | All changes of a step, as all are made or none | For each change: the path, whether it creates, changes or replaces, the lines that go and come, and the whole file afterwards |
 
 **With `tools = "on"`,** what tools find is sent without the classifier. The user has allowed that already, and each decision costs time.
 
@@ -132,15 +132,15 @@ match settings.decide(about) {
 
 ```rust
 pub enum Action {
-    Send { results: Vec<(Call, String)>, to: String, remote: bool },
+    Send { results: Vec<(Call, String)>, to: String, remote: Option<bool> },
     AskOutside { question: String, to: &'static str },
-    Change { files: Vec<Changed> },
+    Change { changes: Vec<Proposed> },
 }
 
-pub struct Verdict { decision: Decision, reason: String }
+pub struct Verdict { from: String, answer: Decision, reason: String }
 ```
 
-`Action` owns its text, as it goes to a thread. `Changed` has the path, the kind, and the text before and after.
+`Action` owns its text, as it goes to a thread. `Proposed` has the path, the kind, the lines that differ, and the whole file afterwards. The whole text before is not in it: a change does not keep that, and what goes is in the lines.
 
 **On its way.** A new state, `Doing::Deciding`, starts the thread. The answer comes back as `Update::Decided(number, Verdict)`, and a late one is dropped by its number, as with everything else that a dialog waits for [V]. **The stand-in takes this way too,** although it could answer at once: otherwise the part that can go wrong would be new on the day of the real one.
 
@@ -196,6 +196,8 @@ The classifier of the tests can also be slow, fail, and keep what it was given.
 | 1 | `Approval` in place of the flag for yolo mode | All tests pass as they are. The user sees no difference |
 | 2 | The wiring, the stand-in, settings, command and mark | APPR-8 to APPR-17 |
 
+Both were built in one pull request.
+
 ## 10. Later: a real classifier
 
 It needs its own specification, and a model that is fast enough. Proposed limits for going on, both assumed [A]:
@@ -205,15 +207,15 @@ It needs its own specification, and a model that is fast enough. Proposed limits
 
 Open until then: whether it also gets the question of the user, to judge whether an action was wanted, and what it does with an action that is too long for its context. Until that is decided, the user is asked.
 
-## 11. Open questions
+## 11. Decisions
 
 **Decided by the owner on 31 December 2026:** the wiring now, with a stand-in whose answer can be switched, and no real classifier until there is a fast local model.
 
-The text above assumes the recommendations.
+The owner also decided the first question. The others were built as recommended.
 
-| | Question | Recommendation |
+| | Question | Decision or recommendation |
 |---|---|---|
-| 1 | Should the stand-in simply follow the settings? The owner leans to that | **Yes, as the default.** It costs nothing here: following the settings is the answer `ask`. `allow` and `refuse` stay as well, since without them only one of three ways could be tried |
+| 1 | Should the stand-in simply follow the settings? | **Yes, as the default, and with all three answers** (decided by the owner). It costs nothing here: following the settings is the answer `ask`. `allow` and `refuse` stay as well, since without them only one of three ways could be tried |
 | 2 | Is the classifier asked about results with `tools = "on"`? | **No.** The user has allowed them, and it would be the most frequent and slowest decision |
 | 3 | Can it allow what is `off`, as yolo mode does? | **No.** A classifier that is wrong must not reach further than the settings |
 | 4 | Is the model told why it was refused? | **No,** only that it was not allowed |

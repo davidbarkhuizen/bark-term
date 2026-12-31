@@ -16,7 +16,7 @@ use super::steps::{REFUSED, UNTIL_THEN};
 use super::{App, AppMessage, Update};
 use crate::app::Focus;
 use crate::app::workspace::count;
-use crate::approval::By;
+use crate::approval::{About, Approval, By};
 use crate::disk::{Id, Job, Made, NotSaved, Save, SaveAll, SavedFile, load};
 use crate::document::Document;
 use crate::prompt::Action;
@@ -263,7 +263,7 @@ impl App {
             self.are_not_saved(id, &paths);
             for (call, outcome) in self.edits(id) {
                 if outcome.change.as_ref().is_some_and(|c| c.seen == Seen::New) {
-                    *outcome = Outcome::refused(call, "it could not be written");
+                    outcome.refuse(call, "it could not be written");
                 }
             }
             self.notice = "NOT saved: the part of yoke that writes files has failed".into();
@@ -354,7 +354,7 @@ impl App {
                     } else {
                         format!("{} could not be written: {}", change.name, why.for_model)
                     };
-                    *outcome = Outcome::refused(call, &(error + &left));
+                    outcome.refuse(call, &(error + &left));
                 }
                 self.send_step(id);
             }
@@ -455,7 +455,7 @@ impl App {
 
     pub(super) fn refuse_changes(&mut self, id: Id, why: &str) {
         for (call, outcome) in self.edits(id) {
-            *outcome = Outcome::refused(call, why);
+            outcome.refuse(call, why);
         }
         self.send_step(id);
     }
@@ -502,10 +502,10 @@ impl App {
             "the model may propose changes to files, and you agree to each step"
         }
         .into();
-        if self.yolo {
+        if self.approval == Approval::Yolo {
             self.notice = UNTIL_THEN.into();
         }
-        if start.edits && self.dialog(id).is_some_and(|d| d.is_waiting_for_changes()) {
+        if start.edits && self.dialog(id).is_some_and(|d| d.is_at(About::Changes)) {
             self.refuse_changes(id, REFUSED);
         }
     }

@@ -22,7 +22,7 @@ use self::steps::Running;
 use super::preview::Page;
 use super::workspace::count;
 use super::{App, Focus, Message as AppMessage, Wait, age, shown};
-use crate::approval::By;
+use crate::approval::{Approval, By, Verdict};
 use crate::dialogs::{Attachment, Done, End, Entry, Exchange, Job, Step};
 use crate::disk::Id;
 use crate::document::Document;
@@ -49,7 +49,7 @@ pub enum Update {
     Ready(u64, Result<Start, String>),
     Details(u64, Details),
     Models(u64, Result<Vec<Model>, String>),
-    /// These five are for the request or the tools with this number.
+    /// These six are for the request or the tools with this number.
     Reply(u64, Event),
     Results(u64, Vec<Outcome>),
     /// Files for changes that the user has agreed to.
@@ -58,6 +58,8 @@ pub enum Update {
     Answered(u64, usize, Outcome),
     /// Changes that were worked out again.
     Again(u64, Vec<Outcome>),
+    /// What a classifier says about the last step.
+    Decided(u64, Verdict),
     Notice(&'static str),
     Sheet(Sheet),
 }
@@ -81,7 +83,7 @@ pub struct Dialog {
     not_kept: bool,
     running: Option<Running>,
     /// The same for all dialogs.
-    yolo: bool,
+    approval: Approval,
     /// Counts the requests and the runs of tools, as their ends can be late.
     runs: u64,
     /// Raised by every change to what is shown.
@@ -533,8 +535,12 @@ fn like_a_key(words: &[&str]) -> String {
 /// A call and what came of it, safe to show.
 fn row(call: &Call, outcome: &Outcome) -> String {
     let mut label = printable(&outcome.label);
-    if outcome.by == Some(By::Yolo) {
-        label += " [yolo]";
+    match (outcome.by, &outcome.verdict) {
+        (Some(By::Yolo), _) => label += " [yolo]",
+        (Some(By::Classifier), Some(verdict)) => {
+            label += &format!(" [{}]", printable(&verdict.from));
+        }
+        _ => {}
     }
     if outcome.asks.is_some() {
         return label;
@@ -643,7 +649,7 @@ impl App {
             attached: Vec::new(),
             not_kept: self.dialogs.is_none(),
             running: None,
-            yolo: self.yolo,
+            approval: self.approval,
             runs: 0,
             version: 0,
             worker,
@@ -828,8 +834,8 @@ impl App {
     }
 
     /// Dialogs that have not begun, or cannot go on, use the new settings.
-    pub(super) fn llm_settings_saved(&mut self, yolo: bool) {
-        self.yolo_is_set(yolo);
+    pub(super) fn llm_settings_saved(&mut self, approval: Approval) {
+        self.approval_is_set(approval);
         let waiting = self.documents.iter().filter(|document| {
             let dialog = document.dialog.as_ref();
             dialog.is_some_and(|d| d.exchanges.is_empty() || matches!(d.start, Some(Err(_))))
@@ -850,10 +856,10 @@ impl App {
             Update::Ready(number, _) | Update::Details(number, _) | Update::Models(number, _)
                 if number != dialog.question => {}
             Update::Ready(_, start) => {
-                let yolo = start.as_ref().ok().map(|start| start.yolo);
+                let approval = start.as_ref().ok().map(|start| start.approval);
                 dialog.start = Some(start);
-                if let Some(yolo) = yolo {
-                    self.yolo_is_set(yolo);
+                if let Some(approval) = approval {
+                    self.approval_is_set(approval);
                 }
             }
             Update::Details(_, details) => {
@@ -890,6 +896,7 @@ impl App {
             | Update::Loaded(number, _)
             | Update::Answered(number, ..)
             | Update::Again(number, _)
+            | Update::Decided(number, _)
                 if dialog.is_late(number) => {}
             Update::Reply(_, event) => {
                 if dialog.reply(event) {
@@ -902,6 +909,7 @@ impl App {
             Update::Answered(_, place, outcome) => self.answered(id, place, outcome),
             Update::Loaded(_, files) => self.make_changes(id, files),
             Update::Again(_, outcomes) => self.worked_out_again(id, outcomes),
+            Update::Decided(_, verdict) => self.decided(id, verdict),
         }
     }
 
@@ -991,8 +999,8 @@ impl App {
             model: start.model.clone(),
             think: start.think.clone(),
             tools,
-            edits: start.edits || dialog.yolo,
-            yolo: dialog.yolo,
+            edits: start.edits || dialog.is_yolo(),
+            yolo: dialog.is_yolo(),
             boxes,
             system,
             steps: Vec::new(),
@@ -1001,7 +1009,7 @@ impl App {
             usage: None,
             end: None,
         };
-        dialog.running = Some(Running::new(start, dialog.context(), dialog.yolo));
+        dialog.running = Some(Running::new(start, dialog.context(), dialog.approval));
         let line = exchange.question_line();
         dialog.exchanges.push(exchange);
         dialog.version += 1;

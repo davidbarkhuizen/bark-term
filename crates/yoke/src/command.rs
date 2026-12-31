@@ -59,6 +59,7 @@ pub enum Command {
     ChangeThinking,
     ChangeTools,
     ToggleEdits,
+    ChangeApproval,
     ToggleYolo,
     LlmSettings,
     ShowSystem,
@@ -377,6 +378,12 @@ pub const COMMANDS: &[Entry] = &[
         C::ToggleEdits,
         "toggle-llm-edits",
         "Allow or Stop LLM Edits",
+        &[],
+    ),
+    entry(
+        C::ChangeApproval,
+        "change-llm-approval",
+        "Change LLM Approval",
         &[],
     ),
     entry(

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
-use crate::approval::By;
+use crate::approval::{By, Decision, Verdict};
 use serde_json::{Map, Value, json};
 use yoke_core::{Query, Rope, explain, with_line_ends};
 use yoke_llm::{Call, Message, Tool, Usage};
@@ -49,6 +49,8 @@ const FILES: usize = 300;
 const LINES: usize = 100;
 
 pub const NO_MORE: &str = "no more tools for this question: answer with what you have";
+/// What a classifier refused. It does not say who that was, or why.
+pub const NOT_ALLOWED: &str = "not allowed";
 pub const NOT_MADE: &str = "not made, as another change in this step failed";
 /// What `read_file` says about odd files.
 const EMPTY: &str = "[the file is empty]\n";
@@ -192,6 +194,8 @@ pub struct Outcome {
     pub asks: Option<String>,
     /// Who has allowed it. None if nobody had to, or did.
     pub by: Option<By>,
+    /// What a classifier said about it.
+    pub verdict: Option<Box<Verdict>>,
 }
 
 impl Outcome {
@@ -206,6 +210,7 @@ impl Outcome {
             change: None,
             asks: None,
             by: None,
+            verdict: None,
         }
     }
 
@@ -229,7 +234,23 @@ impl Outcome {
             change: None,
             asks: None,
             by: None,
+            verdict: None,
         }
+    }
+
+    /// Nothing comes of it any more. If a classifier has refused it, the user
+    /// sees that, and the model only that it is not allowed.
+    pub fn refuse(&mut self, call: &Call, why: &str) {
+        let verdict = self.verdict.take();
+        let refused = verdict.as_deref().filter(|v| v.answer == Decision::Refuse);
+        *self = match refused {
+            Some(Verdict { from, reason, .. }) => Self {
+                why: Some(format!("refused by the {from}, {reason}")),
+                ..Self::refused(call, NOT_ALLOWED)
+            },
+            None => Self::refused(call, why),
+        };
+        self.verdict = verdict;
     }
 
     /// Whether it says something about the user's files, which the model gets
@@ -414,6 +435,7 @@ fn outcome(call: &Call, found: Found) -> Outcome {
         change: None,
         asks: None,
         by: None,
+        verdict: None,
     }
 }
 
