@@ -9,7 +9,10 @@ use yoke_core::{Buffer, Rope};
 use yoke_syntax::Highlights;
 
 use crate::preview::has_room;
-use crate::{Extent, MARK, Theme};
+use crate::{Extent, Theme};
+
+/// Stands before what the user writes to a model. It is only drawn.
+const MARK: &str = "> ";
 
 /// Beyond this, a line is scrolled by characters without measuring it all.
 const LONG_LINE: usize = 10_000;

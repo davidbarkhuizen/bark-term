@@ -231,7 +231,7 @@ fn piece(text: impl Into<String>, style: Style) -> Piece {
     }
 }
 
-pub(crate) fn drawn(text: impl Into<String>, style: Style) -> Piece {
+fn drawn(text: impl Into<String>, style: Style) -> Piece {
     Piece {
         drawn: true,
         ..piece(text, style)

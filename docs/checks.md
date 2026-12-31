@@ -113,8 +113,8 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-32 | | Tab 19 |
 | LLM-33 | `what_cannot_be_shown_is_there_as_source`, `a_browser_only_gets_what_is_harmless` | |
 | LLM-34 | `folding_changes_neither_a_copy_nor_an_export`, `only_a_whole_dialog_is_exported`, `the_mouse_selects_in_the_messages`, `copies_from_a_dialog_have_tabs_and_no_control_characters` | Tab 13 |
-| LLM-35 | `the_users_text_has_a_mark`, `a_question_is_beside_its_mark`, `a_message_is_beside_its_mark` | |
-| LLM-36 | `the_mark_is_never_copied`, `the_mouse_selects_in_the_messages`, `a_message_is_beside_its_mark` | |
+| LLM-35 | `the_users_text_has_a_mark`, `the_messages_have_no_mark`, `a_message_is_beside_its_mark` | |
+| LLM-36 | `the_mark_is_never_copied`, `a_message_is_beside_its_mark` | |
 | LLM-37 | `the_share_of_the_context_is_after_the_server` | |
 | LLM-38 | `without_a_count_there_is_no_percentage`, `a_size_that_is_known_late_counts_from_then_on`, `a_loaded_model_has_a_size` | |
 | LLM-39 | `the_percentage_is_never_too_good` | |

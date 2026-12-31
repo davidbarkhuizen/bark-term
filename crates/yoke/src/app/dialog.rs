@@ -350,7 +350,7 @@ impl Dialog {
             if let Some(note) = &exchange.note {
                 fold(&mut parts, told(note), false, &|| dim(note));
             }
-            parts.push(part(Show::Question, &exchange.question));
+            parts.push(part(Show::Plain, &exchange.question));
             for attachment in &exchange.attached {
                 parts.push(part(
                     Show::Dim,

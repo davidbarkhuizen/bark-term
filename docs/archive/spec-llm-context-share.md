@@ -2,6 +2,8 @@
 
 Proposed on 31 December 2026, and changed on the same day: **the owner dropped the bar.** A percentage in the top row takes its place. **Built on the same day:** the mark, the percentage, both bug fixes, and the size from Ollama. "Today" means the code at `438df33` (0.2.5), except for the lines in section 4, which are from `b9b678e` (0.2.4).
 
+**Overtaken in 0.4.1:** the mark is only in the message box, no longer in the messages. See [its specification](spec-llm-mark-only-in-box.md).
+
 **[O]** was asked for or decided by the owner. **[V]** was read in the code. **[T]** was tried with a throwaway prototype and the existing tests. **[S]** is from [a source](#10-sources). **[A]** is assumed. Everything else is a proposal. The decisions are in [section 9](#9-decisions-for-the-owner).
 
 ## 1. Summary
