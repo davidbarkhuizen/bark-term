@@ -136,7 +136,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | TOOL-7 | `a_call_that_makes_no_sense_is_explained`, `long_results_are_cut_and_say_how_to_go_on` | |
 | TOOL-8 | `a_question_ends_after_a_number_of_steps`, `results_that_do_not_fit_are_not_sent`, `results_must_leave_room_in_the_context`, `the_model_is_told_the_real_limits` | |
 | TOOL-9 | `calls_arrive_whole_or_in_pieces`, `tools_and_results_are_sent_as_each_server_wants_them` | Tab 11 |
-| TOOL-10 | `steps_come_back_as_they_were_sent`, `steps_are_shown_folded_and_sent_again` | Tab 12 |
+| TOOL-10 | `steps_come_back_as_they_were_sent`, `every_end_comes_back`, `steps_are_shown_folded_and_sent_again` | Tab 12 |
 | TOOL-11 | `a_change_is_worked_out_but_not_made`, `a_change_that_does_not_fit_is_explained`, `edits_are_only_offered_if_they_are_allowed`, `edits_are_allowed_for_a_dialog`, `stopping_edits_counts_before_the_question_about_them`, `a_model_can_read_a_workspace` | Tab 14 |
 | TOOL-12 | `a_change_is_made_in_a_tab_if_the_user_agrees`, `sending_and_changing_are_two_questions`, `an_error_about_what_is_in_a_file_is_not_sent_without_asking`, `errors_about_what_is_in_a_file_are_known` | Tab 14 |
 | TOOL-13 | `a_change_is_made_in_a_tab_if_the_user_agrees`, `changes_to_one_file_are_one_replacement` | Tab 14 |
@@ -187,7 +187,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | TOOL-83 | `the_user_sets_how_many_steps_there_are`, `the_end_says_after_how_many_steps_a_question_was_stopped` | |
 | TOOL-84 | `the_model_is_told_once_that_the_limit_is_near`, `the_warning_can_be_off_and_is_not_given_without_a_limit`, `the_terminal_uses_the_limit_too` | |
 | TOOL-85 | `a_note_is_not_in_the_text_of_a_stranger_if_there_is_another`, `a_note_goes_below_a_result_and_can_be_taken_off` | |
-| TOOL-86 | `after_the_limit_the_model_is_told_that_it_can_go_on` | |
+| TOOL-86 | `after_the_limit_the_model_is_told_that_it_can_go_on`, `the_limit_is_named_before_an_interruption` | |
 | TOOL-87, TOOL-88 | `the_model_is_told_the_real_limits` | |
 | TOOL-89 | `a_file_is_deleted_without_reading_it_if_it_could_be_replaced`, `edits_are_only_offered_if_they_are_allowed` | 21 |
 | TOOL-90 | `a_file_is_deleted_without_reading_it_if_it_could_be_replaced`, `nothing_goes_away_that_has_changed_since_the_question` | |
