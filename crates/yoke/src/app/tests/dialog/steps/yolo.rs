@@ -220,7 +220,7 @@ fn the_settings_can_turn_on_yolo_mode() {
         format!("approval = 'yolo'\n{settings}"),
     )
     .unwrap();
-    run.press("f4");
+    run.press("alt+y");
     run.header("(tools: on, edits)");
     // It is for all dialogs, also those from before.
     let mut dialogs = run.app.documents.iter().filter_map(|d| d.dialog.as_ref());
@@ -228,7 +228,7 @@ fn the_settings_can_turn_on_yolo_mode() {
     // The user can turn it off for this session.
     run.yolo();
     assert!(run.app.notice.contains("yolo mode is off"));
-    run.press("f4");
+    run.press("alt+y");
     run.until("settings", |app| {
         !front(app).header(None).contains("reading")
     });

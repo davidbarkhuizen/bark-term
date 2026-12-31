@@ -286,7 +286,7 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 
 | ID | Requirement |
 |---|---|
-| LLM-1 | A dialog opens in a tab (`F4`), with a header, the messages so far, and a box for the next message |
+| LLM-1 | A dialog opens in a tab (`Alt+Y`), with a header, the messages so far, and a box for the next message |
 | LLM-2 | `Enter` sends the message. A command adds a line break instead (`Alt+Enter`) |
 | LLM-3 | The reply appears as it arrives, and the editor stays usable meanwhile, in this tab and in others |
 | LLM-4 | `Esc` stops a reply at once, also while the server is silent |

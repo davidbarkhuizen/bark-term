@@ -356,7 +356,7 @@ fn approval_is_chosen_in_the_palette_or_the_settings() {
     let settings = run.file("config/llm.toml");
     let settings = format!("approval = 'classifier'\n{settings}\n[classifier]\nstand-in = 'allow'");
     fs::write(run.path("config/llm.toml"), settings).unwrap();
-    run.press("f4");
+    run.press("alt+y");
     run.until("settings", |app| app.approval == stand_in(Decision::Allow));
     // For all dialogs, also those from before.
     let mut dialogs = run.app.documents.iter().filter_map(|d| d.dialog.as_ref());

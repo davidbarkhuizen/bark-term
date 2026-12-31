@@ -332,7 +332,7 @@ Do these with `yoke --ask ollama` and `yoke --ask deepseek` in every pull reques
 
 The tab, for both servers:
 
-1. Press `F4`, write two lines with `Alt+Enter` between them, and send with `Enter`. The reply streams, and the header counts the seconds.
+1. Press `Alt+Y`, write two lines with `Alt+Enter` between them, and send with `Enter`. The reply streams, and the header counts the seconds.
 2. Stop a long reply with `Esc`. The question is in the box again.
 3. Move to the messages with `F9` or a click, and scroll up during a reply. They stay where they are.
 4. Press `Ctrl+Q` with an unsent message. It asks first.

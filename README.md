@@ -91,7 +91,7 @@ It is developed for [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) and tmux,
 | `F6` | Show or hide the workspace tree |
 | `F8` | Show or hide the Markdown preview |
 | `F9` | Move between the text, the tree, the preview or the messages of a dialog, and the search results |
-| `F4` | New dialog with a language model |
+| `Alt+Y` | New dialog with a language model |
 
 Holding `Shift` while using the mouse gives you the terminal's own selection.
 
@@ -119,7 +119,7 @@ Images, diagrams, mathematics and HTML blocks appear as labels such as `[image: 
 
 ## Dialogs with a language model
 
-`F4` opens a tab for a dialog with a model on DeepSeek or on your own [Ollama](https://ollama.com) server. Write in the box at the bottom. `Enter` sends, `Alt+Enter` adds a line, and `Esc` stops a reply. A question that was stopped or failed comes back to the box, and is not part of what is sent next.
+`Alt+Y` opens a tab for a dialog with a model on DeepSeek or on your own [Ollama](https://ollama.com) server. Write in the box at the bottom. `Enter` sends, `Alt+Enter` adds a line, and `Esc` stops a reply. A question that was stopped or failed comes back to the box, and is not part of what is sent next.
 
 **If the model had used tools for it, that work is kept.** Press `Enter` in the empty box, and the model goes on where it was. Or write something else: the finished steps go with your message, and a note from yoke says that they are the model's own. The note is a row under *You*. This holds after `Esc`, after an error, and when you open the dialog again later. To be rid of the steps, begin a new dialog.
 

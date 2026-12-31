@@ -345,7 +345,7 @@ pub const COMMANDS: &[Entry] = &[
         &[],
     ),
     entry(C::NextPanel, "next-panel", "Move to Next Panel", &["f9"]),
-    entry(C::NewDialog, "new-llm-dialog", "New LLM Dialog", &["f4"]),
+    entry(C::NewDialog, "new-llm-dialog", "New LLM Dialog", &["alt+y"]),
     entry(C::OpenDialog, "open-llm-dialog", "Open LLM Dialog", &[]),
     entry(
         C::ClearDialogs,

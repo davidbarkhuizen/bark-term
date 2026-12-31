@@ -3040,7 +3040,7 @@ fn search_results_and_dialogs_fit_beside_a_wide_tree() {
     assert_eq!((run.tree_width(120), results.width > 0), (100, true));
     assert_eq!(run.app.places.results.x, 100);
     run.app.run_command(Command::CloseResults);
-    run.press("f4");
+    run.press("alt+y");
     run.app.run_command(Command::NarrowTree);
     assert_eq!(run.tree_width(120), 96);
     assert_eq!(run.app.places.preview.unwrap().x, 96);
