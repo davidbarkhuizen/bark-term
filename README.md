@@ -42,6 +42,14 @@ To pass it on with its licences, `python3 tools/package.py` in a checkout makes 
 
 Then run `yoke --version`. If the command is not found, add `~/.cargo/bin` (or `~/.local/bin` if you downloaded or copied it) to your `PATH`. To remove it, run `cargo uninstall yoke-interface`, or delete the file you downloaded or copied. After an update, a yoke that is open stays the old one until you start it again.
 
+**For an icon among your apps,** on a Linux desktop:
+
+```
+yoke --install-desktop
+```
+
+It also offers yoke under "Open With" for text files and folders, and does not change what opens them by default. With the terminal Ptyxis, as in Ubuntu since 25.10, yoke has its own icon in the dock. Otherwise its window has the icon of your terminal. Run it again if yoke has moved to another folder. `yoke --remove-desktop` takes it away: do that before you delete yoke.
+
 To let a language model search the web and read PDF files, install [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service) as well, and [turn it on](#tool-servers).
 
 ## Use

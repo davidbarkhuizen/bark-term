@@ -32,5 +32,6 @@ Specifications, results and plans of finished work. They say why something was b
 | [spec-llm-recovery.md](spec-llm-recovery.md) | Interrupted questions, waiting for a server, and a warning before the limit. The trial with real models has not been held | LLM-41 to LLM-51, TOOL-84 to TOOL-86 | 31 December 2026 |
 | [spec-llm-context-share.md](spec-llm-context-share.md) | A mark before the user's text, and the share of the context in the top row | LLM-35 to LLM-40 | 31 December 2026 |
 | [spec-llm-delete-move.md](spec-llm-delete-move.md) | Longer texts, appending, and moving files, also to the trash | TOOL-87 to TOOL-97 | 31 December 2026 |
+| [spec-launcher.md](spec-launcher.md) | An icon and a launcher for the desktop | DESK-1 to DESK-4 | 31 December 2026 |
 
 When a feature is built, its requirements go into the specification, and its own document comes here.
