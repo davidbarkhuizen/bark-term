@@ -34,6 +34,7 @@ A **tool server** is a program of its own that has tools for a language model, o
 | SRV-10 | The tools of a dialog do not change while it is open, also if the server is replaced |
 | SRV-11 | A server that does not run, or fails, stops neither yoke nor the dialog |
 | SRV-12 | A server works in the same way on this machine and, by SSH, on another |
+| SRV-13 | The user can set an email address once, in yoke, for all servers. They pass it on only to a third party whose rules ask programs for one, and only encrypted |
 
 ## 3. Finding a server
 
@@ -133,7 +134,7 @@ If the server does not run then, the box is left out, and the header says `web: 
 ## 6. Calling a tool
 
 ```json
-{"arguments": {"url": "https://example.com/about"}}
+{"arguments": {"url": "https://example.com/about"}, "email": "me@example.com"}
 ```
 
 ```json
@@ -144,6 +145,7 @@ If the server does not run then, the box is left out, and the header says `web: 
 |---|---|
 | `context`, `request_id` | Only for a server that keeps a state: section 7 |
 | `arguments` | As the model gave them, and checked by yoke against `parameters`. The server checks them again |
+| `email` | The address from the settings (section 8), with every call if the user has set one. A server that has no use for it ignores it |
 | `text` | What the model gets, as plain text or Markdown. All of it, at most 1,000,000 characters |
 | `source` | Where it comes from, at most 1,000 characters, so that the model can cite it. Optional |
 | `notes` | What the model has to know about the result: what was cut off or failed. Short. Optional |
@@ -214,7 +216,17 @@ Most servers need none. One that does says `"context": true` in `info`, and then
 
 ## 8. Settings
 
-Nothing new. A box of a server is set like yoke's own:
+**The email address [O]** is a line of its own at the top of `llm.toml`. There is none unless the user sets it:
+
+```toml
+email = "me@example.com"
+```
+
+Some sites, such as Wikipedia, refuse programs that do not say whom to write to. yoke gives the address to every server with every call, beside `arguments`. **It says who the user is, so a server is sparing with it** (SRV-13): it goes only to those whose rules ask for it, by a list in the server, never to all, and not into a log. The model never sees it. If it is missing and a site asks for one, the `detail` of the error says so to the user.
+
+As it is no part of what the model sends, the question before a call does not show it. The README says which sites get it.
+
+A box of a server is set like yoke's own:
 
 ```toml
 [toolboxes]

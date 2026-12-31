@@ -29,7 +29,7 @@ A new toolbox, `web`, has two tools: `search_web` finds pages, and `fetch_url` r
 | TOOL-70 | A model can search the public web, and fetch a page by its address and get its text |
 | TOOL-71 | Each search and each address is shown whole, and sent only after the user has agreed. What is sent is exactly what was shown. This holds whatever the setting for tools is, unless [yolo mode](archive/spec-llm-approval.md#4-yolo-mode) is on |
 | TOOL-72 | Only public addresses are reached. The service sees to that, in yolo mode too |
-| TOOL-73 | yoke sends the service nothing but the search or the address: no name, no path, nothing of the dialog |
+| TOOL-73 | yoke sends the service nothing but the search or the address, and the email address if the user has set one ([SRV-13](spec-tool-servers.md#2-requirements)): no name, no path, nothing of the dialog |
 | TOOL-74 | What comes back is treated as text from a stranger |
 | TOOL-75 | If something was cut off, left out, or not searched, the result says so, and how to get the rest |
 | TOOL-76 | If the service does not run or fails, the model and the user are told why, and the dialog goes on |

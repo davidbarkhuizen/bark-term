@@ -361,7 +361,7 @@ Tools let the model read the workspace, and propose changes to it.
 | TOOL-60 | A model can read all of a line, however long it is |
 | TOOL-61 | A list of files says how large each is, and which are binary. A PDF counts as binary, for the user too |
 
-Some are only proposed, and are not built: TOOL-18 to TOOL-28 in [tools for assembler](spec-llm-assembler-tools.md), TOOL-62 to TOOL-68 in [reading PDF files](spec-llm-pdf.md), and TOOL-70 to TOOL-78 in [searching the web and fetching pages](spec-llm-fetch.md). The last two use [tool servers](spec-tool-servers.md), which have SRV-1 to SRV-12.
+Some are only proposed, and are not built: TOOL-18 to TOOL-28 in [tools for assembler](spec-llm-assembler-tools.md), TOOL-62 to TOOL-68 in [reading PDF files](spec-llm-pdf.md), and TOOL-70 to TOOL-78 in [searching the web and fetching pages](spec-llm-fetch.md). The last two use [tool servers](spec-tool-servers.md), which have SRV-1 to SRV-13.
 
 The details and reasons are in the specifications of [tools](archive/spec-llm-tools.md), [toolboxes](archive/spec-llm-toolboxes.md), [the first boxes](archive/spec-llm-first-boxes.md), [changes](archive/spec-llm-edits.md) and [new files](archive/spec-llm-create-file.md).
 
