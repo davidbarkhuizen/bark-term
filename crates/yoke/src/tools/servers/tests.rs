@@ -679,6 +679,11 @@ fn a_long_result_is_read_on_without_the_server() {
     }
     assert_eq!(go_on("https://a.example", 2), gone);
     assert!(go_on("https://0.example", 2).starts_with("[from "));
+    // Nor is one that the server has replaced by a short one.
+    let short = json!({ "text": "gone" });
+    let url = json!({ "url": "https://0.example" });
+    place.after(&allowed, &fake, &url, |put| put.answer(&short));
+    assert_eq!(go_on("https://0.example", 2), gone);
 }
 
 #[test]

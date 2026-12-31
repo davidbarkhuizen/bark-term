@@ -267,10 +267,13 @@ impl Kept {
         found.map(|long| long.result.clone())
     }
 
+    /// Keeps the newest result of a call, if there is something to go on with.
     fn put(&self, key: String, result: Answer) {
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         kept.retain(|long| long.key != key);
-        kept.push_back(Long { key, result });
+        if result.text.chars().count() > LONGEST / 2 {
+            kept.push_back(Long { key, result });
+        }
         if kept.len() > KEPT {
             kept.pop_front();
         }
@@ -475,9 +478,7 @@ impl Servers {
             }
             let result = answer.and_then(|answer| {
                 let page = answer.page(&tool, 1).map_err(|error| (error, None));
-                if answer.text.chars().count() > LONGEST / 2 {
-                    servers.kept.put(key, answer);
-                }
+                servers.kept.put(key, answer);
                 page
             });
             report(tool.outcome(&call, result));
