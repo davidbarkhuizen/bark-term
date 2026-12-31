@@ -88,6 +88,16 @@ pub struct Step {
     pub note: Option<String>,
 }
 
+/// A line that an older yoke takes for the end of a reply that was stopped. What
+/// comes later in the file replaces that.
+fn passing_line(mut line: Value) -> String {
+    line["time"] = time(SystemTime::now()).into();
+    line["thinking"] = "".into();
+    line["text"] = "".into();
+    line["end"] = "stopped".into();
+    format!("{line}\n")
+}
+
 fn call_to_json((call, outcome): &(Call, Outcome)) -> Value {
     json!({
         "id": call.id,
@@ -129,23 +139,17 @@ impl Step {
     }
 
     /// For something that goes to a third party now, as it may be the last
-    /// that is heard of this step. An older yoke takes it for the end of a
-    /// reply that was stopped, and what comes later in the file replaces that.
+    /// that is heard of this step.
     pub fn asked_line(&self, place: usize, asks: &Asks) -> String {
         let call = &self.calls[place];
-        let line = json!({
+        passing_line(json!({
             "from": "asked",
-            "time": time(SystemTime::now()),
             "to": asks.to,
             "question": asks.text,
             "calls": [call_to_json(call)],
-            "thinking": "",
-            "text": "",
-            "end": "stopped",
             "tokens_read": self.usage.read,
             "tokens_written": self.usage.written,
-        });
-        format!("{line}\n")
+        }))
     }
 
     fn read(line: &Value) -> Option<Self> {
@@ -288,18 +292,9 @@ impl Exchange {
         format!("{line}\n")
     }
 
-    /// For what was found about tool servers. An older yoke takes it for the
-    /// end of a reply that was stopped, and what comes later replaces that.
+    /// For what was found about tool servers.
     pub fn servers_line(&self) -> String {
-        let line = json!({
-            "from": "servers",
-            "time": time(SystemTime::now()),
-            "servers": self.served.to_json(),
-            "thinking": "",
-            "text": "",
-            "end": "stopped",
-        });
-        format!("{line}\n")
+        passing_line(json!({ "from": "servers", "servers": self.served.to_json() }))
     }
 
     pub fn reply_line(&self) -> String {
@@ -661,35 +656,12 @@ fn list(folder: &Path) -> Vec<Entry> {
     all
 }
 
-/// Year, month, day, hour, minute and second, in UTC.
-fn utc(time: SystemTime) -> [u64; 6] {
-    let seconds = time
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let mut days = seconds / 86_400;
-    let leap = |year: u64| year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let mut year = 1970;
-    while days >= 365 + u64::from(leap(year)) {
-        days -= 365 + u64::from(leap(year));
-        year += 1;
-    }
-    let february = 28 + u64::from(leap(year));
-    let mut month = 1;
-    for length in [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30] {
-        if days < length {
-            break;
-        }
-        days -= length;
-        month += 1;
-    }
-    let (hour, minute) = (seconds / 3_600 % 24, seconds / 60 % 60);
-    [year, month, days + 1, hour, minute, seconds % 60]
-}
-
+/// In UTC, without the part of a second.
 fn time(time: SystemTime) -> String {
-    let [year, month, day, hour, minute, second] = utc(time);
-    format!("{year}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+    let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let seconds = i64::try_from(since.as_secs()).ok();
+    let time = seconds.and_then(|seconds| Timestamp::from_second(seconds).ok());
+    time.unwrap_or_default().to_string()
 }
 
 fn parse_time(text: &str) -> Option<SystemTime> {

@@ -6,7 +6,8 @@ use serde_json::{Map, Value, json};
 use super::super::boxes::every;
 use super::super::external::is_hidden;
 use super::super::{Toolbox, number, truth, whole};
-use super::INTERFACE;
+use super::{INTERFACE, OTHER_VERSION};
+use crate::words::names;
 
 /// The argument that yoke adds to every tool of a server.
 pub const FIRST: &str = "first_character";
@@ -61,15 +62,7 @@ pub enum Returns {
     Private,
 }
 
-impl Returns {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Stranger => "stranger",
-            Self::Public => "public",
-            Self::Private => "private",
-        }
-    }
-}
+names! { Returns { Stranger: "stranger", Public: "public", Private: "private" } }
 
 pub fn is_name(text: &str) -> bool {
     let good = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b);
@@ -91,7 +84,7 @@ impl Info {
     /// Also what is left out of it.
     pub fn read(value: &Value) -> Result<(Self, Refused), String> {
         if value["interface"] != INTERFACE {
-            return Err("it needs another version of yoke".into());
+            return Err(OTHER_VERSION.into());
         }
         let own = name(&value["name"]).ok_or("it has no name")?;
         if value["context"] == true {
@@ -187,8 +180,7 @@ impl Uses {
                     uses.files = files.collect::<Option<_>>().ok_or_else(wrong)?;
                 }
                 "returns" => {
-                    let all = [Returns::Stranger, Returns::Public, Returns::Private];
-                    let returns = all.into_iter().find(|known| *value == known.name());
+                    let returns = value.as_str().and_then(Returns::parse);
                     uses.returns = returns.ok_or_else(wrong)?;
                 }
                 "runs" if *value == false => {}

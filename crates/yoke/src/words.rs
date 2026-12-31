@@ -18,6 +18,26 @@ pub fn stopped_after(exchange: &Exchange) -> Option<usize> {
     (!last.calls.is_empty() && last.calls.iter().all(refused)).then_some(before.len())
 }
 
+/// Names the values of an enum, for settings and files.
+macro_rules! names {
+    ($kind:ident { $($value:ident: $name:literal),+ }) => {
+        impl $kind {
+            pub const ALL: [Self; [$($name),+].len()] = [$(Self::$value),+];
+
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$value => $name),+
+                }
+            }
+
+            pub fn parse(name: &str) -> Option<Self> {
+                Self::ALL.into_iter().find(|value| value.name() == name)
+            }
+        }
+    };
+}
+pub(crate) use names;
+
 /// How an exchange ended, if there is something to say about that, safe to show.
 pub fn end(exchange: &Exchange) -> Option<String> {
     Some(match exchange.end.as_ref()? {

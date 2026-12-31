@@ -46,6 +46,7 @@ pub const WARN: usize = 5;
 const EDIT: &str = "edit_file";
 const CREATE: &str = "create_file";
 const REPLACE: &str = "replace_file";
+const NO_WORKSPACE: &str = "there is no workspace open";
 const LIST: &str = "list_files";
 const READ: &str = "read_file";
 const SEARCH: &str = "search_files";
@@ -587,7 +588,7 @@ fn run_one(
     if time::has(name) {
         return Ok(time::Clock::system().run(name, arguments)?);
     }
-    let workspace = workspace.ok_or_else(|| "there is no workspace open".to_owned())?;
+    let workspace = workspace.ok_or_else(|| NO_WORKSPACE.to_owned())?;
     match name {
         LIST => workspace.list(arguments, cancel),
         READ => workspace.read(arguments, cancel),

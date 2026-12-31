@@ -29,6 +29,8 @@ impl<T: Default> Default for Scoped<T> {
     }
 }
 
+const AS_TABLES: &str = "workspaces must be written as [[….workspaces]]";
+
 impl<T> Scoped<T> {
     /// Reads a section. `one` reads what can be there in general and for each
     /// workspace.
@@ -36,11 +38,11 @@ impl<T> Scoped<T> {
         let workspaces = match values.remove("workspaces") {
             None => Vec::new(),
             Some(Value::Array(workspaces)) => workspaces,
-            Some(_) => return Err("workspaces must be written as [[….workspaces]]".into()),
+            Some(_) => return Err(AS_TABLES.into()),
         };
         let workspace = |value| {
             let Value::Table(mut values) = value else {
-                return Err("workspaces must be written as [[….workspaces]]".to_owned());
+                return Err(AS_TABLES.to_owned());
             };
             let folder = values.remove("folder");
             let folder = folder.as_ref().and_then(Value::as_str);
@@ -133,7 +135,7 @@ impl Instructions {
             let mut text = String::new();
             for (name, value) in values {
                 if name != "instructions" {
-                    return Err(format!("there is no setting \"{name}\" there"));
+                    return Err(super::unknown(&name));
                 }
                 let given = value.as_str().ok_or("instructions must be text")?;
                 given.trim().clone_into(&mut text);

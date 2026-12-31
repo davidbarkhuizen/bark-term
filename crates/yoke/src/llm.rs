@@ -30,7 +30,7 @@ use crate::system;
 use crate::tools::external::{self, Asking, Proxy};
 use crate::tools::{self, Allowed, Asks, Known, Limit, Outcome, Servers, Workspace};
 use crate::tries::{self, Tries};
-use crate::words::{kept, like_a_key};
+use crate::words::{kept, like_a_key, names};
 
 const KEY_VARIABLE: &str = "DEEPSEEK_API_KEY";
 const KEY_FILE: &str = "deepseek.key";
@@ -94,21 +94,7 @@ pub enum Tools {
     On,
 }
 
-impl Tools {
-    pub const ALL: [Self; 3] = [Self::Off, Self::Ask, Self::On];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Ask => "ask",
-            Self::On => "on",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|tools| tools.name() == name)
-    }
-}
+names! { Tools { Off: "off", Ask: "ask", On: "on" } }
 
 /// What a new dialog starts with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -165,24 +151,11 @@ impl Settings {
                 continue;
             }
             if section == "max-steps" {
-                let number = values.as_integer().and_then(|n| usize::try_from(n).ok());
-                settings.common.limit.most = match number {
-                    Some(most) if most > 0 => Some(most),
-                    None if values.as_str() == Some("unlimited") => None,
-                    _ => {
-                        let error = "max-steps must be a number from 1, or \"unlimited\"";
-                        return Err(error.into());
-                    }
-                };
+                settings.common.limit.most = steps(&section, &values, "unlimited")?;
                 continue;
             }
             if section == "warn-steps" {
-                let number = values.as_integer().and_then(|n| usize::try_from(n).ok());
-                settings.common.limit.warn = match number {
-                    Some(left) if left > 0 => Some(left),
-                    None if values.as_str() == Some("off") => None,
-                    _ => return Err("warn-steps must be a number from 1, or \"off\"".into()),
-                };
+                settings.common.limit.warn = steps(&section, &values, "off")?;
                 continue;
             }
             if section == "approval" {
@@ -474,6 +447,16 @@ pub fn kind(name: &str) -> Option<Kind> {
         "ollama" => Some(Kind::Ollama),
         "deepseek" => Some(Kind::DeepSeek),
         _ => None,
+    }
+}
+
+/// A number of steps, or a word for no limit.
+fn steps(name: &str, value: &Value, none: &str) -> Result<Option<usize>, String> {
+    let number = value.as_integer().and_then(|n| usize::try_from(n).ok());
+    match number {
+        Some(steps) if steps > 0 => Ok(Some(steps)),
+        None if value.as_str() == Some(none) => Ok(None),
+        _ => Err(format!("{name} must be a number from 1, or \"{none}\"")),
     }
 }
 
@@ -1064,6 +1047,11 @@ mod tests {
         assert_eq!(template.toolboxes.boxes(None), Boxes::default());
         template.toolboxes = Toolboxes::default();
         assert_eq!(template, Settings::default());
+        // Those that are comments are the defaults as well.
+        let steps = TEMPLATE.lines().filter_map(|line| line.strip_prefix("# "));
+        let steps: Vec<_> = steps.filter(|l| l.contains("-steps = ")).collect();
+        assert_eq!(steps.len(), 2);
+        assert_eq!(Settings::parse(&steps.join("\n")), Ok(Settings::default()));
         let text = "[deepseek]\nmodel = 'x'\nthink = 'off'\n\
             [ollama]\naddress = 'http://server.local:11434'\nmodel = 'y'\nthink = 'on'\nnum-ctx = 8192";
         let settings = Settings::parse(text).unwrap();

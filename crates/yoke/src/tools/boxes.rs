@@ -8,6 +8,7 @@ use yoke_llm::{Call, Tool};
 
 use super::servers::{Served, ServerTool};
 use super::{Failure, Outcome, external, time, tool, workspace_tools};
+use crate::words::names;
 
 const OPEN: &str = "open_toolbox";
 
@@ -103,21 +104,7 @@ pub enum State {
     Open,
 }
 
-impl State {
-    pub const ALL: [Self; 3] = [Self::Off, Self::Offer, Self::Open];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Offer => "offer",
-            Self::Open => "open",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|state| state.name() == name)
-    }
-}
+names! { State { Off: "off", Offer: "offer", Open: "open" } }
 
 /// The state of each toolbox.
 #[derive(Clone, Debug, PartialEq, Eq)]
