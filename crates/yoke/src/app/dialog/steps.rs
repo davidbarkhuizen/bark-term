@@ -545,7 +545,11 @@ impl App {
         Servers {
             folder,
             email: running.and_then(|running| running.start.email.clone()),
-            kept: dialog.map(|dialog| dialog.kept.clone()).unwrap_or_default(),
+            kept: dialog
+                .as_ref()
+                .map(|dialog| dialog.kept.clone())
+                .unwrap_or_default(),
+            contexts: dialog.map(|d| d.contexts.clone()).unwrap_or_default(),
         }
     }
 
@@ -673,10 +677,14 @@ impl App {
             self.tools_ran(id, tools::refuse_all(&calls, why));
             return;
         }
+        let is_no_file = |call: &Call| {
+            let other = allowed.served.tool(&call.name);
+            tools::is_harmless(call) || other.is_some_and(|tool| !tool.takes_files())
+        };
         let searches = calls.iter().any(tools::is_search);
         let what = if searches {
             "searching"
-        } else if calls.iter().all(tools::is_harmless) {
+        } else if calls.iter().all(is_no_file) {
             "using tools"
         } else {
             "reading files"

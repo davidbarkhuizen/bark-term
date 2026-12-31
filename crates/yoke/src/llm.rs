@@ -587,6 +587,15 @@ impl Terminal {
     }
 }
 
+/// Ends what tool servers keep for `--ask`, however it ends.
+struct EndsContexts(Servers);
+
+impl Drop for EndsContexts {
+    fn drop(&mut self) {
+        tools::servers::finish(&self.0.end());
+    }
+}
+
 /// yoke's own files, which no model may see.
 pub fn private(settings: Option<&Path>, state: Option<&Path>) -> Vec<PathBuf> {
     // The key may be a link to somewhere else.
@@ -650,6 +659,7 @@ pub fn ask_each_line(
         email: start.email.clone(),
         ..Servers::default()
     };
+    let _ends = EndsContexts(servers.clone());
     let others = allowed.boxes.others().map(|(name, _)| name.to_owned());
     let others: Vec<_> = others.collect();
     if !others.is_empty() {

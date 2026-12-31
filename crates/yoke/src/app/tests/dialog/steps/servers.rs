@@ -1,7 +1,7 @@
 //! Tools of tool servers in a dialog.
 
 use super::*;
-use crate::tools::servers::tests::{Fake, Put, web};
+use yoke_test::servers::{Fake, Put, web};
 
 const URL: &str = r#"{"url":"https://a.example/us"}"#;
 const FETCH: (&str, &str) = ("fetch_url", URL);

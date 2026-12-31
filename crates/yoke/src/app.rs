@@ -17,6 +17,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use yoke_core::{Format, Motion, NextMatch, Rope, Selection, with_line_ends};
@@ -43,7 +44,7 @@ use crate::document::Document;
 use crate::draw::{Places, Scene, draw};
 use crate::last::is_passing;
 use crate::prompt::{Action, FindBar, Item, List, PathField, Prompt, parse_line};
-use crate::tools::Limit;
+use crate::tools::{Limit, servers};
 use crate::words::count;
 use crate::{llm, themes, tries};
 pub use dialog::Dialog;
@@ -181,6 +182,8 @@ pub struct App {
     settings_changing: usize,
     /// Exports on their way to their files.
     exporting: usize,
+    /// Threads that end what tool servers keep for closed dialogs.
+    ending: Vec<JoinHandle<()>>,
     theme: Theme,
     /// The file of the theme that the settings name, even if it is not valid.
     theme_file: Option<PathBuf>,
@@ -336,6 +339,7 @@ impl App {
             theme_due: None,
             settings_changing: 0,
             exporting: 0,
+            ending: Vec::new(),
             keys,
             files: setup.files,
             clipboard,
@@ -577,6 +581,7 @@ impl App {
         if self.keep_dialogs(dialogs::Job::Finish(done)) {
             let _ = finished.recv_timeout(LAST_COPIES);
         }
+        servers::finish(&self.ending);
     }
 
     /// Ends. Unless stopped from outside, everything was saved or discarded.

@@ -1,166 +1,21 @@
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 use super::*;
 use crate::tools::external::Proxy;
 use crate::tools::tests::{self, names};
 use crate::tools::{Allowed, State, Toolbox, run, send};
-use yoke_test::{Request, WAIT, closed, respond};
+use yoke_test::WAIT;
+use yoke_test::servers::{Fake, Put, SECRET, server, tool, web};
 
-const SECRET: &str = "0123456789abcdef0123456789abcdef";
-
-/// A call that arrived at a server.
-pub struct Put {
-    pub tool: String,
-    pub body: Value,
-    stream: TcpStream,
-}
-
-impl Put {
-    pub fn answer(self, answer: &Value) {
-        self.respond("200 OK", answer);
-    }
-
-    pub fn respond(mut self, status: &str, body: &Value) {
-        let _ = respond(&mut self.stream, status, &body.to_string());
-    }
-
-    pub fn closed(self) {
-        closed(self.stream);
-    }
-}
-
-/// A server that has announced itself.
-pub struct Fake {
-    pub info: Arc<Mutex<Value>>,
-    pub calls: Receiver<Put>,
-    file: PathBuf,
-    port: u16,
-}
-
-impl Fake {
-    /// In a folder that is made for it.
-    pub fn new(folder: &Path, info: Value) -> Self {
-        let name = info["name"].as_str().unwrap().to_owned();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let info = Arc::new(Mutex::new(info));
-        let (send, calls) = channel();
-        let known = Arc::clone(&info);
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let request = Request::read(&stream);
-                let secret = format!("Bearer {SECRET}");
-                assert_eq!(request.header("authorization"), Some(&*secret));
-                if request.line() == "GET /v1/info HTTP/1.1" {
-                    let info = known.lock().unwrap().to_string();
-                    let _ = respond(&mut stream, "200 OK", &info);
-                    continue;
-                }
-                let tool = request.line().strip_prefix("POST /v1/tools/").unwrap();
-                let tool = tool.strip_suffix(" HTTP/1.1").unwrap().to_owned();
-                let body = request.json();
-                if send.send(Put { tool, body, stream }).is_err() {
-                    return;
-                }
-            }
-        });
-        fs::create_dir_all(folder).unwrap();
-        fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
-        let fake = Self {
-            info,
-            calls,
-            file: folder.join(format!("{name}.json")),
-            port,
-        };
-        fake.announce(&json!({}));
-        fake
-    }
-
-    /// With these fields instead of the right ones.
-    fn announce(&self, other: &Value) {
-        let mut text = json!({
-            "interface": 1,
-            "name": self.file.file_stem().unwrap().to_str().unwrap(),
-            "address": format!("http://127.0.0.1:{}", self.port),
-            "secret": SECRET,
-        });
-        for (name, value) in other.as_object().unwrap() {
-            text[name] = value.clone();
-        }
-        fs::write(&self.file, text.to_string()).unwrap();
-        fs::set_permissions(&self.file, fs::Permissions::from_mode(0o600)).unwrap();
-    }
-
-    #[track_caller]
-    pub fn next(&self) -> Put {
-        self.calls.recv_timeout(WAIT).unwrap()
-    }
-}
-
-/// A tool that takes one text.
-pub fn tool(name: &str, toolbox: &str, argument: &str, uses: Value) -> Value {
-    json!({
-        "name": name,
-        "box": toolbox,
-        "description": format!("What {name} does"),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                argument: { "type": "string", "description": "What it takes" },
-                "count": { "type": "integer", "description": "How many", "minimum": 1 },
-            },
-            "required": [argument],
-        },
-        "uses": uses,
-        "seconds": 20,
-    })
-}
-
-pub fn server(name: &str, boxes: &[&str], tools: Value) -> Value {
-    let boxes = boxes.iter();
-    let boxes = boxes.map(|name| json!({ "name": name, "purpose": format!("For {name}") }));
-    json!({
-        "interface": 1,
-        "name": name,
-        "boxes": boxes.collect::<Vec<_>>(),
-        "tools": tools,
-        "problems": [],
-    })
-}
-
-/// Something like web-tool-service.
-pub fn web() -> Value {
-    server(
-        "web-tool-service",
-        &["web", "pdf"],
-        json!([
-            tool(
-                "fetch_url",
-                "web",
-                "url",
-                json!({ "sends_to": "any site", "returns": "stranger" })
-            ),
-            tool(
-                "read_pdf",
-                "pdf",
-                "path",
-                json!({ "files": ["path"], "returns": "private" })
-            ),
-        ]),
-    )
-}
-
-struct Place {
-    folder: tempfile::TempDir,
-    servers: Servers,
+pub struct Place {
+    pub folder: tempfile::TempDir,
+    pub servers: Servers,
 }
 
 impl Place {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
         let servers = Servers {
             folder: Some(folder.path().join("tool-servers")),
@@ -173,13 +28,13 @@ impl Place {
         Fake::new(self.servers.folder.as_ref().unwrap(), info)
     }
 
-    fn find(&self, wanted: &[&str]) -> Found {
+    pub fn find(&self, wanted: &[&str]) -> Found {
         let wanted: Vec<_> = wanted.iter().map(|name| (*name).to_owned()).collect();
         self.servers.find(&wanted, &Served::default())
     }
 
     /// What a model may use if these boxes are open.
-    fn open(&self, boxes: &[&str]) -> Allowed {
+    pub fn open(&self, boxes: &[&str]) -> Allowed {
         let mut allowed = Allowed {
             served: self.find(boxes).served,
             ..Allowed::default()
@@ -190,7 +45,7 @@ impl Place {
         allowed
     }
 
-    fn run(&self, allowed: &Allowed, name: &str, arguments: &Value) -> Outcome {
+    pub fn run(&self, allowed: &Allowed, name: &str, arguments: &Value) -> Outcome {
         self.run_in(None, allowed, name, arguments)
     }
 
@@ -231,7 +86,7 @@ impl Place {
     }
 }
 
-fn call(name: &str, arguments: &Value) -> Call {
+pub fn call(name: &str, arguments: &Value) -> Call {
     tests::call(name, &arguments.to_string())
 }
 

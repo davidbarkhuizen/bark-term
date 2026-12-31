@@ -1,5 +1,7 @@
 //! What the tests of several crates have in common. It is not in the program.
 
+pub mod servers;
+
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};

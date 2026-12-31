@@ -2,6 +2,7 @@
 //! What they say of their tools decides what the user is asked, so nothing that
 //! is unclear there is offered. docs/spec-tool-servers.md has the interface.
 
+mod contexts;
 mod info;
 
 use std::collections::{HashSet, VecDeque};
@@ -20,6 +21,7 @@ use serde_json::{Map, Value, json};
 use ureq::Agent;
 use yoke_llm::{Call, Tool};
 
+pub use self::contexts::{Contexts, finish};
 pub use self::info::is_name;
 use self::info::{FIRST, Info, Returns};
 use super::external::{Asking, clean, readable};
@@ -99,6 +101,7 @@ impl Served {
         let (info, tool) = self.all().find(|(_, tool)| tool.name == name)?;
         Some(ServerTool {
             server: info.name.clone(),
+            context: info.context,
             tool: tool.clone(),
         })
     }
@@ -135,6 +138,8 @@ impl Served {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerTool {
     server: String,
+    /// The server keeps a state for the dialog.
+    context: bool,
     tool: info::Tool,
 }
 
@@ -146,6 +151,15 @@ struct Fitted {
 }
 
 impl ServerTool {
+    /// The server that keeps a state for the dialog, if it does.
+    pub fn keeps(&self) -> Option<&str> {
+        self.context.then_some(&*self.server)
+    }
+
+    pub fn takes_files(&self) -> bool {
+        !self.tool.uses.files.is_empty()
+    }
+
     fn sends(&self) -> bool {
         self.tool.uses.sends_to.is_some()
     }
@@ -286,6 +300,16 @@ struct Place {
     secret: String,
 }
 
+impl Place {
+    fn url(&self, path: &str) -> String {
+        format!("{}/v1/{path}", self.address)
+    }
+
+    fn bearer(&self) -> String {
+        format!("Bearer {}", self.secret)
+    }
+}
+
 /// What came of a search for servers.
 pub struct Found {
     pub served: Served,
@@ -301,6 +325,7 @@ pub struct Servers {
     /// The user's, for sites that ask programs for one.
     pub email: Option<String>,
     pub kept: Kept,
+    pub contexts: Contexts,
 }
 
 impl Servers {
@@ -428,6 +453,10 @@ impl Servers {
         if let Err(failure) = put_files(tool, &mut fitted.arguments, workspace, cancel) {
             return super::outcome(call, Err(failure));
         }
+        // Of a step that was stopped, the later calls do not even begin.
+        if cancel.load(Ordering::Relaxed) {
+            return Outcome::refused(call, "stopped");
+        }
         let (send, answer) = channel();
         let report = move |outcome| drop(send.send(outcome));
         let _asking = self.start(tool, call, key, fitted.arguments, report);
@@ -493,60 +522,93 @@ impl Servers {
         agent: &Agent,
         stopped: &AtomicBool,
     ) -> Result<Answer, Trouble> {
+        let mut body = json!({ "arguments": arguments });
+        if let Some(email) = &self.email {
+            body["email"] = email.as_str().into();
+        }
+        if tool.context {
+            return self.answer_in_context(tool, body, agent, stopped);
+        }
+        let place = self.unchanged(tool)?;
+        if stopped.load(Ordering::Relaxed) {
+            return Err(trouble("stopped", ""));
+        }
+        let path = format!("tools/{}", tool.tool.name);
+        let limit = Duration::from_secs(tool.tool.seconds + MORE);
+        match post(agent, &place, &path, &body, limit) {
+            Ok((status, body)) => read(tool, status, &body),
+            // It is not sent again, as it may have arrived.
+            Err(error) if local::is_late(&error) => {
+                Err(trouble("no answer in time", "no answer in time"))
+            }
+            Err(error) => {
+                let why = format!("lost the connection to {}: {error}", tool.server);
+                Err(trouble("the tool failed", why))
+            }
+        }
+    }
+
+    /// Where the server of a tool is, if it still does with data what the user
+    /// has agreed to.
+    fn unchanged(&self, tool: &ServerTool) -> Result<Place, Trouble> {
         let named = |(error, why): Trouble| {
             let why = why.map(|why| format!("{}: {why}", tool.server));
             (error, why)
         };
         let place = self.place(&tool.server).map_err(named)?;
-        // The user has agreed to what it was, and not to anything else.
         let (now, _) = describe(&place).map_err(named)?;
         let same = now.tools.iter().find(|now| now.name == tool.tool.name);
-        if now.name != tool.server || same.is_none_or(|now| now.uses != tool.tool.uses) {
+        if now.name != tool.server
+            || now.context != tool.context
+            || same.is_none_or(|now| now.uses != tool.tool.uses)
+        {
             let why = format!("{} has changed. Begin a new dialog", tool.server);
             return Err(trouble(CHANGED, why));
         }
-        if stopped.load(Ordering::Relaxed) {
-            return Err(trouble("stopped", ""));
-        }
-        let mut body = json!({ "arguments": arguments });
-        if let Some(email) = &self.email {
-            body["email"] = email.as_str().into();
-        }
-        let request = agent
-            .post(format!("{}/v1/tools/{}", place.address, tool.tool.name))
-            .header("Authorization", format!("Bearer {}", place.secret))
-            .header("Content-Type", "application/json");
-        // It is not sent again if this fails, as it may have arrived.
-        let failed = |error: ureq::Error| match error {
-            error if local::is_late(&error) => trouble("no answer in time", "no answer in time"),
-            error => trouble(
-                "the tool failed",
-                format!("lost the connection to {}: {error}", tool.server),
-            ),
-        };
-        let mut response = request.send(body.to_string()).map_err(failed)?;
-        let status = response.status().as_u16();
-        let body = local::body(&mut response, ANSWER).map_err(failed)?;
-        if status == 200 {
-            return Answer::read(&body).ok_or_else(|| {
-                let why = format!("{} gave no text", tool.server);
-                trouble(STRANGE, why)
+        Ok(place)
+    }
+}
+
+fn post(
+    agent: &Agent,
+    place: &Place,
+    path: &str,
+    body: &Value,
+    limit: Duration,
+) -> Result<(u16, Value), ureq::Error> {
+    let request = agent
+        .post(place.url(path))
+        .config()
+        .timeout_global(Some(limit))
+        .build()
+        .header("Authorization", place.bearer())
+        .header("Content-Type", "application/json");
+    let mut response = request.send(body.to_string())?;
+    let status = response.status().as_u16();
+    Ok((status, local::body(&mut response, ANSWER)?))
+}
+
+/// What a server answered to a call.
+fn read(tool: &ServerTool, status: u16, body: &Value) -> Result<Answer, Trouble> {
+    if status == 200 {
+        return Answer::read(body).ok_or_else(|| {
+            let why = format!("{} gave no text", tool.server);
+            trouble(STRANGE, why)
+        });
+    }
+    let words = |value: &Value| Some(cut(&clean(value.as_str()?), WORDS));
+    let error = &body["error"];
+    match words(&error["message"]) {
+        Some(message) if !message.is_empty() => {
+            let detail = words(&error["detail"]);
+            // Some say it all again, with more.
+            let why = detail.map(|detail| match detail.starts_with(&message) {
+                true => detail,
+                false => format!("{message} ({detail})"),
             });
+            Err((message, why))
         }
-        let words = |value: &Value| Some(cut(&clean(value.as_str()?), WORDS));
-        let error = &body["error"];
-        match words(&error["message"]) {
-            Some(message) if !message.is_empty() => {
-                let detail = words(&error["detail"]);
-                // Some say it all again, with more.
-                let why = detail.map(|detail| match detail.starts_with(&message) {
-                    true => detail,
-                    false => format!("{message} ({detail})"),
-                });
-                Err((message, why))
-            }
-            _ => Err(trouble(STRANGE, format!("status {status}"))),
-        }
+        _ => Err(trouble(STRANGE, format!("status {status}"))),
     }
 }
 
@@ -563,8 +625,8 @@ fn cut(text: &str, most: usize) -> String {
 fn describe(place: &Place) -> Result<(Info, info::Refused), Trouble> {
     let lost = |error: ureq::Error| trouble(UNREACHABLE, format!("no answer: {error}"));
     let request = local::agent(local::CONNECT)
-        .get(format!("{}/v1/info", place.address))
-        .header("Authorization", format!("Bearer {}", place.secret));
+        .get(place.url("info"))
+        .header("Authorization", place.bearer());
     let mut response = request.call().map_err(lost)?;
     let status = response.status().as_u16();
     if status != 200 {
