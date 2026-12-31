@@ -57,6 +57,10 @@ const LONGEST: usize = 16_000;
 /// Beyond this many files, a list has only what is directly in the folder.
 const FILES: usize = 300;
 
+/// The most characters of a text that a model writes into a file. When this is
+/// checked, the model has written all of it already, so it is not a small one.
+const WRITTEN: usize = 64_000;
+
 /// The most lines that a search returns. The model is told this.
 const LINES: usize = 100;
 
@@ -145,8 +149,9 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
         tools.push(tool(
             EDIT,
             "Change a text file in the user's workspace, by replacing one piece of it. The user \
-             sees the change and may refuse it. Read the file first. For several changes, call \
-             this several times.",
+             sees the change and may refuse it. Read the file first. For several changes, also in \
+             several files, call this several times in one reply: each builds on the one before, \
+             and either all are made or none.",
             json!({
                 "path": text(path),
                 "old_text": text(
@@ -154,7 +159,9 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
                      without the line numbers. It must be in the file exactly once: add lines \
                      around it if it is not",
                 ),
-                "new_text": text("What to put in its place. Empty to delete old_text"),
+                "new_text": text(&format!(
+                    "What to put in its place, at most {WRITTEN} characters. Empty to delete old_text"
+                )),
             }),
             &["path", "old_text", "new_text"],
         ));
@@ -167,20 +174,24 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
             ),
             json!({
                 "path": text(path),
-                "text": text("The whole text of the file. May be empty"),
+                "text": text(&format!(
+                    "The whole text of the file, at most {WRITTEN} characters. May be empty"
+                )),
             }),
             &["path", "text"],
         ));
         tools.push(tool(
             REPLACE,
             &format!(
-                "Replace the whole text of a file in the user's workspace. Read all of the file \
-                 first. The user sees the difference and may refuse it. For a small change, use \
+                "Replace the whole text of a file in the user's workspace. Read all of it \
+                 first, in several calls if it is long. The user sees the difference and may refuse it. For a small change, use \
                  {EDIT}. For a new file, use {CREATE}."
             ),
             json!({
                 "path": text(path),
-                "text": text("The whole new text of the file"),
+                "text": text(&format!(
+                    "The whole new text of the file, at most {WRITTEN} characters"
+                )),
             }),
             &["path", "text"],
         ));
@@ -919,7 +930,7 @@ impl Workspace {
         let (real, Text { text, seen, own }) = self.target(path, texts, cancel)?;
         let known = own || !changed && self.known.has(&self.root, &real, &text);
         if !known {
-            return Err(telling(format!("read all of {path} first")));
+            return Err(unread(path, &text));
         }
         let name = self.name(&real);
         let change = edit::replace_all((&text, seen), (real.clone(), &name), &new);
@@ -1093,6 +1104,19 @@ pub fn asked(call: &Call) -> Option<(Vec<String>, Vec<String>)> {
     }
 }
 
+/// The model has not read all of a file that it has to know.
+fn unread(path: &str, text: &Rope) -> Failure {
+    let cut = |result: String| result.lines().any(|line| line.starts_with(CUT_OFF));
+    let whole = |number| numbered(text, number, 1, 1).is_ok_and(|result| !cut(result));
+    telling(if (1..=line_count(text)).all(whole) {
+        format!("read all of {path} first, as it is now. Several calls count together")
+    } else {
+        format!(
+            "{path} has a line that is too long to read whole, so it cannot be replaced or deleted"
+        )
+    })
+}
+
 fn missing(path: &str, why: &'static str) -> Failure {
     Failure {
         error: format!("there is no file {path} in the workspace"),
@@ -1221,10 +1245,16 @@ fn numbered(text: &Rope, first: usize, count: usize, from: usize) -> Result<Stri
 }
 
 fn not_too_long(name: &str, text: &str) -> Result<(), String> {
-    if text.chars().count() > LONGEST {
-        return Err(format!("{name} is longer than {LONGEST} characters"));
+    if text.chars().count() <= WRITTEN {
+        return Ok(());
     }
-    Ok(())
+    let then = match name {
+        "text" => format!("Give the beginning, and add the rest with {EDIT} in the same reply"),
+        _ => "Make several smaller changes in the same reply".to_owned(),
+    };
+    Err(format!(
+        "{name} is longer than {WRITTEN} characters. {then}"
+    ))
 }
 
 /// The arguments of a call, which are only known to have the right names.

@@ -443,6 +443,16 @@ fn the_model_is_told_the_real_limits() {
     };
     assert!(told("read_file").contains(&format!("most {LONGEST} characters")));
     assert!(told(SEARCH).contains(&format!("most {LINES} lines")));
+    // What is written can be longer, and several calls in a reply are one step.
+    for (name, argument) in [(EDIT, "new_text"), (CREATE, "text"), (REPLACE, "text")] {
+        let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+        let what = tool.parameters["properties"][argument]["description"].as_str();
+        assert!(
+            what.unwrap()
+                .contains(&format!("at most {WRITTEN} characters"))
+        );
+    }
+    assert!(told(EDIT).contains("in one reply: each builds on the one before"));
     let limit = |most, warn| Limit { most, warn };
     let five = limit(Some(5), None);
     assert!(five.may_go_on(4) && !five.may_go_on(5));
@@ -618,9 +628,14 @@ fn a_change_that_does_not_fit_is_explained() {
             "{error}"
         );
     }
-    let long = "x".repeat(16_001);
+    place.good("edit_file", &edit("a.txt", "aaa", &"x".repeat(WRITTEN)));
+    let long = "x".repeat(WRITTEN + 1);
     let error = place.bad("edit_file", &edit("a.txt", "aaa", &long));
-    assert!(error.contains("new_text is longer than 16000"), "{error}");
+    assert_eq!(
+        error,
+        "error: new_text is longer than 64000 characters. Make several smaller changes in the \
+         same reply"
+    );
     let error = place.bad("edit_file", r#"{"path":"a.txt","old_text":"aaa"}"#);
     assert_eq!(error, "error: new_text is missing");
 }
@@ -965,12 +980,13 @@ fn a_new_file_is_worked_out_but_not_made() {
     );
     assert_eq!(change.name, "src/empty");
 
-    let long = "é".repeat(16_000);
+    let long = "é".repeat(WRITTEN);
     place.good("create_file", &whole("long", &long));
     for (arguments, expected) in [
         (
             whole("long", &(long + "x")),
-            "text is longer than 16000 characters",
+            "text is longer than 64000 characters. Give the beginning, and add the rest with \
+             edit_file in the same reply",
         ),
         (r#"{"path":"a"}"#.into(), "text is missing"),
         (r#"{"text":"a"}"#.into(), "path is missing"),
@@ -1104,7 +1120,10 @@ fn a_new_file_and_changes_to_it_are_one_step() {
     ]);
     // Only the changes build on each other.
     assert_eq!(step[1].result, "error: there is no file b in the workspace");
-    assert_eq!(step[3].result, "error: read all of ./b first");
+    assert_eq!(
+        step[3].result,
+        "error: read all of ./b first, as it is now. Several calls count together"
+    );
     assert!([0, 2].iter().all(|i| step[*i].change.is_none()));
 
     let step = place.step(&[("create_file", &create), ("edit_file", &change)]);
@@ -1180,7 +1199,11 @@ fn only_a_file_that_was_read_in_full_is_replaced() {
     refused(place.replace_after(&[], "a.txt", "x"));
     refused(place.replace_after(&[("read_file", &read("a.txt", 1, 2))], "a.txt", "x"));
     refused(place.replace_after(&[("search_files", r#"{"pattern":"o"}"#)], "a.txt", "x"));
-    refused(place.replace_after(&[("read_file", r#"{"path":"wide"}"#)], "wide", "x"));
+    let wide = place.replace_after(&[("read_file", r#"{"path":"wide"}"#)], "wide", "x");
+    assert_eq!(
+        wide.result,
+        "error: wide has a line that is too long to read whole, so it cannot be replaced or deleted"
+    );
 
     let outcome = place.replace_after(&[all], "./a.txt", "one\n2\nthree\n");
     assert_eq!(outcome.result, "replaced the text of a.txt, and saved it");

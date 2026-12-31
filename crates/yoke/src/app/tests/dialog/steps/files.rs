@@ -214,7 +214,10 @@ fn a_file_is_replaced_after_it_was_read() {
     let calls = [("replace_file", &*replace)];
     run.next(&asked).call(&calls);
     let second = run.next(&asked);
-    assert_eq!(second.results(), ["error: read all of a.txt first"]);
+    assert_eq!(
+        second.results(),
+        ["error: read all of a.txt first, as it is now. Several calls count together"]
+    );
     second.call(&[READ]);
     run.next(&asked).call(&calls);
     run.asks("Replace a.txt?");
