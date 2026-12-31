@@ -68,7 +68,7 @@ What has nothing of the user's in it, such as the time, is not decided, as today
 
 ## 5. The classifier
 
-Only its place is made now, so that it can be added without changing anything around it. It will have a specification of its own. What is known:
+Only its place is made now, so that it can be added without changing anything around it. It has [a specification of its own](../spec-llm-classifier.md). What is known:
 
 - It gets the action as yoke knows it: its kind, the paths, the whole text, and where that goes. It does not get the model's reasons, as these could be meant to persuade it.
 - It answers allow, refuse or ask, with a reason that the user can see.
