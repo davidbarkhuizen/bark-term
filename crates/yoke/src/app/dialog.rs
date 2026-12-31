@@ -31,7 +31,7 @@ use crate::notes;
 use crate::prompt::{Action, Item, List, Prompt};
 use crate::system;
 use crate::tools::servers::{self, Kept};
-use crate::tools::{self, Outcome, Seen, external, visible};
+use crate::tools::{self, Outcome, Seen, external, marked};
 use crate::tries::Tries;
 use crate::words::{
     count, first_words, label, row, share, size, stopped_after, thought, tokens, told, total,
@@ -608,7 +608,7 @@ fn change(call: &Call, outcome: &Outcome, waits: bool) -> Vec<Part> {
     }
     let asked = Some(call).filter(|call| tools::is_edit(call));
     let (old, new) = asked.and_then(tools::asked).unwrap_or_default();
-    let line = |show, mark| move |line: &String| part(show, &format!("{mark} {}", visible(line)));
+    let line = |show, mark| move |line: &String| part(show, &marked(mark, line));
     let old = old.iter().map(line(Show::Removed, '-'));
     old.chain(new.iter().map(line(Show::Added, '+'))).collect()
 }

@@ -175,7 +175,7 @@ fn a_new_file_never_replaces_what_came_meanwhile() {
     let next = run.next(&asked);
     let wrong = "error: sub/b.txt cannot be created";
     assert_eq!(next.results()[4..], [wrong, NOT_MADE]);
-    run.shows("sub/b.txt: it is outside the workspace");
+    run.shows("sub/b.txt: outside the workspace");
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     fs::remove_file(run.path("sub")).unwrap();
 

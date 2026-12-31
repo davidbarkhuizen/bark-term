@@ -3,9 +3,9 @@
 
 use serde_json::{Map, Value, json};
 
-use super::super::Toolbox;
 use super::super::boxes::every;
 use super::super::external::is_hidden;
+use super::super::{Toolbox, number, truth, whole};
 use super::INTERFACE;
 
 /// The argument that yoke adds to every tool of a server.
@@ -358,11 +358,6 @@ fn parameters(value: &Value) -> Result<Value, String> {
 /// Some models send numbers and the like as text.
 fn fit(name: &str, value: Value, kind: &Value) -> Result<Value, String> {
     let wrong = |what: &str| Err(format!("{name} must be {what}"));
-    let parsed = || {
-        value
-            .as_str()
-            .and_then(|text| text.trim().parse::<f64>().ok())
-    };
     match kind["type"].as_str().unwrap_or_default() {
         "string" => {
             let Some(text) = value.as_str() else {
@@ -377,26 +372,22 @@ fn fit(name: &str, value: Value, kind: &Value) -> Result<Value, String> {
             Ok(value)
         }
         "integer" => {
-            let number = value.as_f64().or_else(parsed);
-            let number = number.filter(|n| n.fract() == 0.0 && n.abs() < 1e15);
-            let Some(number) = number else {
+            let Some(number) = whole(&value).filter(|n| n.abs() < 1e15) else {
                 return wrong("a whole number");
             };
             in_range(name, number, kind)?;
             Ok((number as i64).into())
         }
         "number" => {
-            let Some(number) = value.as_f64().or_else(parsed).filter(|n| n.is_finite()) else {
+            let Some(number) = number(&value).filter(|n| n.is_finite()) else {
                 return wrong("a number");
             };
             in_range(name, number, kind)?;
             Ok(number.into())
         }
-        "boolean" => match &value {
-            Value::Bool(_) => Ok(value),
-            Value::String(text) if text == "true" => Ok(true.into()),
-            Value::String(text) if text == "false" => Ok(false.into()),
-            _ => wrong("true or false"),
+        "boolean" => match truth(&value) {
+            Some(on) => Ok(on.into()),
+            None => wrong("true or false"),
         },
         "array" => {
             let Value::Array(list) = value else {

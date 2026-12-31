@@ -357,8 +357,8 @@ impl Allowed {
     }
 }
 
-/// Every tool that there is, whatever a model may use.
-/// Without those of tool servers.
+/// Every tool that there is, whatever a model may use, but without those of
+/// tool servers.
 pub(super) fn every() -> Vec<Tool> {
     let tools = ALL.into_iter().flat_map(|toolbox| toolbox.tools(true));
     let all = ALL.map(|toolbox| (toolbox.name(), toolbox.purpose()));
