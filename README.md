@@ -9,13 +9,13 @@ yoke runs on Linux only. Download it, build it, or copy it from a machine that h
 **Download.** For x86-64 with glibc 2.39 or newer (as in Ubuntu 24.04). `ldd --version` shows what you have.
 
 ```
-curl -LO https://github.com/davidbarkhuizen/yoke/releases/download/v0.2.3/yoke-0.2.3-x86_64-linux.tar.gz
-tar xzf yoke-0.2.3-x86_64-linux.tar.gz
+curl -LO https://github.com/davidbarkhuizen/yoke/releases/download/v0.2.4/yoke-0.2.4-x86_64-linux.tar.gz
+tar xzf yoke-0.2.4-x86_64-linux.tar.gz
 mkdir -p ~/.local/bin
-cp yoke-0.2.3-x86_64-linux/yoke ~/.local/bin/
+cp yoke-0.2.4-x86_64-linux/yoke ~/.local/bin/
 ```
 
-**From GitHub.** This needs [Rust](https://rustup.rs) 1.96 or newer, git and a C compiler (`build-essential` on Debian and Ubuntu). It builds the newest code. Run it again to update. For the release, add `--tag v0.2.3`.
+**From GitHub.** This needs [Rust](https://rustup.rs) 1.96 or newer, git and a C compiler (`build-essential` on Debian and Ubuntu). It builds the newest code. Run it again to update. For the release, add `--tag v0.2.4`.
 
 ```
 cargo install --locked --git https://github.com/davidbarkhuizen/yoke yoke-interface
@@ -44,7 +44,7 @@ Then run `yoke --version`. If the command is not found, add `~/.cargo/bin` (or `
 
 ## Use
 
-Status: every feature in the [specification](docs/spec.md) works, and so do [dialogs with language models](docs/archive/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026, and on the same day 0.1.1, with small fixes, 0.1.2, with scroll bars and a movable edge for the preview, 0.1.3, with a movable edge for the workspace tree, 0.1.4, without the keys that moved these edges, 0.1.5, which can copy to browsers on GNOME, 0.1.6, with toolboxes for language models, 0.1.7, in which they can query another model, 0.1.8, which shows its version in the top left, and 0.1.9, which tells a model its name. 0.2.0 followed on 31 December, with [yolo mode](#yolo-mode) and with workspaces in place of projects: see [what to change](#from-01-to-02). 0.2.1, from the same day, lets a model create and replace files, and saves what you agree to. 0.2.2, also from that day, has a place for [a classifier](#a-classifier-in-place-of-you) that approves in place of you, with a stand-in until there is a real one. 0.2.3, again from that day, [exports dialogs](#copying-and-dialogs-from-before) as Markdown and HTML. [The checks](docs/checks.md) say what was tested, and how.
+Status: every feature in the [specification](docs/spec.md) works, and so do [dialogs with language models](docs/archive/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026, and on the same day 0.1.1, with small fixes, 0.1.2, with scroll bars and a movable edge for the preview, 0.1.3, with a movable edge for the workspace tree, 0.1.4, without the keys that moved these edges, 0.1.5, which can copy to browsers on GNOME, 0.1.6, with toolboxes for language models, 0.1.7, in which they can query another model, 0.1.8, which shows its version in the top left, and 0.1.9, which tells a model its name. 0.2.0 followed on 31 December, with [yolo mode](#yolo-mode) and with workspaces in place of projects: see [what to change](#from-01-to-02). 0.2.1, from the same day, lets a model create and replace files, and saves what you agree to. 0.2.2, also from that day, has a place for [a classifier](#a-classifier-in-place-of-you) that approves in place of you, with a stand-in until there is a real one. 0.2.3, again from that day, [exports dialogs](#copying-and-dialogs-from-before) as Markdown and HTML. 0.2.4, from that day too, lets a model search the web and read pages and PDF files, by [tool servers](#toolboxes). [The checks](docs/checks.md) say what was tested, and how.
 
 ```
 yoke                # start with an empty file
