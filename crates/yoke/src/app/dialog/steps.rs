@@ -11,6 +11,7 @@ use yoke_llm::{Call, Stop, Usage, ask};
 
 use super::{App, AppMessage, Dialog, ONLY_IN_DIALOG, Update, like_a_key, size};
 use crate::app::workspace::count;
+use crate::approval::{About, By, Decision, Policy};
 use crate::dialogs::{End, Exchange, Step};
 use crate::disk::Id;
 use crate::llm::{Start, Tools};
@@ -27,6 +28,7 @@ pub(super) struct Running {
     start: Start,
     /// The size of the context, if it is known.
     context: Option<u64>,
+    yolo: bool,
     /// Of the request or the tools. What comes with another one is late.
     number: u64,
     doing: Doing,
@@ -51,6 +53,8 @@ enum Doing {
     },
     /// The user has agreed to changes, but they are not made yet.
     Changing,
+    /// The changes are made in their tabs, and are being saved.
+    Saving,
     /// The user has agreed to a question, and a third party answers it.
     Outside {
         _asking: Asking,
@@ -63,16 +67,6 @@ enum Doing {
     },
 }
 
-/// What the user has to agree to, in this order.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum About {
-    /// That what the tools found is sent to the model.
-    Results,
-    /// That a question goes to a third party. Each is asked about alone.
-    Question,
-    Changes,
-}
-
 /// Stops the tools when it is dropped.
 struct Cancel(Arc<AtomicBool>);
 
@@ -83,10 +77,11 @@ impl Drop for Cancel {
 }
 
 impl Running {
-    pub fn new(start: Start, context: Option<u64>) -> Self {
+    pub fn new(start: Start, context: Option<u64>, yolo: bool) -> Self {
         Self {
             start,
             context,
+            yolo,
             number: 0,
             doing: Doing::Nothing,
             what: "waiting",
@@ -116,6 +111,19 @@ impl Running {
         !self.last
     }
 
+    /// Whether something may be done, as it is set now.
+    fn decides(&self, about: About) -> Decision {
+        self.policy().decide(about)
+    }
+
+    fn policy(&self) -> Policy {
+        if self.yolo {
+            return Policy::Yolo;
+        }
+        let (tools, edits) = (self.start.tools, self.start.edits);
+        Policy::Settings { tools, edits }
+    }
+
     fn is_waiting(&self) -> bool {
         matches!(self.doing, Doing::Waiting { .. })
     }
@@ -131,6 +139,10 @@ impl Dialog {
 
     pub(super) fn is_waiting_for_changes(&self) -> bool {
         self.waits_for() == Some(About::Changes)
+    }
+
+    pub fn is_yolo(&self) -> bool {
+        self.yolo
     }
 
     /// The user has to say whether something is sent, or whether a file is
@@ -175,12 +187,18 @@ impl Dialog {
             Some(Ok(start)) => start.toolboxes.boxes(workspace),
             _ => Boxes::NONE,
         };
-        let mut boxes = self.exchanges.last().map_or(set, Exchange::boxes_now);
+        // What yolo mode offered is not offered without it.
+        let mut before = self.exchanges.iter().rev();
+        let before = before.find(|exchange| self.yolo || !exchange.yolo);
+        let mut boxes = before.map_or(set, Exchange::boxes_now);
         // A workspace can be opened or closed in the middle.
         if workspace.is_none() {
             boxes.set(Toolbox::Workspace, State::Off);
         } else if boxes.state(Toolbox::Workspace) == State::Off {
             boxes.set(Toolbox::Workspace, set.state(Toolbox::Workspace));
+        }
+        if self.yolo {
+            boxes.offer_all(workspace.is_some());
         }
         boxes
     }
@@ -189,7 +207,9 @@ impl Dialog {
     pub(super) fn tools(&self, boxes: Boxes) -> Tools {
         let able = self.details.as_ref().and_then(|details| details.tools);
         match &self.start {
-            Some(Ok(start)) if boxes != Boxes::NONE && able != Some(false) => start.tools,
+            Some(Ok(_)) if boxes == Boxes::NONE || able == Some(false) => Tools::Off,
+            Some(Ok(_)) if self.yolo => Tools::On,
+            Some(Ok(start)) => start.tools,
             _ => Tools::Off,
         }
     }
@@ -197,6 +217,7 @@ impl Dialog {
     /// What the header says about tools, or nothing if they are off.
     pub(super) fn tools_shown(&self, workspace: Option<&Path>) -> String {
         let wanted = match &self.start {
+            Some(Ok(_)) if self.yolo => Tools::On,
             Some(Ok(start)) => start.tools,
             _ => Tools::Off,
         };
@@ -211,7 +232,7 @@ impl Dialog {
                 shown += ", but no workspace";
             } else if boxes.state(Toolbox::Workspace) == State::Off {
                 shown += ", but no files";
-            } else if matches!(&self.start, Some(Ok(start)) if start.edits) {
+            } else if matches!(&self.start, Some(Ok(start)) if start.edits || self.yolo) {
                 shown += ", edits";
             }
             // The one for the workspace is what everybody expects.
@@ -306,12 +327,12 @@ impl App {
         running.number = number;
         let why = if !tools::may_go_on(steps) {
             Some(tools::NO_MORE)
-        } else if running.start.tools == Tools::Off {
+        } else if running.decides(About::Results) == Decision::Refuse {
             Some(REFUSED)
         } else {
             None
         };
-        let edits = edits && running.start.edits;
+        let edits = edits && running.decides(About::Changes) != Decision::Refuse;
         let calls = running.calls.clone();
         if let Some(why) = why {
             running.last = true;
@@ -350,11 +371,10 @@ impl App {
             running.last = true;
             outcomes = tools::refuse_found(&calls, outcomes, tools::FULL);
         }
-        // Most errors have nothing in them that the model did not say itself.
-        let found = |(call, o): (&Call, &Outcome)| {
-            o.change.is_none() && (!o.failed || o.tells) && !tools::is_harmless(call)
-        };
-        let found = calls.iter().zip(&outcomes).any(found);
+        let found = calls
+            .iter()
+            .zip(&outcomes)
+            .any(|(call, o)| o.is_found(call));
         exchange.steps.push(Step {
             thinking: std::mem::take(&mut exchange.thinking),
             text: std::mem::take(&mut exchange.reply),
@@ -363,11 +383,25 @@ impl App {
             sent: false,
         });
         dialog.version += 1;
-        match running.start.tools {
-            Tools::Off => self.refuse(id),
-            Tools::Ask if found => self.wait_for_user(id, About::Results),
-            _ => self.ask_outside(id),
+        let policy = running.policy();
+        match policy.decide(About::Results) {
+            Decision::Refuse => self.refuse(id),
+            Decision::Ask if found => self.wait_for_user(id, About::Results),
+            Decision::Ask => self.ask_outside(id),
+            Decision::Allow => self.send_results(id, policy.by()),
         }
+    }
+
+    /// The model may have what the tools found.
+    fn send_results(&mut self, id: Id, by: By) {
+        let step = self
+            .dialog(id)
+            .and_then(|dialog| dialog.exchanges.last_mut()?.steps.last_mut());
+        let calls = step.into_iter().flat_map(|step| &mut step.calls);
+        for (_, outcome) in calls.filter(|(call, outcome)| outcome.is_found(call)) {
+            outcome.by = Some(by);
+        }
+        self.ask_outside(id);
     }
 
     pub(super) fn wait_for_user(&mut self, id: Id, about: About) {
@@ -387,27 +421,35 @@ impl App {
         Some(running.number)
     }
 
-    /// Goes on with the questions for a third party, one after the other. None
-    /// is sent before the user has agreed to it, whatever the setting for
-    /// tools is.
+    /// Goes on with the questions for a third party, one after the other.
     fn ask_outside(&mut self, id: Id) {
         let Some(dialog) = self.dialog(id) else {
             return;
         };
-        let off = dialog.running.as_ref().map(|r| r.start.tools) == Some(Tools::Off);
+        let decision = dialog.running.as_ref().map(|r| r.decides(About::Question));
         let step = dialog.exchanges.last().and_then(|e| e.steps.last());
         if !step.is_some_and(|step| step.calls.iter().any(|(_, o)| o.asks.is_some())) {
             self.ask_for_changes(id);
-        } else if off {
+            return;
+        }
+        match decision {
             // The user has turned off tools meanwhile.
-            self.refuse(id);
-        } else {
-            self.wait_for_user(id, About::Question);
+            Some(Decision::Refuse) => self.refuse(id),
+            Some(Decision::Allow) => {
+                self.wait_for_user(id, About::Question);
+                self.allow(id);
+            }
+            _ => self.wait_for_user(id, About::Question),
         }
     }
 
     /// `question` is what the user saw.
     pub(in crate::app) fn answer_about_question(&mut self, id: Id, question: &str, agreed: bool) {
+        self.decide_question(id, question, agreed.then_some(By::User));
+    }
+
+    /// Refused if nobody has allowed it.
+    fn decide_question(&mut self, id: Id, question: &str, by: Option<By>) {
         let sender = self.sender.clone();
         let Some(dialog) = self
             .dialog(id)
@@ -428,12 +470,13 @@ impl App {
             return;
         }
         dialog.version += 1;
-        if !agreed {
+        if by.is_none() {
             *outcome = Outcome::refused(call, external::REFUSED);
             self.ask_outside(id);
             return;
         }
         *outcome = external::on_its_way(call);
+        outcome.by = by;
         dialog.runs += 1;
         let number = dialog.runs;
         running.number = number;
@@ -461,8 +504,12 @@ impl App {
         let Some((call, outcome)) = step.calls.get_mut(place) else {
             return;
         };
-        let full = Outcome::refused(call, tools::FULL);
-        *outcome = answer;
+        let mut full = Outcome::refused(call, tools::FULL);
+        full.by = outcome.by;
+        *outcome = Outcome {
+            by: outcome.by,
+            ..answer
+        };
         let all: Vec<_> = step.calls.iter().map(|(_, o)| o.clone()).collect();
         if !tools::fits(running.context, running.usage, &all) {
             running.last = true;
@@ -474,20 +521,52 @@ impl App {
 
     /// Changes come last, so that nothing can say afterwards that they were
     /// not made.
-    fn ask_for_changes(&mut self, id: Id) {
+    pub(super) fn ask_for_changes(&mut self, id: Id) {
         let Some(dialog) = self.dialog(id) else {
             return;
         };
-        let allowed = dialog.running.as_ref().is_some_and(|r| r.start.edits);
+        let decision = dialog.running.as_ref().map(|r| r.decides(About::Changes));
         let step = dialog.exchanges.last().and_then(|e| e.steps.last());
         if !step.is_some_and(|step| step.calls.iter().any(|(_, o)| o.change.is_some())) {
             self.send_step(id);
-        } else if allowed {
-            self.wait_for_user(id, About::Changes);
-        } else {
-            // The user has stopped edits meanwhile.
-            self.refuse_changes(id, REFUSED);
+            return;
         }
+        match decision {
+            // The user has stopped edits meanwhile.
+            None | Some(Decision::Refuse) => self.refuse_changes(id, REFUSED),
+            Some(Decision::Allow) => {
+                self.wait_for_user(id, About::Changes);
+                self.allow(id);
+            }
+            _ => self.wait_for_user(id, About::Changes),
+        }
+    }
+
+    /// Answers yes to what waits for the user, as yolo mode is on.
+    fn allow(&mut self, id: Id) {
+        let Some(dialog) = self.dialog(id) else {
+            return;
+        };
+        match dialog.waits_for() {
+            None => {}
+            Some(About::Results) => self.send_results(id, By::Yolo),
+            Some(About::Changes) => self.decide_changes(id, Some(By::Yolo)),
+            Some(About::Question) => {
+                let step = dialog.exchanges.last().and_then(|e| e.steps.last());
+                let mut calls = step.into_iter().flat_map(|step| &step.calls);
+                if let Some(question) = calls.find_map(|(_, outcome)| outcome.asks.clone()) {
+                    self.decide_question(id, &question, Some(By::Yolo));
+                }
+            }
+        }
+    }
+
+    /// The changes of the last step are in their tabs, and are being saved.
+    pub(super) fn is_saving(&mut self, id: Id) -> Option<u64> {
+        let number = self.does(id, "saving")?;
+        let running = self.dialog(id)?.running.as_mut()?;
+        running.doing = Doing::Saving;
+        Some(number)
     }
 
     /// Goes on with what the tools found. Only now is it in the file, which
@@ -502,7 +581,12 @@ impl App {
             let line = step.line();
             self.add_to_file(id, line);
         }
-        self.ask_model(id);
+        let running = self.dialog(id).and_then(|dialog| dialog.running.as_ref());
+        if running.is_some_and(|running| running.stopping) {
+            self.stop_exchange(id);
+        } else {
+            self.ask_model(id);
+        }
     }
 
     fn refuse(&mut self, id: Id) {
@@ -599,10 +683,10 @@ impl App {
             return;
         };
         match answer {
-            ToolAnswer::Send => self.ask_outside(id),
+            ToolAnswer::Send => self.send_results(id, By::User),
             ToolAnswer::Always => {
                 dialog.set_tools(Tools::On);
-                self.ask_outside(id);
+                self.send_results(id, By::User);
             }
             ToolAnswer::Refuse => self.refuse(id),
         }
@@ -621,10 +705,11 @@ impl App {
             None => self.notice = "no reply is arriving".into(),
             Some(running) => {
                 running.stopping = true;
-                if let Doing::Asking(stop) = &running.doing {
-                    stop.stop();
-                } else {
-                    self.stop_exchange(id);
+                match &running.doing {
+                    Doing::Asking(stop) => stop.stop(),
+                    // It is known soon whether the changes were made.
+                    Doing::Saving => {}
+                    _ => self.stop_exchange(id),
                 }
             }
         }
@@ -645,6 +730,55 @@ impl App {
             }
             dialog.end(End::Stopped);
             self.exchange_ended(id);
+        }
+    }
+
+    // ---- yolo mode ----
+
+    /// What the settings say counts when it changes. Otherwise the user has
+    /// decided something else for this session.
+    pub(super) fn yolo_is_set(&mut self, yolo: bool) {
+        if self.yolo_set != yolo {
+            self.yolo_set = yolo;
+            self.set_yolo(yolo);
+        }
+    }
+
+    /// For all dialogs. What waits for the user is allowed.
+    pub(in crate::app) fn set_yolo(&mut self, yolo: bool) {
+        if self.yolo == yolo {
+            return;
+        }
+        self.yolo = yolo;
+        self.notice = if yolo { YOLO_ON } else { YOLO_OFF }.into();
+        let mut waiting = Vec::new();
+        for document in &mut self.documents {
+            let Some(dialog) = &mut document.dialog else {
+                continue;
+            };
+            dialog.yolo = yolo;
+            if let Some(running) = &mut dialog.running {
+                running.yolo = yolo;
+            }
+            if dialog.is_waiting() {
+                waiting.push(document.id);
+            }
+        }
+        if !yolo {
+            return;
+        }
+        if let Some(Prompt::Choice { options, .. }) = &self.prompt
+            && options.iter().any(|(.., action)| {
+                matches!(
+                    action,
+                    Action::Tools(..) | Action::Edits(..) | Action::Outside(..)
+                )
+            })
+        {
+            self.prompt = None;
+        }
+        for id in waiting {
+            self.allow(id);
         }
     }
 
@@ -695,7 +829,9 @@ impl App {
             return;
         }
         dialog.set_tools(tools);
-        if tools != Tools::Off {
+        if dialog.yolo {
+            self.notice = UNTIL_THEN.into();
+        } else if tools != Tools::Off {
             self.warn_without_git(id);
         } else if dialog.is_waiting() {
             self.refuse(id);
@@ -731,5 +867,10 @@ fn question_for_others(id: Id, asks: String) -> (String, Vec<(char, &'static str
     (question, options)
 }
 
+const YOLO_ON: &str =
+    "yolo mode: nothing is asked any more, and a file can mislead a model. Commit to Git first";
+/// For a setting that yolo mode overrides.
+pub(super) const UNTIL_THEN: &str = "yolo mode is on, so this counts once that is off";
+const YOLO_OFF: &str = "yolo mode is off: the settings decide again";
 const ASKING: &str = "asking brave.ai";
 const NO_GIT: &str = "tools on: this is not a Git repository, so every file in it can be read";

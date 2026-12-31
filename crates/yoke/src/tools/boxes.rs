@@ -111,6 +111,16 @@ impl Boxes {
         self.0[toolbox as usize] = state;
     }
 
+    /// Those that are off are on offer, but not the one for the workspace if
+    /// none is open.
+    pub fn offer_all(&mut self, workspace: bool) {
+        for toolbox in ALL {
+            if self.state(toolbox) == State::Off && (workspace || toolbox != Toolbox::Workspace) {
+                self.set(toolbox, State::Offer);
+            }
+        }
+    }
+
     /// Those that the model has opened in these calls are open.
     pub fn open_as_in<'a>(&mut self, calls: impl IntoIterator<Item = &'a (Call, Outcome)>) {
         let opened = calls

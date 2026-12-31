@@ -306,7 +306,7 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 |---|---|
 | TOOL-1 | A model can list, read and search the files of the open workspace, through tools that change nothing, unless TOOL-11 allows it |
 | TOOL-2 | Tools are off, ask or on, for each dialog. New dialogs start with what `llm.toml` says, which is off unless the user changes it |
-| TOOL-3 | With `ask`, nothing that a tool found is sent before the user agrees |
+| TOOL-3 | With `ask`, nothing that a tool found is sent before the user agrees, unless [yolo mode](spec-llm-approval.md#4-yolo-mode) is on |
 | TOOL-4 | Tools reach only files in the workspace folder that Git does not ignore, and never yoke's own settings or dialogs |
 | TOOL-5 | The dialog shows each call, what it was for, how much it returned and, unfolded, exactly what was sent |
 | TOOL-6 | `Esc` stops at once, also while a tool runs. The editor stays usable meanwhile |
@@ -315,8 +315,8 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | TOOL-9 | Tools work the same with Ollama and DeepSeek, and a dialog can still change server or model |
 | TOOL-10 | Calls and results are kept in the dialog's file, and a dialog that is opened again goes on with them |
 | TOOL-11 | A model can propose to replace a piece of a file in the workspace, if the user has allowed changes in that dialog. They are not allowed unless `llm.toml` says so |
-| TOOL-12 | Nothing changes before the user agrees, whatever the setting for tools is. All of the change is shown first |
-| TOOL-13 | A change is made in a tab, as one undo step for each file, and is left unsaved. The tab in front, the cursor and what is being typed stay as they are |
+| TOOL-12 | Nothing changes before the user agrees, whatever the setting for tools is, unless yolo mode is on. All of the change is shown first |
+| TOOL-13 | A change is made in a tab, as one undo step for each file, and is left unsaved, unless yolo mode is on, which saves it. The tab in front, the cursor and what is being typed stay as they are |
 | TOOL-14 | A change is made only to the text that it was shown for. If that has changed, the change is worked out and shown again, or fails |
 | TOOL-15 | All changes of a step are made, or none |
 | TOOL-16 | What the tools for reading cannot reach cannot be changed, and neither can the rules that say what that is |

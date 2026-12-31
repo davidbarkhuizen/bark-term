@@ -305,7 +305,7 @@ mod tests {
             .map(|line| line.trim_start_matches("# ").replace("base = \"dark\"", ""))
             .collect();
         let text = format!("base = 'dark'\n{}", lines.join("\n"));
-        assert_eq!(text.matches(" = {").count(), 23);
+        assert_eq!(text.matches(" = {").count(), 24);
         assert_eq!(parse(&text), Ok(Theme::DARK));
     }
 

@@ -34,7 +34,7 @@ Each of the reserved boxes will have a specification of its own. For `external-a
 | TOOL-38 | A dialog can have tools without a workspace: `workspace` is then left out, and the other boxes work |
 | TOOL-39 | The tools for time use the clock and time zone of the computer that yoke runs on, and those for the current time always say the zone |
 | TOOL-40 | A result that has nothing of the user's in it does not cause the question whether to send it |
-| TOOL-41 | A question for an external model is shown whole, and sent only after the user has agreed. What is sent is exactly what was shown. This holds for every question, whatever the setting for tools is |
+| TOOL-41 | A question for an external model is shown whole, and sent only after the user has agreed. What is sent is exactly what was shown. This holds for every question, whatever the setting for tools is, unless [yolo mode](spec-llm-approval.md#4-yolo-mode) is on |
 | TOOL-42 | The dialog shows that a box in it can send to a third party, and to whom |
 | TOOL-43 | An answer from an external model is treated as text from a stranger |
 | TOOL-44 | If the proxy does not run or fails, the model and the user are told why, and the dialog goes on |

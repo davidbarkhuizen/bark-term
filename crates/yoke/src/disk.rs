@@ -40,6 +40,7 @@ pub enum Job {
         contents: u64,
     },
     Save(Save),
+    SaveAll(SaveAll),
     Check {
         id: Id,
         path: PathBuf,
@@ -119,7 +120,41 @@ pub struct Save {
     pub own: Option<(PathBuf, Fingerprint)>,
 }
 
+/// A change to an open file that a model has made.
+pub struct Made {
+    pub id: Id,
+    /// The contents after it.
+    pub contents: u64,
+}
+
+/// Files that are saved together, or not at all.
+pub struct SaveAll {
+    pub dialog: Id,
+    /// Of what the dialog is doing.
+    pub number: u64,
+    /// Everything that was changed, also what is not saved.
+    pub made: Vec<Made>,
+    /// Each with its text on disk.
+    pub saves: Vec<(Save, Rope)>,
+}
+
+/// Why nothing was saved.
+pub struct NotSaved {
+    pub for_user: String,
+    /// Without the folders of the user.
+    pub for_model: String,
+}
+
+/// The document, its contents, its file, and what that is now.
+pub type SavedFile = (Id, u64, PathBuf, Fingerprint);
+
 pub enum Done {
+    SavedAll {
+        dialog: Id,
+        number: u64,
+        made: Vec<Made>,
+        result: Result<Vec<SavedFile>, NotSaved>,
+    },
     Opened {
         request: u64,
         path: PathBuf,
@@ -255,6 +290,7 @@ fn work(job: Job, store: Option<&Store>) -> Option<Done> {
             path,
         },
         Job::Save(save) => run_save(save, store),
+        Job::SaveAll(all) => save_all(all, store),
         Job::Check { id, path, known } => Done::Checked {
             id,
             known,
@@ -374,6 +410,45 @@ fn open_file(
         loaded: Box::new(loaded),
         copies: copies.into_iter().filter(here).collect(),
         template: from_template,
+    }
+}
+
+/// If one file cannot be saved, those before it get their old text back.
+fn save_all(all: SaveAll, store: Option<&Store>) -> Done {
+    let mut saved: Vec<SavedFile> = Vec::new();
+    let mut failed = None;
+    for (save, _) in &all.saves {
+        match yoke_workspace::save(&save.path, &save.text, save.bom, &save.expected, store) {
+            Ok(done) => saved.push((save.id, save.contents, save.path.clone(), done.print)),
+            Err(error) => {
+                let name = save.path.file_name().unwrap_or_default();
+                let short = match &error {
+                    SaveError::Damaged { error, .. } => error.to_string(),
+                    error => error.to_string(),
+                };
+                failed = Some(NotSaved {
+                    for_user: format!("{}: {error}", save.path.display()),
+                    for_model: format!("{}: {short}", name.to_string_lossy()),
+                });
+                break;
+            }
+        }
+    }
+    if let Some(why) = &mut failed {
+        for ((save, before), (.., print)) in all.saves.iter().zip(&saved) {
+            if let Err(error) = yoke_workspace::save(&save.path, before, save.bom, print, store) {
+                let name = save.path.file_name().unwrap_or_default();
+                let name = name.to_string_lossy();
+                why.for_user += &format!(". {} stays changed: {error}", save.path.display());
+                why.for_model += &format!(". {name} stays changed");
+            }
+        }
+    }
+    Done::SavedAll {
+        dialog: all.dialog,
+        number: all.number,
+        made: all.made,
+        result: failed.map_or(Ok(saved), Err),
     }
 }
 

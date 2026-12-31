@@ -202,6 +202,10 @@ pub struct App {
     flow: Option<Flow>,
     /// Copies left by editors that have ended.
     copies: Vec<Copy>,
+    /// What a model does is allowed without a question, in every dialog.
+    yolo: bool,
+    /// What the settings said about that when they were last read.
+    yolo_set: bool,
     places: Places,
     pub focus: Focus,
     find: Find,
@@ -314,6 +318,8 @@ impl App {
             held: VecDeque::new(),
             flow: None,
             copies: Vec::new(),
+            yolo: false,
+            yolo_set: false,
             places: Places::default(),
             focus: Focus::Editor,
             find: Find::default(),
@@ -763,6 +769,12 @@ impl App {
                 result,
                 save_as,
             } => self.saved(id, contents, path, result, save_as),
+            Done::SavedAll {
+                dialog,
+                number,
+                made,
+                result,
+            } => self.saved_all(dialog, number, &made, result),
             Done::Checked {
                 id,
                 path,
@@ -1272,7 +1284,7 @@ impl App {
                 result
             }
             ConfigFile::Keys => config::parse_keys(&text()).map(|keys| self.keys = keys),
-            ConfigFile::Llm => llm::check(&text()).map(|()| self.llm_settings_saved()),
+            ConfigFile::Llm => llm::check(&text()).map(|yolo| self.llm_settings_saved(yolo)),
             ConfigFile::Theme(name) => match self.theme_saved(&name, &text()) {
                 Some(result) => result,
                 None => return,
@@ -1787,6 +1799,7 @@ impl App {
             Command::ChangeThinking => self.change_thinking(),
             Command::ChangeTools => self.change_tools(),
             Command::ToggleEdits => self.toggle_edits(),
+            Command::ToggleYolo => self.set_yolo(!self.yolo),
             Command::DeleteLeft if self.detach() => {}
             Command::Attach => self.attach(),
             Command::CopyReply => {

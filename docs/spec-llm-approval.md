@@ -1,6 +1,6 @@
 # Who approves what a model does
 
-Decided by the owner on 30 December 2026, for v0.2. Not built yet. "Today" means the code at `0caf12b`.
+Decided by the owner on 30 December 2026, for v0.2. Built, except for the classifier and what is said here about creating and replacing files. "Today" means the code at `0caf12b`.
 
 ## 1. Summary
 
@@ -94,7 +94,9 @@ pub enum Policy { Yolo, Settings }      // later: Classifier(…)
 
 Today, three places in `app/dialog/steps.rs` begin to wait for the user by themselves: `tools_ran`, `ask_outside` and `ask_for_changes`. Each asks the policy in place of that, and waits only for `Ask`. What happens after an answer stays the same code, whoever gave it.
 
-In the dialog's file, each decision is kept as `"by": "user"`, `"settings"` or `"yolo"`.
+In the dialog's file, each decision is kept as `"by": "user"`, `"settings"` or `"yolo"`. In the dialog, the row of a call says `[yolo]`; without that, the user or the settings allowed it, as before.
+
+`--ask` is not a dialog, and has no yolo mode: it asks before a question goes to a third party, and keeps changes in memory.
 
 ## 7. Tests
 

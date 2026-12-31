@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
+use crate::approval::By;
 use serde_json::{Map, Value, json};
 use yoke_core::{Query, Rope, explain};
 use yoke_llm::{Call, Message, Tool, Usage};
@@ -151,6 +152,8 @@ pub struct Outcome {
     /// The user has not agreed to it yet, and the result says that it was not
     /// sent.
     pub asks: Option<String>,
+    /// Who has allowed it. None if nobody had to, or did.
+    pub by: Option<By>,
 }
 
 impl Outcome {
@@ -164,6 +167,7 @@ impl Outcome {
             tells: false,
             change: None,
             asks: None,
+            by: None,
         }
     }
 
@@ -186,7 +190,15 @@ impl Outcome {
             tells: false,
             change: None,
             asks: None,
+            by: None,
         }
+    }
+
+    /// Whether it says something about the user's files, which the model gets
+    /// only if that is allowed. Most errors have nothing in them that the model
+    /// did not say itself.
+    pub fn is_found(&self, call: &Call) -> bool {
+        self.change.is_none() && (!self.failed || self.tells) && !is_harmless(call)
     }
 }
 
@@ -343,6 +355,7 @@ fn outcome(call: &Call, found: Found) -> Outcome {
         tells,
         change: None,
         asks: None,
+        by: None,
     }
 }
 
@@ -639,6 +652,16 @@ fn missing(path: &str, why: &'static str) -> Failure {
     }
 }
 
+/// What the model gets for a change that was made.
+pub fn made(change: &Change, saved: bool) -> String {
+    let then = if saved {
+        ", and saved it"
+    } else {
+        ", in the editor. It is not saved yet, and the user may still change it"
+    };
+    format!("changed {} at line {}{then}", change.name, change.line)
+}
+
 /// What the model gets if the change is made.
 fn changed(call: &Call, change: Result<Change, Failure>) -> Outcome {
     let mut outcome = Outcome::refused(call, "");
@@ -646,11 +669,7 @@ fn changed(call: &Call, change: Result<Change, Failure>) -> Outcome {
         Ok(change) => {
             outcome.failed = false;
             outcome.label += &format!(", line {}", change.line);
-            outcome.result = format!(
-                "changed {} at line {}, in the editor. It is not saved yet, and the user may \
-                 still change it",
-                change.name, change.line
-            );
+            outcome.result = made(&change, false);
             outcome.change = Some(change);
         }
         Err(Failure { error, why, tells }) => {

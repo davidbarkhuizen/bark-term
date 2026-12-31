@@ -1,6 +1,6 @@
 # Checks
 
-How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md), in [that of line ends and copying](archive/spec-clipboard.md), in [that of toolboxes](spec-llm-toolboxes.md), in [that of the first boxes](spec-llm-first-boxes.md) in [that of the system prompt](spec-llm-system-prompt.md) and in [that of workspaces](spec-workspace.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
+How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md), in [that of line ends and copying](archive/spec-clipboard.md), in [that of toolboxes](spec-llm-toolboxes.md), in [that of the first boxes](spec-llm-first-boxes.md) in [that of the system prompt](spec-llm-system-prompt.md), in [that of workspaces](spec-workspace.md) and in [that of approval](spec-llm-approval.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
 
 ## Requirements
 
@@ -134,6 +134,13 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | WORK-2 | `mistakes_are_explained` | |
 | WORK-3 | `files_that_are_no_dialog_are_refused` | |
 | WORK-4 | `only_files_that_git_tracks_are_reached` | |
+| APPR-1, APPR-2 | `the_settings_decide_about_every_action` | |
+| APPR-3 | `nothing_is_asked_in_yolo_mode`, `yolo_mode_answers_what_waits_and_what_comes_after_it_is_asked_again`, `the_settings_can_turn_on_yolo_mode`, `a_dialog_from_yolo_mode_goes_on_with_the_settings` | |
+| APPR-4 | `nothing_is_asked_in_yolo_mode`, `the_settings_can_turn_on_yolo_mode` | |
+| APPR-5 | `yolo_mode_does_not_reach_further` | |
+| APPR-6 | `nothing_is_asked_in_yolo_mode`, `yolo_mode_answers_what_waits_and_what_comes_after_it_is_asked_again` | |
+| Saving in yolo mode | `unsaved_text_of_the_user_is_not_saved_in_yolo_mode`, `if_one_file_cannot_be_saved_nothing_of_the_step_is_made`, `stopping_while_a_change_is_saved_does_not_hide_it` | |
+| APPR-7 | The tests for TOOL-3, TOOL-11, TOOL-12 and TOOL-41 | |
 | Web links in dialogs that used tools | `a_web_link_asks_if_tools_were_used` | |
 | Endings, errors and settings of dialogs | `replies_that_are_not_whole_say_why`, `servers_that_cannot_be_reached_are_named`, `a_dead_server_is_noticed`, `mistakes_in_the_settings_can_be_corrected`, `the_settings_begin_as_a_template_and_apply_when_saved` | |
 
