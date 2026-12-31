@@ -16,6 +16,8 @@ Proposed on 31 December 2026, and revised on the same day after [the owner's dec
 - **The summary** is the conversation: questions, replies, and one line for each tool call. It is a selection, not written by a model.
 - **The detail** has all of that, and the system prompt, thinking, the texts of attachments, and what each tool was asked and found.
 
+**Copy LLM Dialog** then copies the same text as the Markdown summary.
+
 No new dependencies, settings or default keys.
 
 Three points shape the design:
@@ -51,6 +53,7 @@ An export is for reading. **yoke does not read one back**: to go on with a dialo
 | LLM-31 | The HTML is a single file. It has no scripts, and showing it loads nothing from anywhere |
 | LLM-32 | The HTML can be read on narrow and wide screens, light and dark |
 | LLM-33 | Nothing that a message contains is lost in the HTML. What cannot be shown as meant, such as a formula or a diagram, is shown as its source |
+| LLM-34 | **Copy LLM Dialog** copies the text of the Markdown summary. While a reply arrives, it has what is there so far, marked as still arriving |
 
 ## 4. What the user sees
 
@@ -93,6 +96,21 @@ Letters and digits of any script stay, in lower case. Everything else becomes a 
 Both formats ask before they overwrite a file, and report what went wrong, as Save As does today [V]. Neither writes over a file that is open in another tab.
 
 Over SSH, the file is on the remote machine. To see the HTML, it has to be copied from there.
+
+### Copy LLM Dialog
+
+It copies exactly the Markdown summary, and so does **Copy All** in the right-click menu. There is then one form of a dialog as text, in place of two that differ a little.
+
+| | Today [V] | Then |
+|---|---|---|
+| Speakers | Bare lines | Headings, and questions as quotes |
+| An open code block in a reply | Swallows what follows where the copy is rendered | Is closed |
+| Thinking and results of tools | Copied if they are unfolded | Never. For those: the detail, or select and copy them |
+| While a reply arrives | Copies what is there | The same, with `*[still arriving]*` at the end. Unlike an export, a copy is quickly made again |
+
+The cost: where Markdown is not rendered, the marks are seen, such as `## You`, `>` and `Vec\<String>`.
+
+**Not changed:** `Ctrl+C` copies what is selected as it is on screen. **Copy Reply** copies the model's own Markdown, without the changes of section 5. **Open Reply in a Tab** gives it exactly as it came.
 
 ### The summary, in Markdown
 
@@ -283,8 +301,8 @@ For this, the parser runs without formulas, footnotes and metadata, which leaves
 | `yoke/src/prompt.rs` | Actions for the four choices, and a prompt for the path of the HTML. The list exists [V] |
 | `yoke/src/disk.rs` | A job that saves a text without a tab. Save As needs a document today, but the writing below it, `yoke_workspace::save`, does not [V] |
 | `yoke/src/app.rs` | Runs the command, using `add_untitled` for Markdown. `ask_where` takes a suggested path. For HTML: the question before overwriting, and the result |
-| `yoke/src/app/messages.rs`, `yoke/src/command.rs` | The menu item and the entry in the palette |
-| `README.md`, `spec-v0.1.md`, `checks.md` | The command and section 7, LLM-23 to LLM-33, and their tests |
+| `yoke/src/app/messages.rs`, `yoke/src/command.rs` | The menu item and the entry in the palette. `copy_dialog` uses the Markdown summary, and `Dialog::text` goes |
+| `README.md`, `spec-v0.1.md`, `checks.md` | The command and section 7, LLM-23 to LLM-34, and their tests |
 
 The text is made in the interface's thread, like that of Copy LLM Dialog, and written on the thread for files. The HTML is made when the format is chosen, so a reply that arrives while the prompt is open is not in it. The longest dialog so far is 38 KB [T].
 
@@ -293,7 +311,8 @@ The text is made in the interface's thread, like that of Copy LLM Dialog, and wr
 ## 9. Tests
 
 - A dialog with an attachment, steps, a change of model and each kind of end gives exactly the expected text, in both versions of both formats.
-- Folding and unfolding makes no difference.
+- Folding and unfolding makes no difference, also to Copy LLM Dialog, whose text is that of the Markdown summary.
+- Copied while a reply arrives, the text ends with the mark for that. Copy Reply and a selection are copied as before.
 - For each row of the table in section 5, and for HTML inside HTML: parsed again, the Markdown has every speaker's heading and every question.
 - `Vec<String>` is still there after parsing. HTML in code is unchanged.
 - Thinking, results of tools, texts of attachments and the system prompt are not in the summary, and are whole in the detail.
@@ -314,7 +333,7 @@ By hand: export a real dialog in all four ways. Look at the Markdown with `F8` a
 
 1. The function for Markdown in `yoke-syntax`, with its tests.
 2. The time in `Exchange`, and `export.rs` with the parts and the Markdown.
-3. The command, the list and the prompt. **Markdown can be used from here on.**
+3. The command, the list and the prompt, and Copy LLM Dialog. **Markdown can be used from here on.**
 4. The function for HTML, with its tests, and the styles.
 5. Saving without a tab.
 6. The documents.
@@ -330,6 +349,7 @@ By the owner, on 31 December 2026:
 | 3 | Markdown, HTML or PDF? | **Markdown and HTML.** Markdown is good for working with, HTML as a single document. Only the Markdown opens. PDF is not part of this: either format can be printed to PDF with other programs |
 | 4 | Is the HTML made from the dialog, or from the Markdown in the tab? | **From the dialog.** From the tab, changes would be in it, and it would work for any Markdown file, but folding and the separation of messages would be lost |
 | 5 | Is HTML in a message shown as text, in both formats? | **Yes,** it is escaped and never rendered. A model that wants to deliver HTML can do so as a file, with `create_file` |
-| 6 | When is it built? | **Not yet.** Only the specification for now |
+| 6 | Does Copy LLM Dialog copy Markdown too? | **Yes,** the summary |
+| 7 | When is it built? | In a session of its own, after this specification |
 
 Not proposed: PDF, colours for code in the HTML, opening the HTML in a browser, exporting several dialogs at once or straight from the list, exporting a selection (Copy does that), a setting for the folder, and importing.
