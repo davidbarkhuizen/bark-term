@@ -168,7 +168,7 @@ pub fn is_free(file: &Path) -> bool {
 
 /// Creates a folder with those above it, and returns the new ones. Fails if
 /// links lead elsewhere by now.
-fn create_folders(folder: &Path) -> io::Result<Vec<PathBuf>> {
+pub fn create_folders(folder: &Path) -> io::Result<Vec<PathBuf>> {
     let elsewhere = || io::Error::other("a folder on the way leads elsewhere now");
     let missing = folder.ancestors().take_while(|f| !f.exists());
     let missing: Vec<_> = missing.collect();

@@ -135,7 +135,8 @@ fn a_call_that_makes_no_sense_is_explained() {
             "grep",
             "{}",
             "no tool named grep; available: list_files, read_file, search_files, edit_file, \
-             create_file, replace_file",
+             create_file, replace_file, \
+             delete_file, move_file",
         ),
         ("read_file", "[1]", "the arguments must be a JSON object"),
         (
@@ -723,7 +724,13 @@ fn edits_are_only_offered_if_they_are_allowed() {
     assert_eq!(names(false), ["list_files", "read_file", "search_files"]);
     assert_eq!(
         names(true)[3..],
-        ["edit_file", "create_file", "replace_file"]
+        [
+            "edit_file",
+            "create_file",
+            "replace_file",
+            "delete_file",
+            "move_file"
+        ]
     );
     let place = Place::new(&[("a", b"a")]);
     let workspace = Workspace::new(&place.path(""), &[], HashMap::new()).unwrap();
@@ -1155,6 +1162,17 @@ fn a_new_file_and_changes_to_it_are_one_step() {
 impl Place {
     /// Replaces a file after these calls, whose results the model got.
     fn replace_after(&self, before: &[(&str, &str)], path: &str, text: &str) -> Outcome {
+        let calls = [("replace_file", &*whole(path, text))];
+        self.step_after(before, &calls, &[]).remove(0)
+    }
+
+    /// Runs a step after these calls. Some files are held by their tabs.
+    fn step_after(
+        &self,
+        before: &[(&str, &str)],
+        calls: &[(&str, &str)],
+        held: &[&str],
+    ) -> Vec<Outcome> {
         let mut messages = vec![Message::User("go".into())];
         for (name, arguments) in before {
             let call = call(name, arguments);
@@ -1168,11 +1186,16 @@ impl Place {
         }
         let workspace = Workspace::new(&self.path(""), &[], HashMap::new()).unwrap();
         let workspace = workspace.with_known(Known::of(&messages));
-        let calls = [call("replace_file", &whole(path, text))];
-        let mut outcomes = workspace
-            .with_edits(Vec::new())
-            .run(&calls, &AtomicBool::new(false));
-        outcomes.remove(0)
+        let calls: Vec<_> = calls.iter().map(|(name, all)| call(name, all)).collect();
+        let held = held
+            .iter()
+            .map(|name| self.path(name).canonicalize().unwrap());
+        workspace
+            .with_edits(vec![
+                self.path("unsaved").canonicalize().unwrap_or_default(),
+            ])
+            .with_held(held.collect())
+            .run(&calls, &AtomicBool::new(false))
     }
 }
 
@@ -1324,4 +1347,227 @@ fn a_replacement_shows_every_line_that_goes_or_comes() {
             .collect::<String>()
     };
     assert_eq!(change(&many("a"), &many("b")).shown.len(), 6_000);
+}
+
+fn gone(path: &str) -> String {
+    json!({ "path": path }).to_string()
+}
+
+fn moved(from: &str, to: &str) -> String {
+    json!({ "from": from, "to": to }).to_string()
+}
+
+#[test]
+fn a_file_is_only_deleted_if_all_of_it_was_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut place = Place::new(&[
+        (".gitignore", b"*.env\n"),
+        ("a.txt", b"one\r\ntwo\r\n"),
+        ("empty", b""),
+        ("there.env", b"secret"),
+        ("held", b"a\n"),
+        ("unsaved", b"a\n"),
+        ("binary", b"a\0b"),
+        ("fixed/a", b"a\n"),
+        (".Trash-1000/files/old", b"a\n"),
+        ("wide", "x".repeat(20_000).as_bytes()),
+    ]);
+    symlink("a.txt", place.path("link")).unwrap();
+    fs::set_permissions(place.path("fixed"), fs::Permissions::from_mode(0o555)).unwrap();
+    let delete = |place: &Place, path: &str| {
+        let read = gone(path);
+        let step = [("delete_file", &*read)];
+        place
+            .step_after(&[("read_file", &read)], &step, &["held"])
+            .remove(0)
+    };
+    let outcome = delete(&place, "./a.txt");
+    assert_eq!(outcome.result, "moved a.txt to the trash");
+    assert_eq!(outcome.label, "delete_file ./a.txt, 2 lines");
+    let change = outcome.change.unwrap();
+    assert_eq!(
+        (change.kind, change.shown),
+        (Kind::Delete, vec!["- one".into(), "- two".into()])
+    );
+    assert_eq!(delete(&place, "empty").label, "delete_file empty (empty)");
+
+    let mut wrong = vec![
+        ("link", "it is a link"),
+        (".gitignore", "it says which files are private"),
+        ("held", "its tab has text that is not saved"),
+        ("unsaved", "it has unsaved text from earlier: open it first"),
+    ];
+    // Everything is writable for root.
+    if !is_writable(&place.path("fixed")) {
+        wrong.push(("fixed/a", "its folder is read-only"));
+    }
+    for (path, why) in wrong {
+        let outcome = delete(&place, path);
+        assert_eq!(outcome.result, format!("error: {path} cannot be deleted"));
+        assert_eq!(outcome.why.as_deref(), Some(why));
+    }
+    for (path, error) in [
+        ("there.env", "there is no file there.env in the workspace"),
+        (
+            ".Trash-1000/files/old",
+            "there is no file .Trash-1000/files/old in the workspace",
+        ),
+        ("../x", "there is no file ../x in the workspace"),
+        (".", ". is a folder: use list_files"),
+        ("binary", "binary is a binary file"),
+        (
+            "wide",
+            "wide has a line that is too long to read whole, so it cannot be replaced or deleted",
+        ),
+    ] {
+        assert_eq!(delete(&place, path).result, format!("error: {error}"));
+    }
+    assert!(!place.good("list_files", "{}").contains("Trash"));
+    let unread = "error: read all of a.txt first, as it is now. Several calls count together";
+    assert_eq!(place.bad("delete_file", &gone("a.txt")), unread);
+    let part = r#"{"path":"a.txt","line_count":1}"#;
+    let step = place.step_after(
+        &[("read_file", part)],
+        &[("delete_file", &gone("a.txt"))],
+        &[],
+    );
+    assert_eq!(step[0].result, unread);
+    // There is only a tab.
+    place.open = vec![("tab", "text")];
+    assert_eq!(
+        place.call("delete_file", &gone("tab")).why.unwrap(),
+        "it is not saved yet"
+    );
+    fs::set_permissions(place.path("fixed"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn a_file_is_only_moved_to_where_nothing_is() {
+    let place = Place::new(&[
+        (".gitignore", b"*.env\n"),
+        ("a.txt", b"one\n"),
+        ("binary", b"a\0b"),
+        ("docs/b.txt", b"b\n"),
+        ("held", b"a\n"),
+        ("secret/x.env", b"a"),
+        ("../outside/a", b"a"),
+    ]);
+    symlink("a.txt", place.path("link")).unwrap();
+    symlink("../outside", place.path("out")).unwrap();
+    let relocate = |from: &str, to: &str| {
+        let step = [("move_file", &*moved(from, to))];
+        place.step_after(&[], &step, &["held"]).remove(0)
+    };
+    let outcome = relocate("a.txt", "new/deep/c.txt");
+    assert_eq!(outcome.result, "moved a.txt to new/deep/c.txt");
+    assert_eq!(outcome.label, "move_file a.txt to new/deep/c.txt");
+    assert_eq!(outcome.change.unwrap().folder.as_deref(), Some("new/"));
+    assert!(!relocate("binary", "docs/binary").failed && !relocate("a.txt", "A.txt").failed);
+
+    for (from, to, error) in [
+        (
+            "a.txt",
+            "docs/b.txt",
+            "docs/b.txt exists already, and nothing is replaced",
+        ),
+        (
+            "a.txt",
+            "docs",
+            "docs is a folder. Give the whole new path, such as docs/a.txt",
+        ),
+        ("a.txt", "./docs/../a.txt", "from and to are the same path"),
+        ("a.txt", "x.env", "a.txt cannot be moved to x.env"),
+        // It is not said that there is something.
+        (
+            "a.txt",
+            "secret/x.env",
+            "a.txt cannot be moved to secret/x.env",
+        ),
+        ("a.txt", "secret", "a.txt cannot be moved to secret"),
+        ("a.txt", "../c", "a.txt cannot be moved to ../c"),
+        ("a.txt", "out/c", "a.txt cannot be moved to out/c"),
+        ("a.txt", ".git/c", "a.txt cannot be moved to .git/c"),
+        (
+            "a.txt",
+            "docs/.gitignore",
+            "a.txt cannot be moved to docs/.gitignore",
+        ),
+        ("a.txt", "new/", "a.txt cannot be moved to new/"),
+        ("a.txt", ".Trash/c", "a.txt cannot be moved to .Trash/c"),
+        (
+            "secret/x.env",
+            "c",
+            "there is no file secret/x.env in the workspace",
+        ),
+        (
+            "../outside/a",
+            "c",
+            "there is no file ../outside/a in the workspace",
+        ),
+        ("docs", "c", "docs is a folder: use list_files"),
+        ("link", "c", "link cannot be moved"),
+        ("held", "c", "held cannot be moved"),
+        (".gitignore", "c", ".gitignore cannot be moved"),
+    ] {
+        assert_eq!(
+            relocate(from, to).result,
+            format!("error: {error}"),
+            "{from} {to}"
+        );
+    }
+}
+
+#[test]
+fn a_file_that_goes_away_has_no_other_change_in_the_step() {
+    let place = Place::new(&[("a", b"one\n"), ("b", b"one\n"), ("c", b"one\n")]);
+    let read = ["a", "b", "c"].map(gone);
+    let read = read.each_ref().map(|path| ("read_file", &**path));
+    let run = |calls: &[(&str, &str)], held: &[&str]| {
+        let outcomes = place.step_after(&read, calls, held);
+        outcomes.into_iter().map(|o| o.result).collect::<Vec<_>>()
+    };
+    // Merging two files is one step.
+    let new = whole("new", "one\none\n");
+    let merge = [
+        ("create_file", &*new),
+        ("delete_file", &gone("a")),
+        ("delete_file", &gone("b")),
+    ];
+    let done = [
+        "created new",
+        "moved a to the trash",
+        "moved b to the trash",
+    ];
+    assert_eq!(run(&merge, &[]), done);
+
+    let (change, create, delete) = (edit("a", "one", "two"), whole("a", "x"), gone("a"));
+    let (away, here) = (moved("a", "d"), moved("b", "a"));
+    let (edits, there) = (("edit_file", &*change), whole("d", "x"));
+    let (delete, away) = (("delete_file", &*delete), ("move_file", &*away));
+    for (first, second, path) in [
+        (edits, delete, "a"),
+        (delete, edits, "a"),
+        (delete, delete, "a"),
+        (delete, ("create_file", &*create), "a"),
+        (delete, ("move_file", &*here), "a"),
+        (delete, away, "a"),
+        (away, edits, "a"),
+        (edits, away, "a"),
+        (away, ("create_file", &*there), "d"),
+        (("create_file", &*there), away, "d"),
+    ] {
+        let error = format!(
+            "error: {path} has another change in this reply. Do one of them in the next step"
+        );
+        let results = run(&[first, second], &[]);
+        assert_eq!(results[1], error, "{first:?} {second:?}");
+        assert_eq!(results[0], format!("error: {NOT_MADE}"));
+    }
+
+    // What is merged could be in a tab only, and nowhere on disk.
+    let merge = [("delete_file", &*gone("b")), edits];
+    let results = run(&merge, &["a"]);
+    let error =
+        "error: a has unsaved text of the user, so nothing can be deleted in the same reply";
+    assert_eq!(results, [error.to_owned(), format!("error: {NOT_MADE}")]);
 }

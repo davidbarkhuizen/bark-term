@@ -7,7 +7,7 @@ use super::*;
 const NOT_MADE: &str = "error: not made, as another change in this step failed";
 
 impl Run {
-    fn is_in_front(&self, name: &str) -> bool {
+    pub(super) fn is_in_front(&self, name: &str) -> bool {
         self.app.documents[self.app.current].path.as_ref() == Some(&self.path(name))
     }
 }

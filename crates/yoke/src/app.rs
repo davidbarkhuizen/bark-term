@@ -15,6 +15,7 @@ use std::env;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -37,7 +38,7 @@ use crate::approval::{self, Approval, Judge};
 use crate::command::{Command, Key, Keymap, Movement, page};
 use crate::config::{self, Files, Settings, expand};
 use crate::dialogs;
-use crate::disk::{self, Done, Id, Job, Keep, Opened, Save, Watched};
+use crate::disk::{self, Done, Id, Job, Keep, Opened, Save, Trash, Watched};
 use crate::document::Document;
 use crate::draw::{Places, Scene, draw};
 use crate::prompt::{Action, FindBar, Item, List, PathField, Prompt, parse_line};
@@ -218,6 +219,8 @@ pub struct App {
     /// What yolo mode took the place of.
     before_yolo: Approval,
     judge: Judge,
+    /// Where files go that a model deletes.
+    trash: Trash,
     /// How long that may take.
     patience: Duration,
     /// The first pause before a server is asked again.
@@ -340,6 +343,7 @@ impl App {
             limit: Limit::default(),
             before_yolo: Approval::Settings,
             judge: approval::judge(),
+            trash: Arc::new(yoke_workspace::tree::trash),
             patience: approval::PATIENCE,
             pause: tries::PAUSE,
             places: Places::default(),

@@ -7,8 +7,8 @@ mod search;
 pub mod tree;
 
 pub use file::{
-    Fingerprint, LARGEST, LoadError, Loaded, SaveError, Saved, glance, is_free, is_writable, load,
-    place, remove_folders, resolve, save, save_with_folders,
+    Fingerprint, LARGEST, LoadError, Loaded, SaveError, Saved, create_folders, glance, is_free,
+    is_writable, load, place, remove_folders, resolve, save, save_with_folders,
 };
 pub use recovery::{Contents, Copy, Details, Store, absolute_var};
 pub use search::{

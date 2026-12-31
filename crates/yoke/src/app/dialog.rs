@@ -580,8 +580,22 @@ fn change(call: &Call, outcome: &Outcome, waits: bool) -> Vec<Part> {
             // There is nothing to open yet.
             part(Show::Plain, &format!("{} (new)", change.name))
         } else {
-            part(Show::File, &format!("{}:{}", change.name, change.line))
+            match change.kind {
+                // It is there no more.
+                tools::Kind::Delete if !waits => part(Show::Plain, &change.name),
+                tools::Kind::Move if !waits => {
+                    part(Show::File, &format!("{}:1", change.destination()))
+                }
+                _ => part(Show::File, &format!("{}:{}", change.name, change.line)),
+            }
         }];
+        match change.kind {
+            tools::Kind::Move if waits => {
+                place.push(part(Show::Plain, &format!("to {}", change.destination())));
+            }
+            tools::Kind::Move => place.push(part(Show::Dim, &format!("from {}", change.name))),
+            _ => {}
+        }
         if let Some(folder) = &change.folder {
             place.push(part(Show::Dim, &format!("with the new folder {folder}")));
         }

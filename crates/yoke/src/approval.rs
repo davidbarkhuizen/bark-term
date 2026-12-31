@@ -135,9 +135,11 @@ pub struct Proposed {
     /// Where the file is in the workspace.
     pub name: String,
     pub kind: Kind,
+    /// Where the file is moved, if it is.
+    pub to: Option<String>,
     /// The lines that go and come, and some around them.
     pub lines: Vec<String>,
-    /// The whole file afterwards.
+    /// The whole file afterwards. Empty for one that goes elsewhere.
     pub text: String,
 }
 

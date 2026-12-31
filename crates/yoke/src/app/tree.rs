@@ -891,7 +891,8 @@ impl App {
         }
     }
 
-    fn renamed(&mut self, from: &Path, to: &Path) {
+    /// The tabs of a file or folder go along with it.
+    pub(super) fn tabs_follow(&mut self, from: &Path, to: &Path) {
         let (real_from, real_to) = (real(from), real(to));
         for index in 0..self.documents.len() {
             let document = &mut self.documents[index];
@@ -909,6 +910,10 @@ impl App {
                 self.start_painter(index);
             }
         }
+    }
+
+    fn renamed(&mut self, from: &Path, to: &Path) {
+        self.tabs_follow(from, to);
         if let Some(tree) = &mut self.tree {
             let row = |path: &Path| tree.rows.iter().position(|row| row.path == path);
             let folder = to.parent().unwrap_or(&tree.root);
