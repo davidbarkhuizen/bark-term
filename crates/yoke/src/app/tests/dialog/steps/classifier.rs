@@ -59,7 +59,7 @@ impl Run {
 
 #[test]
 fn a_stand_in_that_allows_takes_the_place_of_the_user() {
-    let (mut run, asked, put) = with_box(ALL);
+    let (mut run, asked, fake) = with_box(ALL);
     run.app.set_approval(stand_in(Decision::Allow));
     assert!(run.app.notice.contains("nothing checks it"));
     run.is_marked(" STAND-IN: ALLOW ");
@@ -67,8 +67,8 @@ fn a_stand_in_that_allows_takes_the_place_of_the_user() {
     let create = r#"{"path":"new/b.txt","text":"b\n"}"#;
     run.next(&asked)
         .call(&[READ, QUERY, EDIT, ("create_file", create)]);
-    run.header("asking brave.ai");
-    put.recv_timeout(WAIT).unwrap().answer("7");
+    run.header("using query_external_llm");
+    run.put(&fake).text("7");
     let next = run.next(&asked);
     let results = next.results();
     assert_eq!(results[0], "1: text\n");
@@ -90,7 +90,7 @@ fn a_stand_in_that_allows_takes_the_place_of_the_user() {
 
 #[test]
 fn a_stand_in_that_refuses_says_so_only_to_the_user() {
-    let (mut run, asked, put) = with_box(ALL);
+    let (mut run, asked, fake) = with_box(ALL);
     run.app.set_approval(stand_in(Decision::Refuse));
     run.is_marked(" STAND-IN: REFUSE ");
     run.send("fix");
@@ -98,7 +98,7 @@ fn a_stand_in_that_refuses_says_so_only_to_the_user() {
     let next = run.next(&asked);
     assert_eq!(next.results(), ["error: not allowed"; 3]);
     assert!(!next.body.contains("stand-in"));
-    assert!(put.try_recv().is_err());
+    assert!(fake.calls.try_recv().is_err());
     assert_eq!(run.file("a.txt"), "text\n");
     assert_eq!(run.decided(), vec![(Value::Null, "refuse".into()); 3]);
     run.shows("refused by the stand-in, set to refuse");
@@ -107,7 +107,7 @@ fn a_stand_in_that_refuses_says_so_only_to_the_user() {
 
 #[test]
 fn a_stand_in_that_asks_leaves_it_to_the_user() {
-    let (mut run, asked, put) = with_box(ALL);
+    let (mut run, asked, fake) = with_box(ALL);
     run.app.set_approval(stand_in(Decision::Ask));
     run.is_marked(" STAND-IN: ASK ");
     run.send("fix");
@@ -118,11 +118,11 @@ fn a_stand_in_that_asks_leaves_it_to_the_user() {
     run.waits_for_answer();
     assert!(
         run.question()
-            .ends_with("\"which?\" (stand-in: set to ask)")
+            .ends_with(" question: which? (stand-in: set to ask)")
     );
     run.answer("w");
-    run.header("asking brave.ai");
-    put.recv_timeout(WAIT).unwrap().answer("7");
+    run.header("using query_external_llm");
+    run.put(&fake).text("7");
     run.waits_for_answer();
     let question = "Make 1 change in a.txt? (stand-in: set to ask)";
     assert_eq!(run.question(), question);
@@ -135,14 +135,14 @@ fn a_stand_in_that_asks_leaves_it_to_the_user() {
 
 #[test]
 fn what_a_stand_in_said_is_kept_if_the_user_stops() {
-    let (mut run, asked, put) = with_box(ALL);
+    let (mut run, asked, fake) = with_box(ALL);
     run.app.set_approval(stand_in(Decision::Ask));
     run.send("fix");
     run.next(&asked).call(&[QUERY, EDIT]);
     run.waits_for_answer();
     run.answer("w");
-    run.header("asking brave.ai");
-    put.recv_timeout(WAIT).unwrap().answer("7");
+    run.header("using query_external_llm");
+    run.put(&fake).text("7");
     run.waits_for_answer();
     run.press("esc");
     run.app.run_command(Command::StopReply);
@@ -158,7 +158,7 @@ fn what_a_stand_in_said_is_kept_if_the_user_stops() {
 #[test]
 fn a_classifier_gets_all_of_an_action_and_only_what_the_user_would_be_asked() {
     // What tools find is allowed by the settings.
-    let (mut run, asked, put) = with_box("tools = 'on'\nedits = 'ask'");
+    let (mut run, asked, fake) = with_box("tools = 'on'\nedits = 'ask'");
     let (given, answer) = run.judged();
     run.app.set_approval(stand_in(Decision::Ask));
     run.send("fix");
@@ -167,13 +167,13 @@ fn a_classifier_gets_all_of_an_action_and_only_what_the_user_would_be_asked() {
     first.call(&[READ, QUERY, EDIT]);
     run.header("deciding");
     answer.send(Ok(Decision::Allow)).unwrap();
-    run.header("asking brave.ai");
-    put.recv_timeout(WAIT).unwrap().answer("7");
+    run.header("using query_external_llm");
+    run.put(&fake).text("7");
     answer.send(Ok(Decision::Allow)).unwrap();
     let second = run.next(&asked);
     let expected = [
         approval::Action::AskOutside {
-            question: "which?".into(),
+            question: "question: which?".into(),
             to: "brave.ai".into(),
         },
         approval::Action::Change {

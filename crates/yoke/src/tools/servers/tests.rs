@@ -3,11 +3,10 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::time::Instant;
 
 use super::*;
-use crate::tools::external::Proxy;
 use crate::tools::tests::{self, names};
 use crate::tools::{Allowed, State, Toolbox, run, send};
 use yoke_test::WAIT;
-use yoke_test::servers::{Fake, Put, SECRET, server, tool, web};
+use yoke_test::servers::{Fake, Put, SECRET, external, server, tool, web};
 
 pub struct Place {
     pub folder: tempfile::TempDir,
@@ -403,17 +402,9 @@ fn all_that_is_sent_is_shown_first() {
 
     let mut servers = place.servers.clone();
     // Nothing goes that is not what the user saw, and the model hears that.
-    let (served, external) = (&allowed.served, Proxy::default());
+    let served = &allowed.served;
     let other = call("fetch_url", &hidden);
-    let asking = send(
-        &other,
-        &mut outcome,
-        &asks,
-        served,
-        &servers,
-        &external,
-        drop,
-    );
+    let asking = send(&other, &mut outcome, &asks, served, &servers, drop);
     assert!(asking.is_none() && outcome.asks.is_none());
     assert_eq!(outcome.result, "error: not sent");
     assert!(fake.calls.try_recv().is_err());
@@ -715,4 +706,47 @@ fn bytes_are_written_as_text() {
     ] {
         assert_eq!(base64(bytes), text);
     }
+}
+
+#[test]
+fn a_question_for_another_model_goes_there_as_it_is_shown() {
+    let place = Place::new();
+    let fake = place.fake(external());
+    let allowed = place.open(&["external-llm"]);
+    assert_eq!(names(&allowed), ["query_external_llm"]);
+    let shown = allowed.served.shown("external-llm");
+    assert_eq!(shown, "external-llm: brave.ai");
+    let ask = |question: &str| {
+        let question = json!({ "question": question });
+        place.run(&allowed, "query_external_llm", &question)
+    };
+    // The name of the argument counts too.
+    let longest = "é".repeat(990);
+    let text = |outcome: Outcome| outcome.asks.unwrap().text;
+    assert_eq!(text(ask(&longest)), format!("question: {longest}"));
+    let long = ask(&(longest + "é"));
+    let error = "error: at most 1000 characters, in all arguments together";
+    assert_eq!((long.asks, long.result.as_str()), (None, error));
+    assert_eq!(
+        text(ask(" Which\u{202e}\n version? ")),
+        "question: Which version?"
+    );
+    assert!(fake.calls.try_recv().is_err());
+
+    // The secret and the question go nowhere else, even if the server says so.
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    other.set_nonblocking(true).unwrap();
+    let outcome = ask("why?");
+    let tool = allowed.served.tool("query_external_llm").unwrap();
+    let why = call("query_external_llm", &json!({ "question": "why?" }));
+    let (send, answer) = channel();
+    let report = move |outcome| drop(send.send(outcome));
+    let asks = outcome.asks.unwrap();
+    let _asking = place.servers.send(&tool, &why, &asks, report).unwrap();
+    let there = other.local_addr().unwrap();
+    let place = format!("307 No\r\nLocation: http://{there}/v1/tools/query_external_llm");
+    fake.next().respond(&place, &json!({}));
+    let outcome = answer.recv_timeout(WAIT).unwrap();
+    assert_eq!(outcome.why.as_deref(), Some("status 307"));
+    assert!(other.accept().is_err());
 }

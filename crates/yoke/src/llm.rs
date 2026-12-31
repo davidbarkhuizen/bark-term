@@ -27,8 +27,7 @@ use crate::config;
 use crate::notes;
 use crate::round::Round;
 use crate::system;
-use crate::tools::external::{self, Asking, Proxy};
-use crate::tools::{self, Allowed, Asks, Known, Limit, Outcome, Servers, Workspace};
+use crate::tools::{self, Allowed, Asking, Asks, Known, Limit, Outcome, Servers, Workspace};
 use crate::tries::{self, Tries};
 use crate::words::{kept, like_a_key, names};
 
@@ -51,7 +50,6 @@ pub struct Settings {
     context: Option<u32>,
     toolboxes: Toolboxes,
     instructions: Instructions,
-    external: Proxy,
     /// New sessions begin with it.
     common: Common,
     /// The user's, for tool servers. They pass it on to sites that ask programs
@@ -122,7 +120,6 @@ impl Default for Settings {
             context: None,
             toolboxes: Toolboxes::default(),
             instructions: Instructions::default(),
-            external: Proxy::default(),
             common: Common::default(),
             email: None,
         }
@@ -182,16 +179,9 @@ impl Settings {
                     let read = Instructions::read(values);
                     settings.instructions = read.map_err(|e| format!("prompt: {e}"))?;
                 }
-                "external-llm" => {
-                    for (name, value) in values {
-                        if name != "address" {
-                            return Err(unknown(&name));
-                        }
-                        let address = value.as_str().ok_or("address must be text")?;
-                        let proxy = Proxy::at(address);
-                        settings.external = proxy.map_err(|e| format!("external-llm: {e}"))?;
-                    }
-                }
+                // Where yoke-query-proxy was, up to 0.6.0. It says that itself
+                // now, as every tool server.
+                "external-llm" => {}
                 "classifier" => {
                     for (name, value) in values {
                         if name != "stand-in" {
@@ -259,7 +249,6 @@ pub struct Start {
     pub toolboxes: Toolboxes,
     pub instructions: Instructions,
     /// For questions to another model.
-    pub external: Proxy,
     /// The user's address, for tool servers.
     pub email: Option<String>,
     pub common: Common,
@@ -334,7 +323,6 @@ pub fn start(folder: &Path, want: Option<Want>) -> Result<Start, String> {
         edits: wanted.edits.unwrap_or(choice.edits),
         toolboxes: settings.toolboxes,
         instructions: settings.instructions,
-        external: settings.external,
         email: settings.email,
         common: settings.common,
         context,
@@ -397,18 +385,16 @@ edits = \"off\"
 workspace = \"open\"
 # The clock, and sums with dates
 time = \"offer\"
-# Ask another model, brave.ai, which can search the web. It needs
-# yoke-query-proxy, and each question is sent only if you agree
-external-llm = \"off\"
-# Those of tool servers, which are programs of their own. web-tool-service has:
+# Those of tool servers, which are programs of their own. yoke finds them while
+# they run. yoke-query-proxy has:
+# Ask another model, brave.ai, which can search the web. You see and agree to
+# each question
+# external-llm = \"off\"
+# web-tool-service has:
 # Search the web and fetch pages. You see and agree to each search and address
 # web = \"off\"
 # Read the text of PDFs in the workspace
 # pdf = \"off\"
-
-# Where yoke-query-proxy is. Only on this machine, as it has no password.
-[external-llm]
-address = \"http://127.0.0.1:8081\"
 
 # Other states for a workspace, or for all below a folder
 # [[toolboxes.workspaces]]
@@ -532,7 +518,7 @@ enum Next {
     Reply(Event),
     /// What came of the calls in the question with this number.
     Results(usize, Vec<Outcome>, Allowed),
-    /// What the external model answered, for the question with this number.
+    /// What a third party answered, for the question with this number.
     Answered(usize, Box<Outcome>),
     /// A line from the terminal, or none if there will be no more.
     Agreed(Option<String>),
@@ -546,7 +532,7 @@ enum Doing {
     Asking(Stop),
     /// Set to stop the tools.
     Running(Arc<AtomicBool>),
-    /// The user has to agree to a question for the external model.
+    /// The user has to agree to what goes to a third party.
     Agreeing,
     /// The server is away, and is asked again soon.
     Pausing(#[expect(dead_code, reason = "it stops when it is dropped")] Sender<()>),
@@ -812,7 +798,6 @@ pub fn ask_each_line(
                                     &asks,
                                     &allowed.served,
                                     &servers,
-                                    &start.external,
                                     report,
                                 );
                                 if let Some(asking) = asking {
@@ -824,9 +809,7 @@ pub fn ask_each_line(
                                 }
                             }
                             Some("r") | None => {
-                                let asks = outcomes[place].asks.as_ref();
-                                let why = asks.map_or(external::REFUSED, Asks::refused);
-                                outcomes[place] = Outcome::refused(call, why);
+                                outcomes[place] = Outcome::refused(call, tools::servers::REFUSED);
                             }
                             // Not an answer, so it is asked again.
                             Some(_) => {}
@@ -1195,15 +1178,25 @@ mod tests {
             ("[ollama]\naddress = 'jebel'", "not an address"),
             ("[ollama]\nnum-ctx = 0", "num-ctx must be"),
             ("[ollama]\ntools = true", "tools must be"),
-            ("[external-llm]\nport = 1", "no setting \"port\""),
-            (
-                "[external-llm]\naddress = 'http://example.com:8081'",
-                "external-llm: address must be on this machine",
-            ),
         ] {
             let error = Settings::parse(text).unwrap_err();
             assert!(error.contains(expected), "{error}");
         }
+    }
+
+    #[test]
+    fn where_the_query_proxy_was_does_not_matter_any_more() {
+        let settings = "server = 'ollama'\n[external-llm]\naddress = 'http://127.0.0.1:9'\n\
+                        [toolboxes]\nexternal-llm = 'offer'\n[ollama]\nmodel = 'small'";
+        let settings = Settings::parse(settings).unwrap();
+        assert_eq!(settings.server, Kind::Ollama);
+        assert_eq!(settings.ollama.model, "small");
+        let boxes = settings.toolboxes.boxes(None);
+        let others: Vec<_> = boxes.others().collect();
+        assert_eq!(others, [("external-llm", tools::State::Offer)]);
+        // It is off unless the user says something else.
+        let boxes = Settings::parse(TEMPLATE).unwrap().toolboxes.boxes(None);
+        assert_eq!(boxes.others().count(), 0);
     }
 
     #[test]

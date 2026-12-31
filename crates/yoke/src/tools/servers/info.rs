@@ -4,7 +4,7 @@
 use serde_json::{Map, Value, json};
 
 use super::super::boxes::every;
-use super::super::external::is_hidden;
+use super::super::text::is_hidden;
 use super::super::{Toolbox, number, truth, whole};
 use super::{INTERFACE, OTHER_VERSION};
 use crate::words::names;

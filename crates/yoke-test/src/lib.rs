@@ -4,13 +4,11 @@ pub mod servers;
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, channel};
-use std::thread;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tempfile::TempDir;
 
 /// The longest that a test waits for something.
@@ -90,51 +88,4 @@ pub fn respond(stream: &mut TcpStream, status: &str, body: &str) -> io::Result<(
 pub fn closed(mut stream: TcpStream) {
     stream.set_read_timeout(Some(WAIT)).unwrap();
     assert!(matches!(stream.read(&mut [0]), Ok(0)));
-}
-
-/// A question that arrived at the proxy for the external model.
-pub struct Query {
-    pub uuid: String,
-    pub query: String,
-    stream: TcpStream,
-}
-
-impl Query {
-    pub fn answer(self, answer: &str) {
-        let body = json!({ "uuid": self.uuid, "answer": answer });
-        self.respond("200 OK", &body.to_string());
-    }
-
-    pub fn respond(mut self, status: &str, body: &str) {
-        respond(&mut self.stream, status, body).unwrap();
-    }
-
-    pub fn closed(self) {
-        closed(self.stream);
-    }
-}
-
-/// Something in place of yoke-query-proxy, and its address.
-pub fn query_proxy() -> (String, Receiver<Query>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    let (send, queries) = channel();
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let stream = stream.unwrap();
-            let request = Request::read(&stream);
-            assert_eq!(request.line(), "POST /query-external-llm HTTP/1.1");
-            let body = request.json();
-            let text = |name: &str| body[name].as_str().unwrap().to_owned();
-            let query = Query {
-                uuid: text("uuid"),
-                query: text("query"),
-                stream,
-            };
-            if send.send(query).is_err() {
-                return;
-            }
-        }
-    });
-    (address, queries)
 }

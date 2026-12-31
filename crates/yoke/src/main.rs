@@ -49,9 +49,9 @@ An LLM-integrated work environment for the terminal.
                                may read the files in the folder. After that:
        --edits                 it may also change them, but only in memory: the
                                changes are shown and not saved
-       --boxes NAME,...        open these toolboxes: workspace, time,
-                               external-llm, or one of a tool server. You
-                               agree in the terminal to whatever goes to others
+       --boxes NAME,...        open these toolboxes: workspace, time, or one of
+                               a tool server, such as external-llm. You agree
+                               in the terminal to whatever goes to others
        --offer NAME,...        let the model open these itself
        --prompt FILE           replace the system prompt by the text of a file
   yoke --install-desktop       add an icon among your apps, and to Open With

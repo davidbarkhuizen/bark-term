@@ -102,7 +102,6 @@ impl Toolboxes {
                 }
                 // Otherwise a slip in `workspace = "off"` would leave it open.
                 if let Some(meant) = Toolbox::meant(&name) {
-                    let meant = meant.name();
                     return Err(format!("there is no toolbox \"{name}\": write {meant}"));
                 }
                 let state = state.as_str().and_then(State::parse);

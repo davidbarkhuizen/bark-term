@@ -3,15 +3,15 @@
 mod classifier;
 mod contexts;
 mod edits;
-mod external;
 mod files;
 mod moving;
+mod outside;
 mod recovery;
 mod servers;
 mod yolo;
 
 use serde_json::{Value, json};
-use yoke_test::{Query, query_proxy};
+use yoke_test::servers::{Fake, Put, external};
 
 use super::*;
 use crate::app::dialog::Update;
@@ -61,13 +61,12 @@ fn in_workspace((mut run, asked): (Run, Receiver<Asked>)) -> (Run, Receiver<Aske
 }
 
 /// The same, with the box for the external model open, and what it is asked.
-fn with_box(more: &str) -> (Run, Receiver<Asked>, Receiver<Query>) {
-    let (address, put) = query_proxy();
+fn with_box(more: &str) -> (Run, Receiver<Asked>, Fake) {
     let (run, asked) = in_workspace(dialog_set(&format!(
-        "{more}\n[toolboxes]\ntime = 'off'\nexternal-llm = 'open'\n\
-         [external-llm]\naddress = '{address}'"
+        "{more}\n[toolboxes]\ntime = 'off'\nexternal-llm = 'open'"
     )));
-    (run, asked, put)
+    let fake = Fake::new(&run.path("tool-servers"), external());
+    (run, asked, fake)
 }
 
 impl Run {
@@ -159,6 +158,12 @@ impl Run {
     #[track_caller]
     fn next(&mut self, asked: &Receiver<Asked>) -> Asked {
         self.wait("request", |_| asked.try_recv().ok())
+    }
+
+    /// The next call to a server, while the editor goes on.
+    #[track_caller]
+    fn put(&mut self, fake: &Fake) -> Put {
+        self.wait("call", |_| fake.calls.try_recv().ok())
     }
 
     fn quiet(&mut self) {
@@ -661,7 +666,7 @@ fn a_model_opens_a_toolbox_without_a_workspace() {
     let lines = run.kept();
     assert_eq!(
         lines[1]["boxes"],
-        json!({ "workspace": "off", "time": "offer", "external-llm": "off" })
+        json!({ "workspace": "off", "time": "offer" })
     );
     let asked_last = lines.iter().rfind(|line| line["from"] == "user").unwrap();
     assert_eq!(asked_last["boxes"]["time"], "open");

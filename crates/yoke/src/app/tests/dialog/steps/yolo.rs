@@ -19,18 +19,17 @@ impl Run {
 
 #[test]
 fn nothing_is_asked_in_yolo_mode() {
-    let (address, put) = query_proxy();
-    let (mut run, asked) = in_workspace(dialog_set(&format!(
-        "tools = 'off'\nedits = 'off'\n[toolboxes]\ntime = 'off'\nexternal-llm = 'off'\n\
-         [external-llm]\naddress = '{address}'"
-    )));
+    let (mut run, asked) = in_workspace(dialog_set(
+        "tools = 'off'\nedits = 'off'\n[toolboxes]\ntime = 'off'\nexternal-llm = 'offer'",
+    ));
+    let fake = Fake::new(&run.path("tool-servers"), external());
     assert!(!run.screen().iter().any(|row| row.contains("YOLO")));
     run.yolo();
     assert!(run.app.notice.contains("nothing is asked"));
     run.header("(tools: on, edits)");
     assert!(run.screen().iter().any(|row| row.starts_with(" YOLO ")));
 
-    // What is off in the settings can be used too.
+    // What is off in the settings can be used too, but no server.
     run.send("fix");
     let first = run.next(&asked);
     let names = names(&first);
@@ -42,10 +41,10 @@ fn nothing_is_asked_in_yolo_mode() {
         ("query_external_llm", &question),
         ("edit_file", &edit("a.txt", "text", "words")),
     ]);
-    run.header("asking brave.ai");
-    let put = put.recv_timeout(WAIT).unwrap();
-    assert_eq!(put.query, "which?");
-    put.answer("7");
+    run.header("using query_external_llm");
+    let put = run.put(&fake);
+    assert_eq!(put.body["arguments"]["question"], "which?");
+    put.text("7");
     let second = run.next(&asked);
     let results = second.results();
     assert_eq!((&*results[1], &*results[3]), ("1: text\n", SAVED));
@@ -72,7 +71,7 @@ fn nothing_is_asked_in_yolo_mode() {
 
 #[test]
 fn yolo_mode_answers_what_waits_and_what_comes_after_it_is_asked_again() {
-    let (mut run, asked, put) = with_box("tools = 'ask'\nedits = 'ask'");
+    let (mut run, asked, fake) = with_box("tools = 'ask'\nedits = 'ask'");
     run.send("fix");
     run.next(&asked).call(&[READ]);
     run.asks_to_send();
@@ -85,11 +84,11 @@ fn yolo_mode_answers_what_waits_and_what_comes_after_it_is_asked_again() {
     second.call(&[("query_external_llm", r#"{"question":"which?"}"#)]);
     run.waits_for_answer();
     run.quiet();
-    assert!(put.try_recv().is_err());
+    assert!(fake.calls.try_recv().is_err());
     // Also if the user has closed the question to look first.
     run.press("esc");
     run.yolo();
-    put.recv_timeout(WAIT).unwrap().answer("7");
+    run.put(&fake).text("7");
     let third = run.next(&asked);
 
     run.yolo();

@@ -1,7 +1,7 @@
 //! Tools of tool servers in a dialog.
 
 use super::*;
-use yoke_test::servers::{Fake, Put, web};
+use yoke_test::servers::web;
 
 const URL: &str = r#"{"url":"https://a.example/us"}"#;
 const FETCH: (&str, &str) = ("fetch_url", URL);
@@ -22,12 +22,6 @@ impl Run {
     #[track_caller]
     fn asks_to_fetch(&mut self) {
         self.asks("Let fetch_url send this to any site? url: https://a.example/us");
-    }
-
-    /// The next call, while the editor goes on.
-    #[track_caller]
-    fn put(&mut self, fake: &Fake) -> Put {
-        self.wait("call", |_| fake.calls.try_recv().ok())
     }
 }
 
@@ -204,7 +198,7 @@ fn yolo_mode_does_not_turn_on_a_server() {
         run.send("who?");
         let first = run.next(&asked);
         assert_eq!(first.body.contains("fetch_url"), there);
-        assert!(first.body.contains("external-llm"));
+        assert!(first.body.contains("The current date and time"));
         assert!(!first.body.contains("For web"));
         first.call(&[FETCH]);
         if there {
