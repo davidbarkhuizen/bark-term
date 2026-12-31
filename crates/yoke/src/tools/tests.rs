@@ -1,5 +1,3 @@
-pub(crate) mod http;
-
 use super::*;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -14,16 +12,11 @@ impl Place {
     fn new(files: &[(&str, &[u8])]) -> Self {
         let folder = tempfile::tempdir().unwrap();
         fs::create_dir_all(folder.path().join("workspace/.git")).unwrap();
-        let place = Self {
+        yoke_test::fill(&folder.path().join("workspace"), files);
+        Self {
             folder,
             open: Vec::new(),
-        };
-        for (name, text) in files {
-            let path = place.path(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
         }
-        place
     }
 
     fn path(&self, name: &str) -> PathBuf {

@@ -19,7 +19,7 @@ impl Run {
 
 #[test]
 fn nothing_is_asked_in_yolo_mode() {
-    let (address, put) = fake();
+    let (address, put) = query_proxy();
     let (mut run, asked) = in_workspace(dialog_set(&format!(
         "tools = 'off'\nedits = 'off'\n[toolboxes]\ntime = 'off'\nexternal-llm = 'off'\n\
          [external-llm]\naddress = '{address}'"

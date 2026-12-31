@@ -16,3 +16,6 @@ ignore = "0.4.35"
 rustix = { workspace = true, features = ["fs", "process"] }
 tempfile.workspace = true
 trash = "5"
+
+[dev-dependencies]
+yoke-test = { path = "../yoke-test" }

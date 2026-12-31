@@ -7,13 +7,7 @@ struct Workspace(tempfile::TempDir);
 
 impl Workspace {
     fn new(files: &[(&str, &[u8])]) -> Self {
-        let folder = tempfile::tempdir().unwrap();
-        for (name, text) in files {
-            let path = folder.path().join(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
-        }
-        Self(folder)
+        Self(yoke_test::folder(files))
     }
 
     fn path(&self, name: &str) -> PathBuf {

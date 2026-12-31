@@ -1,12 +1,13 @@
 //! Every case runs against a server inside the test, which plays back a script.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use yoke_test::Request as Asked;
 
 use crate::ask::{Limits, ask_within};
 use crate::{Again, Call, Details, Failure, Stop, Tool, details, models};
@@ -26,8 +27,8 @@ use Step::{Hang, Pause, Send};
 
 struct Fake {
     address: String,
-    /// The heading and body of each question.
-    asked: Receiver<(String, String)>,
+    /// Each question.
+    asked: Receiver<Asked>,
     /// A question's connection was closed by the other side.
     closed: Receiver<()>,
 }
@@ -45,15 +46,15 @@ fn fake(script: Vec<Step>, running: Option<Value>) -> Fake {
             let (ask, close) = (ask.clone(), close.clone());
             thread::spawn(move || {
                 let mut stream = stream.unwrap();
-                let (heading, body) = question(&stream);
-                if heading.starts_with("GET /api/ps") {
+                let question = Asked::read(&stream);
+                if question.line().starts_with("GET /api/ps") {
                     match running {
                         Some(value) => stream.write_all(&whole(200, &value.to_string())).unwrap(),
                         None => hang(&mut stream),
                     }
                     return;
                 }
-                let _ = ask.send((heading, body));
+                let _ = ask.send(question);
                 for step in script {
                     match step {
                         Send(bytes) => {
@@ -82,26 +83,8 @@ fn hang(stream: &mut TcpStream) {
     while stream.read(&mut [0; 64]).is_ok_and(|read| read > 0) {}
 }
 
-fn question(stream: &TcpStream) -> (String, String) {
-    let mut reader = BufReader::new(stream);
-    let mut heading = String::new();
-    while !heading.ends_with("\r\n\r\n") {
-        if reader.read_line(&mut heading).unwrap() == 0 {
-            break;
-        }
-    }
-    let lower = heading.to_ascii_lowercase();
-    let length = lower
-        .lines()
-        .find_map(|l| l.strip_prefix("content-length: "));
-    let mut body = vec![0; length.map_or(0, |l| l.parse().unwrap())];
-    reader.read_exact(&mut body).unwrap();
-    (heading, String::from_utf8(body).unwrap())
-}
-
 fn whole(status: u16, body: &str) -> Vec<u8> {
-    let length = body.len();
-    format!("HTTP/1.1 {status} X\r\nContent-Length: {length}\r\n\r\n{body}").into_bytes()
+    yoke_test::answer(&format!("{status} X"), body)
 }
 
 /// The start of a reply whose end is that of the connection.
@@ -271,8 +254,9 @@ fn sent(kind: Kind, change: impl FnOnce(&mut Request)) -> (String, Value) {
     let mut request = request(kind, &server.address);
     change(&mut request);
     let (_stop, _events) = ask(PATIENT, request);
-    let (heading, body) = server.asked.recv_timeout(Duration::from_secs(10)).unwrap();
-    (heading, serde_json::from_str(&body).unwrap())
+    let asked = server.asked.recv_timeout(Duration::from_secs(10)).unwrap();
+    let body = asked.json();
+    (asked.heading, body)
 }
 
 fn call(id: &str, name: &str, arguments: &str) -> Call {
@@ -812,7 +796,7 @@ fn servers_describe_their_models() {
                 "serving_context_length": 2000,
                 "models": [{ "name": "small:latest", "remote_host": remote }] }),
         );
-        assert_eq!(asked.1, r#"{"model":"small"}"#);
+        assert_eq!(asked.body, br#"{"model":"small"}"#);
         let expected = Details {
             remote: Some(!remote.is_empty()),
             context: Some(2000),

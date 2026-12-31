@@ -35,3 +35,4 @@ unicode-width.workspace = true
 rustix = { workspace = true, features = ["process", "pty", "termios"] }
 tempfile.workspace = true
 vt100 = "0.18.1"
+yoke-test = { path = "../yoke-test" }

@@ -9,7 +9,7 @@ use std::net::{TcpListener, TcpStream};
 use std::thread;
 
 use super::*;
-use crate::tools::tests::http::{Request, closed};
+use yoke_test::{Request, closed};
 
 /// One question to the server.
 struct Asked {
@@ -88,7 +88,7 @@ fn dialog_set(more: &str) -> (Run, Receiver<Asked>) {
 /// The first question loads a model, and only then has `late` a size.
 fn serve(mut stream: TcpStream, asked: &Sender<Asked>, loaded: &mut bool) {
     let request = Request::read(&stream);
-    let first = &request.line;
+    let first = request.line();
     write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
     if first.starts_with("GET /api/tags") {
         let models = r#"{"models":[{"name":"small:latest"},{"name":"big","remote_model":"b"}]}"#;

@@ -345,4 +345,4 @@ fn outcome(call: &Call, answer: Result<String, Trouble>) -> Outcome {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

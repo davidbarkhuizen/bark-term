@@ -5,9 +5,9 @@ use std::time::Instant;
 
 use super::*;
 use crate::tools::external::Proxy;
-use crate::tools::tests::http::{Request, WAIT, closed, respond};
 use crate::tools::tests::{self, names};
 use crate::tools::{Allowed, State, Toolbox, run, send};
+use yoke_test::{Request, WAIT, closed, respond};
 
 const SECRET: &str = "0123456789abcdef0123456789abcdef";
 
@@ -55,12 +55,12 @@ impl Fake {
                 let request = Request::read(&stream);
                 let secret = format!("Bearer {SECRET}");
                 assert_eq!(request.header("authorization"), Some(&*secret));
-                if request.line == "GET /v1/info HTTP/1.1" {
+                if request.line() == "GET /v1/info HTTP/1.1" {
                     let info = known.lock().unwrap().to_string();
                     let _ = respond(&mut stream, "200 OK", &info);
                     continue;
                 }
-                let tool = request.line.strip_prefix("POST /v1/tools/").unwrap();
+                let tool = request.line().strip_prefix("POST /v1/tools/").unwrap();
                 let tool = tool.strip_suffix(" HTTP/1.1").unwrap().to_owned();
                 let body = request.json();
                 if send.send(Put { tool, body, stream }).is_err() {
