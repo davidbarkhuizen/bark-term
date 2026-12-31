@@ -131,4 +131,4 @@ This costs one system call for each watched folder when the tab changes, on the 
 
 ## After this plan
 
-The next idea was a vertical scroll bar on the right of the active tab. It has been built since (EDIT-21 in [the specification](../spec-v0.1.md)).
+The next idea was a vertical scroll bar on the right of the active tab. It has been built since (EDIT-21 in [the specification](../spec.md)).

@@ -2,10 +2,11 @@
 
 Specifications, results and plans of finished work. They say why something was built as it is, and how it was at that time, with paths and lines of the code from then. They are no longer kept up to date.
 
-**What holds today** is in [the specification](../spec-v0.1.md), which has every requirement, and in [the checks](../checks.md).
+**What holds today** is in [the specification](../spec.md), which has every requirement, in [the architecture](../architecture.md), and in [the checks](../checks.md).
 
 | Document | About | Requirements | Built |
 |---|---|---|---|
+| [plan-v0.1.md](plan-v0.1.md) | The brief, milestones, risks and decisions for v0.1 | | 30 December 2026 |
 | [m0-results.md](m0-results.md) | The first prototype: speed, toolkit, keys | Targets of section 5 | 27 December 2026 |
 | [spec-project-pane.md](spec-project-pane.md) | Menu of the project pane, and moving files | TREE | 28 December 2026 |
 | [spec-editor-menu.md](spec-editor-menu.md) | Menu in the text | EDIT-19, EDIT-20 | 29 December 2026 |

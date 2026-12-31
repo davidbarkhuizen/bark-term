@@ -1,6 +1,6 @@
 # Checks
 
-How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md), in [that of line ends and copying](archive/spec-clipboard.md), in [that of toolboxes](archive/spec-llm-toolboxes.md), in [that of the first boxes](archive/spec-llm-first-boxes.md) in [that of the system prompt](archive/spec-llm-system-prompt.md), in [that of workspaces](archive/spec-workspace.md), in [that of approval](archive/spec-llm-approval.md), in [that of the classifier](archive/spec-llm-classifier.md) and in [that of new files](archive/spec-llm-create-file.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
+How each requirement in [the specification](spec.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
 
 ## Requirements
 

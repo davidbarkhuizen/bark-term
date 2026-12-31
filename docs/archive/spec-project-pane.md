@@ -1,6 +1,6 @@
 # Project pane: context menu and moving files
 
-Agreed on 28 December 2026, for release 0.1, and built. The requirements are in section 4.5 of [the v0.1 specification](../spec-v0.1.md); this document has the details and the reasons. The edge of the pane, which can be moved, has [a specification of its own](spec-project-pane-edge.md).
+Agreed on 28 December 2026, for release 0.1, and built. The requirements are in [the specification](../spec.md#workspace); this document has the details and the reasons. The edge of the pane, which can be moved, has [a specification of its own](spec-project-pane-edge.md).
 
 ## 1. Summary
 
