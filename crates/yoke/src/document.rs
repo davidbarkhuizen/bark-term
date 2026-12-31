@@ -123,7 +123,8 @@ impl Document {
 
     /// Whether opening a file may take this document's place.
     pub fn is_unused(&self) -> bool {
-        self.path.is_none() && self.dialog.is_none() && self.buffer.version() == 0
+        let empty = self.buffer.rope().len_chars() == 0;
+        self.path.is_none() && self.dialog.is_none() && self.buffer.version() == 0 && empty
     }
 
     /// Safe to show. May be the same as another document's.

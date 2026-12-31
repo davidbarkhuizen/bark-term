@@ -1,6 +1,8 @@
 //! Markdown as a tree of blocks, with labels in place of what a terminal
 //! cannot show.
 
+mod apart;
+
 use std::iter::Peekable;
 use std::ops::Range;
 
@@ -13,9 +15,16 @@ use pulldown_cmark::{
 /// the stack.
 const DEEPEST: usize = 32;
 
+/// What GitHub and most other programs know.
+const COMMON: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS);
+
 const DIAGRAMS: [&str; 7] = [
     "mermaid", "plantuml", "puml", "dot", "graphviz", "d2", "ditaa",
 ];
+
+pub use apart::{apart, quoted};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Page {
@@ -96,9 +105,7 @@ pub fn parse_lines(source: &str) -> Page {
 }
 
 fn parse_as(source: &str, keep_lines: bool) -> Page {
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
+    let options = COMMON
         | Options::ENABLE_MATH
         // Recognised so that they get a label.
         | Options::ENABLE_FOOTNOTES

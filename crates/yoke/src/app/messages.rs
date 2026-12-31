@@ -2,13 +2,14 @@
 //! laid out, not a text that can be edited.
 
 use yoke_core::Motion;
+use yoke_tui::Place;
 use yoke_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-use yoke_tui::{Place, copyable};
 
 use super::dialog::ONLY_IN_DIALOG;
 use super::preview::Page;
 use super::{App, Focus};
 use crate::command::{self, Command, Movement};
+use crate::export::{Export, Version, zone};
 
 /// Where the user is in a page.
 #[derive(Clone, Copy, Debug, Default)]
@@ -225,6 +226,7 @@ impl App {
         let items = [
             ("Copy", Command::Copy, page.selection().is_some()),
             ("Copy All", Command::CopyDialog, !dialog.is_empty()),
+            ("Export", Command::ExportDialog, !dialog.is_empty()),
         ];
         self.show_commands((x, y), &items);
     }
@@ -238,8 +240,7 @@ impl App {
             self.notice = "there is nothing in this dialog yet".into();
             return;
         }
-        // Replies come from outside.
-        let text = copyable(&dialog.text());
+        let text = Export::of(dialog.exchanges(), Version::Summary, &zone()).markdown();
         self.copy(vec![text]);
     }
 }

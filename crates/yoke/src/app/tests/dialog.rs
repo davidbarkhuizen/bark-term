@@ -1,5 +1,6 @@
 //! Dialogs with a server inside the test.
 
+mod export;
 mod messages;
 mod steps;
 

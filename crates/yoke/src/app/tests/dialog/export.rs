@@ -1,0 +1,129 @@
+//! Exporting a dialog.
+
+use super::*;
+use crate::export::{Export, Version, zone};
+
+impl Run {
+    /// Chooses a form that begins with this.
+    fn export(&mut self, form: &str) {
+        self.app.run_command(Command::ExportDialog);
+        assert!(matches!(self.app.prompt, Some(Prompt::List(_))));
+        self.typed(form);
+        self.press("enter");
+    }
+
+    fn exported(&self, version: Version) -> Export {
+        let dialog = self.app.documents[0].dialog.as_ref().unwrap();
+        Export::of(dialog.exchanges(), version, &zone())
+    }
+
+    /// The path in the prompt.
+    fn suggested(&self) -> String {
+        match &self.app.prompt {
+            Some(Prompt::SaveAs(_, path)) => path.field.text(),
+            _ => panic!("no prompt for a path"),
+        }
+    }
+}
+
+#[test]
+fn markdown_opens_in_a_tab_and_is_saved_from_there() {
+    let (mut run, asked) = dialog();
+    run.app.open(run.place.clone(), false);
+    run.until("workspace", |app| app.tree.is_some());
+    run.app.toggle_tree();
+    run.app.focus = Focus::Editor;
+    run.exchange(&asked, "Why, then?", "because");
+    let summary = run.exported(Version::Summary);
+    run.app.run_command(Command::ExportDialog);
+    run.press("enter");
+    assert_eq!(run.text(), summary.markdown());
+    let name = summary.name("md");
+    assert!(name.ends_with("-why-then.md"));
+    assert_eq!(run.suggested(), shown(&run.path(&name)));
+    run.press("enter");
+    run.until("save", |app| app.notice.starts_with("saved"));
+    assert_eq!(run.file(&name), summary.markdown());
+    assert!(!run.app.document().modified());
+
+    // Leaving the prompt leaves the text.
+    run.app.show(0);
+    run.export("markdown, d");
+    let detail = run.exported(Version::Detail);
+    assert!(run.suggested().ends_with("-why-then-detail.md"));
+    run.press("esc");
+    assert_eq!(run.text(), detail.markdown());
+    assert!(run.app.document().modified() && !run.path(&detail.name("md")).exists());
+
+    let kept = run.copies();
+    run.app.tick(Instant::now() + Duration::from_secs(60));
+    run.app.finish_keeping();
+    assert!(run.copies() > kept, "it has a recovery copy");
+    run.press("ctrl+w");
+    assert!(run.question().contains("unsaved changes"));
+    run.press("esc");
+
+    // What is there is not overwritten, whether it is open or not.
+    run.app.show(0);
+    run.export("markdown, s");
+    run.press("enter");
+    run.until("refusal", |app| app.notice.contains("already open"));
+    fs::write(run.path(&detail.name("md")), "mine").unwrap();
+    run.app.show(0);
+    run.export("markdown, d");
+    run.press("enter");
+    run.until("question", asks);
+    assert!(run.question().contains("already exists"));
+    assert_eq!(run.file(&detail.name("md")), "mine");
+    run.answer("o");
+    run.until("save", |app| app.notice.starts_with("saved"));
+    assert_eq!(run.file(&detail.name("md")), detail.markdown());
+}
+
+#[test]
+fn only_a_whole_dialog_is_exported() {
+    let (mut run, asked) = dialog();
+    run.app.run_command(Command::ExportDialog);
+    assert!(run.app.notice.contains("nothing in this dialog"));
+    run.typed("ask");
+    run.press("enter");
+    let mut reply = next(&asked);
+    reply.reply("par");
+    run.shows("par");
+    run.app.run_command(Command::ExportDialog);
+    assert!(run.app.prompt.is_none() && run.app.notice.contains("still arriving"));
+    // A copy is quickly made again.
+    run.app.run_command(Command::CopyDialog);
+    let copied = run.app.clipboard.paste(None).concat();
+    assert!(copied.ends_with("par\n\n*[still arriving]*\n"), "{copied}");
+    reply.end();
+    run.header("7 tokens");
+    run.app.run_command(Command::ExportDialog);
+    run.press("esc");
+    assert_eq!(run.app.documents.len(), 1);
+    run.press("ctrl+n");
+    run.app.run_command(Command::ExportDialog);
+    assert_eq!(run.app.notice, "only in an LLM dialog");
+}
+
+#[test]
+fn folding_changes_neither_a_copy_nor_an_export() {
+    let (mut run, asked) = dialog();
+    run.typed("ask");
+    run.press("enter");
+    let mut reply = next(&asked);
+    reply.send(r#"{"message":{"thinking":"hm"}}"#);
+    reply.reply("so");
+    reply.end();
+    run.header("7 tokens");
+    let copy = |run: &mut Run| {
+        run.app.run_command(Command::CopyDialog);
+        run.app.clipboard.paste(None).concat()
+    };
+    let folded = copy(&mut run);
+    assert_eq!(folded, run.exported(Version::Summary).markdown());
+    assert!(!folded.contains("hm"));
+    run.app.document().dialog.as_mut().unwrap().fold(0);
+    assert_eq!(copy(&mut run), folded);
+    assert!(run.exported(Version::Detail).markdown().contains("hm"));
+}
