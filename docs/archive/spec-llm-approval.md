@@ -38,7 +38,7 @@ APPR-3 changes TOOL-3, TOOL-12, TOOL-41, TOOL-46 and TOOL-53, which say that the
 | Send a question to a third party | Always asks |
 | Change files | Always asks, if `edits` allows changes at all |
 | [Create and replace files](spec-llm-create-file.md) | As for changing |
-| Run programs, [if that is built](spec-llm-assembler-tools.md) | Not part of this. Whether yolo mode covers it is decided then, and until then it does not |
+| Run programs, [if that is built](../spec-llm-assembler-tools.md) | Not part of this. Whether yolo mode covers it is decided then, and until then it does not |
 
 What has nothing of the user's in it, such as the time, is not decided, as today.
 

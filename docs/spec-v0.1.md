@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built, [checked](checks.md), and released on 30 December 2026. 0.1.1 has small fixes. 0.1.2 has scroll bars for the preview and dialogs, and a movable edge for the preview. 0.1.3 has one for the workspace pane. 0.1.4 drops the keys that moved these edges. 0.1.5 can copy to browsers on GNOME, and dialogs keep their place. 0.1.6 has [toolboxes](spec-llm-toolboxes.md) and a [system prompt](spec-llm-system-prompt.md) for dialogs. 0.1.7 lets a model [query another one](spec-llm-first-boxes.md#5-external-llm). 0.1.8 shows its version in the top left. 0.1.9 tells a model its name. 0.2.0 has [yolo mode](spec-llm-approval.md#4-yolo-mode), and calls the open folder a [workspace](spec-workspace.md). 0.2.1 lets a model [create and replace files](spec-llm-create-file.md) |
+| Status | Built, [checked](checks.md), and released on 30 December 2026. 0.1.1 has small fixes. 0.1.2 has scroll bars for the preview and dialogs, and a movable edge for the preview. 0.1.3 has one for the workspace pane. 0.1.4 drops the keys that moved these edges. 0.1.5 can copy to browsers on GNOME, and dialogs keep their place. 0.1.6 has [toolboxes](archive/spec-llm-toolboxes.md) and a [system prompt](archive/spec-llm-system-prompt.md) for dialogs. 0.1.7 lets a model [query another one](archive/spec-llm-first-boxes.md#5-external-llm). 0.1.8 shows its version in the top left. 0.1.9 tells a model its name. 0.2.0 has [yolo mode](archive/spec-llm-approval.md#4-yolo-mode), and calls the open folder a [workspace](archive/spec-workspace.md). 0.2.1 lets a model [create and replace files](archive/spec-llm-create-file.md) |
 | Date | 2026-12-27 |
 | Owner | David Barkhuizen |
 | Licence | MIT |
@@ -299,6 +299,11 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | LLM-15 | Text copied from a dialog has no control characters except line ends and tabs |
 | LLM-16 | A scroll bar on the right of the messages works like that of the preview (MD-7). At its end, the messages follow a reply as it arrives. A selection stays as it is |
 | LLM-17 | The messages keep their place when their width changes, and their end stays in sight if it was |
+| LLM-18 | Every dialog begins with a system prompt that says which model it is, and where |
+| LLM-19 | It does not change during a dialog, also when the dialog is opened again. Only the name of the model follows when the user changes that: the server has to read the dialog again then anyway |
+| LLM-20 | The user can add instructions, in general and for single workspaces. A workspace cannot add any by itself |
+| LLM-21 | The user can see exactly what is sent |
+| LLM-22 | It is the same for every server, except for that name |
 
 **Tools** let the model read the workspace, and propose changes to it.
 
@@ -306,7 +311,7 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 |---|---|
 | TOOL-1 | A model can list, read and search the files of the open workspace, through tools that change nothing, unless TOOL-11 allows it |
 | TOOL-2 | Tools are off, ask or on, for each dialog. New dialogs start with what `llm.toml` says, which is off unless the user changes it |
-| TOOL-3 | With `ask`, nothing that a tool found is sent before the user agrees, unless [yolo mode](spec-llm-approval.md#4-yolo-mode) is on |
+| TOOL-3 | With `ask`, nothing that a tool found is sent before the user agrees, unless [yolo mode](archive/spec-llm-approval.md#4-yolo-mode) is on |
 | TOOL-4 | Tools reach only files in the workspace folder that Git does not ignore, and never yoke's own settings or dialogs |
 | TOOL-5 | The dialog shows each call, what it was for, how much it returned and, unfolded, exactly what was sent |
 | TOOL-6 | `Esc` stops at once, also while a tool runs. The editor stays usable meanwhile |
@@ -314,15 +319,66 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | TOOL-8 | A question ends by itself after a fixed number of steps, and before the context overflows |
 | TOOL-9 | Tools work the same with Ollama and DeepSeek, and a dialog can still change server or model |
 | TOOL-10 | Calls and results are kept in the dialog's file, and a dialog that is opened again goes on with them |
-| TOOL-11 | A model can propose to replace a piece of a file in the workspace, if the user has allowed changes in that dialog. They are not allowed unless `llm.toml` says so. The same holds for [creating files and replacing all of one](spec-llm-create-file.md), which has TOOL-45 to TOOL-56 |
+| TOOL-11 | A model can propose to replace a piece of a file in the workspace, if the user has allowed changes in that dialog. They are not allowed unless `llm.toml` says so. The same holds for [creating files and replacing all of one](archive/spec-llm-create-file.md), which has TOOL-45 to TOOL-56 |
 | TOOL-12 | Nothing changes before the user agrees, whatever the setting for tools is, unless yolo mode is on. All of the change is shown first |
-| TOOL-13 | A change is made in a tab, as one undo step for each file, and [saved](spec-llm-create-file.md#2-requirements), unless the file has unsaved text of the user. The tab in front, the cursor and what is being typed stay as they are |
+| TOOL-13 | A change is made in a tab, as one undo step for each file, and [saved](archive/spec-llm-create-file.md#2-requirements), unless the file has unsaved text of the user. The tab in front, the cursor and what is being typed stay as they are |
 | TOOL-14 | A change is made only to the text that it was shown for. If that has changed, the change is worked out and shown again, or fails |
 | TOOL-15 | All changes of a step are made, or none |
 | TOOL-16 | What the tools for reading cannot reach cannot be changed, and neither can the rules that say what that is |
 | TOOL-17 | The model is told of every change that was made, also after its exchange was stopped or failed, while tools are on |
+| TOOL-29 | Every tool is in one toolbox. A model gets only the tools of open boxes |
+| TOOL-30 | Each box is `off`, `offer` or `open`, in general and for single workspaces. Unless the user changes it, `workspace` is open, `time` is on offer, and all that need another program are off |
+| TOOL-31 | The boxes of a dialog are those of the settings when it began. Choosing them for a single dialog is left out until somebody misses it |
+| TOOL-32 | A model sees the name and purpose of each box on offer, and can open one by a call. It never learns of a box that is off |
+| TOOL-33 | A box can be open from the first question on, so that a server never has to read a dialog again because of it |
+| TOOL-34 | An open box stays open until the dialog ends, also after a question that was stopped or failed, and when the dialog is opened again |
+| TOOL-35 | The header names the open boxes besides `workspace`, and the messages show when a model opened one |
+| TOOL-36 | Opening a box gives no permission. Tools ask the user as they would without boxes |
+| TOOL-37 | The tools for the workspace are the box `workspace`. With it open and nothing on offer, a model gets the same as before there were boxes |
+| TOOL-38 | A dialog can have tools without a workspace: `workspace` is then left out, and the other boxes work |
+| TOOL-39 | The tools for time use the clock and time zone of the computer that yoke runs on, and those for the current time always say the zone |
+| TOOL-40 | A result that has nothing of the user's in it does not cause the question whether to send it |
+| TOOL-41 | A question for an external model is shown whole, and sent only after the user has agreed. What is sent is exactly what was shown. This holds for every question, whatever the setting for tools is, unless [yolo mode](archive/spec-llm-approval.md#4-yolo-mode) is on |
+| TOOL-42 | The dialog shows that a box in it can send to a third party, and to whom |
+| TOOL-43 | An answer from an external model is treated as text from a stranger |
+| TOOL-44 | If the proxy does not run or fails, the model and the user are told why, and the dialog goes on |
+| TOOL-45 | A model can propose a new text file in the workspace, if the user has allowed changes in that dialog |
+| TOOL-46 | Nothing is created before the user agrees, whatever the setting for tools is, unless yolo mode is on. The path and all of the text are shown first |
+| TOOL-47 | Once the user agrees, the file is written to disk with the folders that it needs, and its tab comes to the front, unless yolo mode is on |
+| TOOL-48 | `create_file` never replaces anything that exists, neither on disk nor in a tab |
+| TOOL-49 | A file that the tools could not read if it existed cannot be created, above all one that Git ignores. Neither can one that says what they may read |
+| TOOL-50 | The tools see a file that is only in a tab as they would if it were saved |
+| TOOL-51 | Saving a new file in the workspace creates the folders that it needs |
+| TOOL-52 | A model can propose to replace the whole text of a file that exists, if the user has allowed changes in that dialog and `edit_file` could change that file |
+| TOOL-53 | Nothing is replaced before the user agrees, whatever the setting for tools is, unless yolo mode is on. The difference between the old and the new text is shown first |
+| TOOL-54 | Only a file that the model has read in full in that dialog can be replaced, and only if its text is still the same |
+| TOOL-55 | Once the user agrees, the text is replaced in the tab as one undo step, and saved |
+| TOOL-56 | Once the user agrees, a change from `edit_file` is saved too. Only a file with unsaved text of the user is changed and not saved |
 
-The details and reasons are in the specifications of [dialogs](archive/spec-llm-dialog.md), [tools](archive/spec-llm-tools.md) and [changes](archive/spec-llm-edits.md).
+TOOL-18 to TOOL-28 are proposed in [the specification of tools for assembler](spec-llm-assembler-tools.md), and are not built.
+
+**Approval** decides what a model may do without a question.
+
+| ID | Requirement |
+|---|---|
+| APPR-1 | Every action of a model that can need approval is decided in one place. A new tool cannot get around it |
+| APPR-2 | The decision is to allow, to refuse, or to ask the user |
+| APPR-3 | Yolo mode is turned on and off with one command, for all dialogs. While it is on, no action of a model waits for the user |
+| APPR-4 | While yolo mode is on, every dialog says so, where it cannot be missed |
+| APPR-5 | Yolo mode takes away questions, not limits: what tools cannot reach today, they cannot reach then |
+| APPR-6 | Each action says in the dialog, and in its file, who allowed it |
+| APPR-7 | With yolo mode off and no classifier, everything is as before |
+
+**The workspace** is the folder that is open.
+
+| ID | Requirement |
+|---|---|
+| WORK-1 | yoke says *workspace* for the open folder: on the screen, in commands, in settings, to the model and in the documentation |
+| WORK-2 | Old names in the settings are not read any more, and get the error for an unknown name ([why](archive/spec-workspace.md#4-a-breaking-change)) |
+| WORK-3 | Dialogs from yoke 0.1 are refused with a message that says why, and are not listed. Their files stay where they are |
+| WORK-4 | Git's rules apply exactly as before: what Git ignores is not searched, not replaced in, and not reachable for a model |
+
+The details and reasons are in the specifications of [dialogs](archive/spec-llm-dialog.md), [the system prompt](archive/spec-llm-system-prompt.md), [tools](archive/spec-llm-tools.md), [toolboxes](archive/spec-llm-toolboxes.md), [the first boxes](archive/spec-llm-first-boxes.md), [changes](archive/spec-llm-edits.md), [new files](archive/spec-llm-create-file.md), [approval](archive/spec-llm-approval.md) and [the workspace](archive/spec-workspace.md).
 
 ## 5. Quality targets
 
