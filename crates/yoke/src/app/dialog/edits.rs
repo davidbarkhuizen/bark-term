@@ -417,7 +417,8 @@ impl App {
             // Nothing about the new text.
             let mut taken = Vec::new();
             for ((call, _), outcome) in self.edits(id).zip(&outcomes) {
-                let own = is_creating(call) && outcome.failed && outcome.result != not_made();
+                let own =
+                    is_creating(call) && outcome.failed && outcome.error() != Some(tools::NOT_MADE);
                 // One that could not be created anywhere has a reason of its own.
                 let there = own && outcome.why.is_none();
                 taken.push(own.then(|| (!there).then(|| outcome.clone())));
@@ -519,10 +520,6 @@ fn is_new(changes: &[Change]) -> bool {
 /// Whether all of an old text goes.
 fn replaces(changes: &[Change]) -> bool {
     changes.iter().any(|change| change.kind == Kind::Replace)
-}
-
-fn not_made() -> String {
-    format!("error: {}", tools::NOT_MADE)
 }
 
 /// Whether something waits for the user, who has to see all of it.

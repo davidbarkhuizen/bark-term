@@ -174,21 +174,20 @@ impl ServerTool {
     }
 
     fn outcome(&self, call: &Call, answer: Result<String, Trouble>) -> Outcome {
-        let mut outcome = Outcome::refused(call, "");
-        outcome.harmless = self.is_harmless();
+        let harmless = self.is_harmless();
         match answer {
-            Ok(result) => {
-                outcome.failed = false;
-                outcome.result = result;
-            }
-            Err((error, why)) => {
-                outcome.result += &error;
-                outcome.why = why;
+            Ok(result) => Outcome {
+                harmless,
+                ..Outcome::good(call, result)
+            },
+            Err((error, why)) => Outcome {
+                harmless,
+                why,
                 // It can say something about what is in the file.
-                outcome.tells = !self.is_harmless();
-            }
+                tells: !harmless,
+                ..Outcome::refused(call, &error)
+            },
         }
-        outcome
     }
 }
 

@@ -21,6 +21,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::approval::{By, Decision, Verdict};
 use crate::notes;
+use crate::words::count;
 use serde_json::{Map, Value, json};
 use yoke_core::{Query, Rope, explain, with_line_ends};
 use yoke_llm::{Call, Message, Tool, Usage};
@@ -69,6 +70,8 @@ const EMPTY: &str = "[the file is empty]\n";
 /// How a note begins about a line that is too long. It is also in the files of
 /// older dialogs.
 const CUT_OFF: &str = "[this line is cut off";
+/// How a result begins that is an error. It is also in the files of dialogs.
+const ERROR: &str = "error: ";
 
 pub const FULL: &str = "not sent: the context is nearly full. Answer with what you have";
 
@@ -307,7 +310,7 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    /// One that was kept in a file.
+    /// One that was kept in a file. The others are made from it.
     pub fn again(call: &Call, result: String, failed: bool, why: Option<String>) -> Self {
         Self {
             label: label(call),
@@ -323,10 +326,25 @@ impl Outcome {
         }
     }
 
+    /// What the model gets if a call works.
+    fn good(call: &Call, result: String) -> Self {
+        Self::again(call, result, false, None)
+    }
+
+    /// For a call that is not run, or whose result is not sent.
+    pub fn refused(call: &Call, why: &str) -> Self {
+        Self::again(call, format!("{ERROR}{why}"), true, None)
+    }
+
+    /// What went wrong, as the model gets it.
+    pub fn error(&self) -> Option<&str> {
+        let error = self.result.strip_prefix(ERROR);
+        error.filter(|_| self.failed)
+    }
+
     /// The model was told with it that it has to answer now.
     pub fn is_last(&self) -> bool {
-        let error = self.result.strip_prefix("error: ");
-        self.failed && matches!(error, Some(NO_MORE | FULL))
+        matches!(self.error(), Some(NO_MORE | FULL))
     }
 
     /// It has text from outside, which could imitate yoke.
@@ -340,22 +358,6 @@ impl Outcome {
             id: call.id.clone(),
             name: call.name.clone(),
             text: notes::below(&self.result, note),
-        }
-    }
-
-    /// For a call that is not run, or whose result is not sent.
-    pub fn refused(call: &Call, why: &str) -> Self {
-        Self {
-            label: label(call),
-            result: format!("error: {why}"),
-            failed: true,
-            why: None,
-            tells: false,
-            change: None,
-            asks: None,
-            harmless: is_harmless(call),
-            by: None,
-            verdict: None,
         }
     }
 
@@ -547,22 +549,13 @@ fn run_one(
 }
 
 fn outcome(call: &Call, found: Found) -> Outcome {
-    let failed = found.is_err();
-    let (result, why, tells) = match found {
-        Ok(result) => (result, None, false),
-        Err(Failure { error, why, tells }) => (format!("error: {error}"), why, tells),
-    };
-    Outcome {
-        label: label(call),
-        result,
-        failed,
-        why: why.map(str::to_owned),
-        tells,
-        change: None,
-        asks: None,
-        harmless: is_harmless(call),
-        by: None,
-        verdict: None,
+    match found {
+        Ok(result) => Outcome::good(call, result),
+        Err(Failure { error, why, tells }) => Outcome {
+            why: why.map(str::to_owned),
+            tells,
+            ..Outcome::refused(call, &error)
+        },
     }
 }
 
@@ -1080,27 +1073,17 @@ pub fn made(change: &Change, saved: bool) -> String {
 
 /// What the model gets if the change is made.
 fn changed(call: &Call, change: Result<Change, Failure>) -> Outcome {
-    let mut outcome = Outcome::refused(call, "");
-    match change {
-        Ok(change) => {
-            outcome.failed = false;
-            outcome.label += &if call.name == EDIT {
-                format!(", line {}", change.line)
-            } else {
-                match line_count(&change.text) {
-                    1 => ", 1 line".to_owned(),
-                    count => format!(", {count} lines"),
-                }
-            };
-            outcome.result = made(&change, true);
-            outcome.change = Some(change);
-        }
-        Err(Failure { error, why, tells }) => {
-            outcome.tells = tells;
-            outcome.result += &error;
-            outcome.why = why.map(str::to_owned);
-        }
-    }
+    let change = match change {
+        Ok(change) => change,
+        Err(failure) => return outcome(call, Err(failure)),
+    };
+    let mut outcome = Outcome::good(call, made(&change, true));
+    outcome.label += &if call.name == EDIT {
+        format!(", line {}", change.line)
+    } else {
+        format!(", {}", count(line_count(&change.text), "line", "lines"))
+    };
+    outcome.change = Some(change);
     outcome
 }
 

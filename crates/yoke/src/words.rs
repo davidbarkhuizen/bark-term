@@ -14,9 +14,7 @@ const NOTE: usize = 50;
 /// limit may have been another one then, so the steps themselves have to tell.
 pub fn stopped_after(exchange: &Exchange) -> Option<usize> {
     let (last, before) = exchange.steps.split_last()?;
-    let refused = |(_, outcome): &(Call, Outcome)| {
-        outcome.failed && outcome.result.strip_prefix("error: ") == Some(tools::NO_MORE)
-    };
+    let refused = |(_, outcome): &(Call, Outcome)| outcome.error() == Some(tools::NO_MORE);
     (!last.calls.is_empty() && last.calls.iter().all(refused)).then_some(before.len())
 }
 
@@ -45,7 +43,7 @@ pub fn row(call: &Call, outcome: &Outcome) -> String {
     if !outcome.failed {
         return format!("{label} ({})", size(outcome.result.len() as u64));
     }
-    let error = outcome.result.trim_start_matches("error: ");
+    let error = outcome.error().unwrap_or(&outcome.result);
     let why = outcome.why.as_deref().unwrap_or(error);
     format!("{label}: {}", printable(why))
 }
