@@ -1,6 +1,6 @@
 # Voice input
 
-Proposed on 31 December 2026. **Not built.** "Today" means the code at `09ae51e`.
+Proposed on 31 December 2026. **Not built, and not planned to be for now:** the owner wants the specification only at this point, as finished programs for dictation exist ([decisions](#decided-by-the-owner)). "Today" means the code at `09ae51e`.
 
 **[V]** was read in the code of yoke. **[S1]** and so on were read in a source, listed in [section 16](#16-sources), on 31 December 2026. **[A]** is assumed. Nothing was tried: no sound was recorded and no model was run, so everything about how well it works waits for [section 14](#14-trying-it-first).
 
@@ -33,7 +33,7 @@ Four points shape the design:
 | VOICE-2 | Holding Space starts voice input **only when the message box of a dialog is empty** (decided by the owner). It never does in a file |
 | VOICE-3 | Space is typed at once, always. Typing is never delayed, and no space is lost, unless a recording starts |
 | VOICE-4 | When a recording starts, the spaces that started it are taken out again |
-| VOICE-5 | Tapping Space and then holding it adds speech **at the end** of what is in the box (the purpose is decided by the owner, the form is proposed) |
+| VOICE-5 | Tapping Space and then holding it adds speech **at the end** of what is in the box (decided by the owner) |
 | VOICE-6 | A command in the palette starts and stops voice input, in message boxes and in files. It has no default key |
 | VOICE-7 | The microphone is never on unless the user has started it. While it is on, yoke shows it in every tab, in words and not only by colour |
 | VOICE-8 | `Esc` discards what is being recorded or transcribed |
@@ -160,7 +160,7 @@ After the first transcript the box is no longer empty, so holding Space only typ
 
 **Two taps cannot be made safe by their timing.** Who writes two spaces after a full stop taps Space twice, exactly as the gesture asks. At 15 words a sentence that would be about 66 times in 1,000 words. It becomes rare only with two more conditions: nothing typed for 700 ms before, and nothing for 300 ms after. Then a pause for thought at the end of a sentence is still enough to open the microphone.
 
-**Recommendation: tap, then hold.** It is the owner's double tap with the second one kept down. The meaning is the same as in an empty box: *the microphone is on while Space is down.*
+**Decided by the owner: tap, then hold.** It is the owner's double tap with the second one kept down. The meaning is the same as in an empty box: *the microphone is on while Space is down.*
 
 - **It is recognised** by two presses 80 to 350 ms apart with nothing between them, and then the rule of section 4 for the second. A single held Space never fits, as its second space comes after the long delay and the rest quickly. Two taps never fit, as nothing repeats.
 - **It works in an empty box as well.** The tap leaves a space, and a box with only a space is empty. So the user can always use the same gesture.
@@ -406,7 +406,7 @@ If row 1 fails, holding Space is not built, and the command is the way. If only 
 | 12 | Memory of the server | Recorded, and under 1.5 GB for the one suggested |
 | 13 | Whether the desktop shows that the microphone is in use | Recorded |
 
-If no engine passes rows 8 to 10, voice input is not built. If another passes better than Parakeet, only the README changes. **For comparison,** the same sentences with a finished program for dictation, such as Handy or Voxtype: see question 1.
+If no engine passes rows 8 to 10, voice input is not built. If another passes better than Parakeet, only the README changes. **For comparison,** the same sentences with a finished program for dictation, such as Handy or Voxtype. If that is good enough, nothing needs to be built.
 
 ## 15. Building it
 
@@ -445,6 +445,8 @@ None needs a microphone, a model or sound in CI.
 
 ### Order of work
 
+If the owner decides to build it:
+
 | PR | What | Done when |
 |---|---|---|
 | 1 | Times of events, the gestures, and the step in `--check` | Rows 1 to 7 are done, and their results are in [checks.md](checks.md) |
@@ -464,22 +466,22 @@ Later, if they are missed: key releases, and a list of words.
 | Local only | No audio and no transcript goes to a third party. The user's own network is fine |
 | Where holding Space works | Only in an empty message box |
 | What a double tap is for | Speech that is appended at the end of the text in the box |
+| How a double tap ends | By letting go: tap, then hold. Two quick taps would open the microphone for everybody who types two spaces after a full stop |
+| Whether to build it | Not now. Handy and Voxtype transcribe locally and type into any window, also over SSH, and are to be tried first. What speaks for building it later: on GNOME with Wayland they need extra tools or rights to type [S17], they cannot tell an empty box from a full one, and some can press `Enter` themselves |
 
 ### Open questions
 
-The text above assumes the recommendations.
+For when it is built. The text above assumes the recommendations.
 
 | | Question | Recommendation |
 |---|---|---|
-| 1 | Build this at all? Handy and Voxtype transcribe locally and type into any window, also over SSH | **Yes, if the trials pass.** On GNOME with Wayland these programs need extra tools or rights to type [S17], they cannot tell an empty box from a full one, and some can press `Enter` themselves. But try one first: it costs an hour |
-| 2 | Is holding Space the way to talk? | **Yes,** to be confirmed by rows 1 to 3. It rests on the repeats of the key, and needs about half a second before one can speak |
-| 3 | How does the double tap end? | **By letting go: tap, then hold.** Two quick taps would open the microphone for everybody who types two spaces after a full stop |
-| 4 | Does a box with only spaces or line ends count as empty? | **Yes,** as it looks empty and could not be sent |
-| 5 | Which server is suggested? | **NeMo-Speech.cpp with Parakeet,** unless the trial says otherwise. Ollama if having one server matters more than accuracy |
-| 6 | May the address be outside a private network, for example in a VPN with public-looking addresses? | **No, at first.** It is the only guard against a mistyped address |
-| 7 | Does the command work in files too? | **Yes.** It costs little, and comments and Markdown are text as well |
-| 8 | A default key for the command? | **No.** Space is the key, and the palette is the fallback |
-| 9 | Is 5 minutes the right limit? | **Yes.** Longer speech is hard to check before sending it |
+| 1 | Is holding Space the way to talk? | **Yes,** to be confirmed by rows 1 to 3. It rests on the repeats of the key, and needs about half a second before one can speak |
+| 2 | Does a box with only spaces or line ends count as empty? | **Yes,** as it looks empty and could not be sent |
+| 3 | Which server is suggested? | **NeMo-Speech.cpp with Parakeet,** unless the trial says otherwise. Ollama if having one server matters more than accuracy |
+| 4 | May the address be outside a private network, for example in a VPN with public-looking addresses? | **No, at first.** It is the only guard against a mistyped address |
+| 5 | Does the command work in files too? | **Yes.** It costs little, and comments and Markdown are text as well |
+| 6 | A default key for the command? | **No.** Space is the key, and the palette is the fallback |
+| 7 | Is 5 minutes the right limit? | **Yes.** Longer speech is hard to check before sending it |
 
 ## 16. Sources
 
