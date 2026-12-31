@@ -426,4 +426,6 @@ With web-tool-service 0.1.0 and SearXNG on the same machine, a debug build of yo
 | Each search and address | Was asked about first | Was asked about first |
 | No server | | Passed: the header says `web: no server`, and the dialog goes on |
 
-The service ran under systemd with the limits of its unit, by a transient unit. Not tried: the two units as they are installed, on a login; a server by SSH; and the email address with a real site.
+Then both services were installed by the README of web-tool-service, with Tesseract from its package, and the release of yoke was tried with them: a search and a page with DeepSeek, and a scan with the local model. All passed. The first search failed, as the connection was gone for a moment, and the error said so for each engine.
+
+Not tried: whether the services start at a real login, a server by SSH, and the email address with a real site.

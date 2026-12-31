@@ -40,11 +40,13 @@ scp ~/.cargo/bin/yoke HOST:.local/bin/
 
 To pass it on with its licences, `python3 tools/package.py` in a checkout makes an archive in `target/package`, for x86-64 only.
 
-Then run `yoke --version`. If the command is not found, add `~/.cargo/bin` (or `~/.local/bin` if you downloaded or copied it) to your `PATH`. To remove it, run `cargo uninstall yoke-interface`, or delete the file you downloaded or copied.
+Then run `yoke --version`. If the command is not found, add `~/.cargo/bin` (or `~/.local/bin` if you downloaded or copied it) to your `PATH`. To remove it, run `cargo uninstall yoke-interface`, or delete the file you downloaded or copied. After an update, a yoke that is open stays the old one until you start it again.
+
+To let a language model search the web and read PDF files, install [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service) as well, and [turn it on](#tool-servers).
 
 ## Use
 
-Status: every feature in the [specification](docs/spec.md) works, and so do [dialogs with language models](docs/archive/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026, and on the same day 0.1.1, with small fixes, 0.1.2, with scroll bars and a movable edge for the preview, 0.1.3, with a movable edge for the workspace tree, 0.1.4, without the keys that moved these edges, 0.1.5, which can copy to browsers on GNOME, 0.1.6, with toolboxes for language models, 0.1.7, in which they can query another model, 0.1.8, which shows its version in the top left, and 0.1.9, which tells a model its name. 0.2.0 followed on 31 December, with [yolo mode](#yolo-mode) and with workspaces in place of projects: see [what to change](#from-01-to-02). 0.2.1, from the same day, lets a model create and replace files, and saves what you agree to. 0.2.2, also from that day, has a place for [a classifier](#a-classifier-in-place-of-you) that approves in place of you, with a stand-in until there is a real one. 0.2.3, again from that day, [exports dialogs](#copying-and-dialogs-from-before) as Markdown and HTML. 0.2.4, from that day too, lets a model search the web and read pages and PDF files, by [tool servers](#toolboxes). [The checks](docs/checks.md) say what was tested, and how.
+Status: every feature in the [specification](docs/spec.md) works, and so do [dialogs with language models](docs/archive/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026, and on the same day 0.1.1, with small fixes, 0.1.2, with scroll bars and a movable edge for the preview, 0.1.3, with a movable edge for the workspace tree, 0.1.4, without the keys that moved these edges, 0.1.5, which can copy to browsers on GNOME, 0.1.6, with toolboxes for language models, 0.1.7, in which they can query another model, 0.1.8, which shows its version in the top left, and 0.1.9, which tells a model its name. 0.2.0 followed on 31 December, with [yolo mode](#yolo-mode) and with workspaces in place of projects: see [what to change](#from-01-to-02). 0.2.1, from the same day, lets a model create and replace files, and saves what you agree to. 0.2.2, also from that day, has a place for [a classifier](#a-classifier-in-place-of-you) that approves in place of you, with a stand-in until there is a real one. 0.2.3, again from that day, [exports dialogs](#copying-and-dialogs-from-before) as Markdown and HTML. 0.2.4, from that day too, lets a model search the web and read pages and PDF files, by [tool servers](#tool-servers). [The checks](docs/checks.md) say what was tested, and how.
 
 ```
 yoke                # start with an empty file
@@ -141,7 +143,7 @@ If you stop a reply after a change was made and ask again, a small model may pro
 
 **Turn Yolo Mode On or Off** in the palette lets models do everything without asking you, in every dialog, until you turn it off or close yoke. The top row of each dialog then begins with `YOLO`.
 
-- All tools, changes and toolboxes can be used, also those that your settings have `off`, except the boxes of [tool servers](#toolboxes). Your settings apply again when you turn it off.
+- All tools, changes and toolboxes can be used, also those that your settings have `off`, except the boxes of [tool servers](#tool-servers). Your settings apply again when you turn it off.
 - What tools find is sent, and so are questions to brave.ai, searches and addresses of pages. **What was sent cannot be taken back.**
 - Files are changed, created and replaced at once. New ones open behind the tab in front. A file with unsaved text of yours is changed or replaced in its tab, but not saved.
 - What tools cannot reach stays out of reach: files that Git ignores, files outside the workspace, `.git`, `.gitignore` and yoke's own files.
@@ -180,7 +182,9 @@ external-llm = "offer"
 address = "http://127.0.0.1:8081"   # this is the default
 ```
 
-**Tool servers have boxes too.** They are programs of their own, which you install and start. [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service) has two:
+### Tool servers
+
+Tool servers have toolboxes too. They are programs of their own, which you install and start, on the machine where yoke runs. [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service) has two boxes, and [its README](https://github.com/davidbarkhuizen/web-tool-service#install) says how to install, start and update it:
 
 | | |
 |---|---|
@@ -193,7 +197,7 @@ web = "offer"
 pdf = "offer"
 ```
 
-They are `off` until you write that, also in yolo mode. yoke finds a server that runs by itself. The top row says `web: no server` if there is none, or if the name is wrong.
+They are `off` until you write that in `llm.toml`, also in yolo mode. It counts for dialogs that begin afterwards. yoke finds a server that runs by itself, and needs no address.
 
 - **Each search and each address is shown whole, and sent only if you agree,** as for `external-llm`. In yolo mode nobody asks. What a model puts there can have something private in it, and so can the address of a page that seems harmless. Leave `web` off in workspaces with secrets
 - **What a page says is by a stranger.** It can be wrong, or mislead the model
@@ -201,6 +205,13 @@ They are `off` until you write that, also in yolo mode. yoke finds a server that
 - **Search engines and sites see your network address**
 
 **`email = "me@example.com"`,** at the top of the settings, is for sites that refuse programs without an address to write to. yoke gives it to every tool server that you use. web-tool-service passes it on only to Wikipedia and its sister sites and to the SEC, only by `https`. The model never sees it. It is not set unless you do.
+
+| If something is wrong | |
+|---|---|
+| `web: no server` in the top row | The server does not run, or the name of the box is wrong. Start the server and ask again, in the same dialog |
+| The model says that it has no such tool | The box was off when the dialog began: begin a new one. On `offer`, the model opens the box itself, and only then is it in the top row. If it does not, tell it to, or set `open` |
+| The bottom row names a problem, such as a program that is not installed | It comes from the server, whose README says what to do |
+| `no search engine answered` | See [the README of web-tool-service](https://github.com/davidbarkhuizen/web-tool-service#if-something-goes-wrong) |
 
 ### What the model is told
 
