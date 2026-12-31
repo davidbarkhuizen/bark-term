@@ -10,6 +10,7 @@ mod boxes;
 mod edit;
 pub mod external;
 mod known;
+mod local;
 pub mod servers;
 mod time;
 
@@ -21,6 +22,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::approval::{By, Decision, Verdict};
 use crate::notes;
+use crate::words::{self, count};
 use serde_json::{Map, Value, json};
 use yoke_core::{Query, Rope, explain, with_line_ends};
 use yoke_llm::{Call, Message, Tool, Usage};
@@ -29,7 +31,8 @@ use yoke_workspace::{
 };
 
 pub use self::boxes::{Allowed, Boxes, State, Toolbox, is_opening};
-pub use self::edit::{Change, Kind, Seen, together, visible};
+pub use self::edit::{Change, Kind, Seen, marked, together};
+use self::external::{Asking, Proxy};
 pub use self::known::Known;
 pub use self::servers::{Served, Servers};
 
@@ -43,6 +46,8 @@ pub const WARN: usize = 5;
 const EDIT: &str = "edit_file";
 const CREATE: &str = "create_file";
 const REPLACE: &str = "replace_file";
+const NO_WORKSPACE: &str = "there is no workspace open";
+const LIST: &str = "list_files";
 const READ: &str = "read_file";
 const SEARCH: &str = "search_files";
 
@@ -69,6 +74,8 @@ const EMPTY: &str = "[the file is empty]\n";
 /// How a note begins about a line that is too long. It is also in the files of
 /// older dialogs.
 const CUT_OFF: &str = "[this line is cut off";
+/// How a result begins that is an error. It is also in the files of dialogs.
+const ERROR: &str = "error: ";
 
 pub const FULL: &str = "not sent: the context is nearly full. Answer with what you have";
 
@@ -86,9 +93,10 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
     let number = |what: &str| json!({ "type": "integer", "description": what });
     let flag = |what: &str| json!({ "type": "boolean", "description": what });
     let folder = "Relative to the workspace folder. Default: the whole workspace";
+    let path = "Relative to the workspace folder, such as src/main.rs";
     let mut tools = vec![
         tool(
-            "list_files",
+            LIST,
             "List the files in the user's workspace, or in one of its folders and all folders \
              below it, each with its size, and marked if it is binary. If there are many, lists only what is directly in the folder. Files \
              that Git ignores are left out here and in the other tools, so they may exist.",
@@ -97,10 +105,12 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
         ),
         tool(
             READ,
-            "Read lines of a text file in the user's workspace, with line numbers. Returns at \
-             most 16000 characters, and says how to get the rest.",
+            &format!(
+                "Read lines of a text file in the user's workspace, with line numbers. Returns at \
+                 most {LONGEST} characters, and says how to get the rest."
+            ),
             json!({
-                "path": text("Relative to the workspace folder, such as src/main.rs"),
+                "path": text(path),
                 "first_line": number("Counting from 1. Default: 1"),
                 "line_count": number("Default: as many as fit"),
                 "first_character": number(
@@ -112,8 +122,10 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
         ),
         tool(
             SEARCH,
-            "Find lines in the files of the user's workspace. Returns at most 100 lines, each \
-             as path:line: text. Binary files, such as PDFs, are not searched.",
+            &format!(
+                "Find lines in the files of the user's workspace. Returns at most {LINES} lines, \
+                 each as path:line: text. Binary files, such as PDFs, are not searched."
+            ),
             json!({
                 "pattern": text(
                     "What to find, within one line. Taken literally, also | and *, unless regex \
@@ -136,7 +148,7 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
              sees the change and may refuse it. Read the file first. For several changes, call \
              this several times.",
             json!({
-                "path": text("Relative to the workspace folder, such as src/main.rs"),
+                "path": text(path),
                 "old_text": text(
                     "The text to replace, copied exactly from the file with its indentation, but \
                      without the line numbers. It must be in the file exactly once: add lines \
@@ -148,22 +160,26 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
         ));
         tools.push(tool(
             CREATE,
-            "Create a text file in the user's workspace. The user sees it and may refuse it. \
-             Folders that are missing are created with it. To change a file that exists, use \
-             edit_file or replace_file.",
+            &format!(
+                "Create a text file in the user's workspace. The user sees it and may refuse it. \
+                 Folders that are missing are created with it. To change a file that exists, use \
+                 {EDIT} or {REPLACE}."
+            ),
             json!({
-                "path": text("Relative to the workspace folder, such as src/main.rs"),
+                "path": text(path),
                 "text": text("The whole text of the file. May be empty"),
             }),
             &["path", "text"],
         ));
         tools.push(tool(
             REPLACE,
-            "Replace the whole text of a file in the user's workspace. Read all of the file \
-             first. The user sees the difference and may refuse it. For a small change, use \
-             edit_file. For a new file, use create_file.",
+            &format!(
+                "Replace the whole text of a file in the user's workspace. Read all of the file \
+                 first. The user sees the difference and may refuse it. For a small change, use \
+                 {EDIT}. For a new file, use {CREATE}."
+            ),
             json!({
-                "path": text("Relative to the workspace folder, such as src/main.rs"),
+                "path": text(path),
                 "text": text("The whole new text of the file"),
             }),
             &["path", "text"],
@@ -307,7 +323,7 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    /// One that was kept in a file.
+    /// One that was kept in a file. The others are made from it.
     pub fn again(call: &Call, result: String, failed: bool, why: Option<String>) -> Self {
         Self {
             label: label(call),
@@ -323,10 +339,25 @@ impl Outcome {
         }
     }
 
+    /// What the model gets if a call works.
+    fn good(call: &Call, result: String) -> Self {
+        Self::again(call, result, false, None)
+    }
+
+    /// For a call that is not run, or whose result is not sent.
+    pub fn refused(call: &Call, why: &str) -> Self {
+        Self::again(call, format!("{ERROR}{why}"), true, None)
+    }
+
+    /// What went wrong, as the model gets it.
+    pub fn error(&self) -> Option<&str> {
+        let error = self.result.strip_prefix(ERROR);
+        error.filter(|_| self.failed)
+    }
+
     /// The model was told with it that it has to answer now.
     pub fn is_last(&self) -> bool {
-        let error = self.result.strip_prefix("error: ");
-        self.failed && matches!(error, Some(NO_MORE | FULL))
+        matches!(self.error(), Some(NO_MORE | FULL))
     }
 
     /// It has text from outside, which could imitate yoke.
@@ -340,22 +371,6 @@ impl Outcome {
             id: call.id.clone(),
             name: call.name.clone(),
             text: notes::below(&self.result, note),
-        }
-    }
-
-    /// For a call that is not run, or whose result is not sent.
-    pub fn refused(call: &Call, why: &str) -> Self {
-        Self {
-            label: label(call),
-            result: format!("error: {why}"),
-            failed: true,
-            why: None,
-            tells: false,
-            change: None,
-            asks: None,
-            harmless: is_harmless(call),
-            by: None,
-            verdict: None,
         }
     }
 
@@ -374,12 +389,47 @@ impl Outcome {
         self.verdict = verdict;
     }
 
+    /// The question was stopped. What was not made or sent must not look as if
+    /// it was.
+    pub fn stop(&mut self, call: &Call) {
+        if self.change.is_some() {
+            self.refuse(call, "stopped before it was made");
+        } else if self.asks.is_some() {
+            self.refuse(call, "stopped before it was sent");
+        }
+    }
+
     /// Whether it says something about the user's files, which the model gets
     /// only if that is allowed. Most errors have nothing in them that the model
     /// did not say itself.
     pub fn is_found(&self) -> bool {
         self.change.is_none() && (!self.failed || self.tells) && !self.harmless
     }
+}
+
+/// Sends what was agreed to, and says so in the outcome of the call. Nothing is
+/// sent if the call is not what was agreed to, and then the outcome says that.
+pub fn send(
+    call: &Call,
+    outcome: &mut Outcome,
+    asks: &Asks,
+    served: &Served,
+    servers: &Servers,
+    external: &Proxy,
+    report: impl FnOnce(Outcome) + Send + 'static,
+) -> Option<Asking> {
+    let asking = match served.tool(&call.name) {
+        Some(tool) => servers.send(&tool, call, asks, report),
+        None => Some(external.ask(call, asks.text.clone(), report)),
+    };
+    if asking.is_some() {
+        let verdict = outcome.verdict.take();
+        *outcome = external::on_its_way(call);
+        outcome.verdict = verdict;
+    } else {
+        outcome.refuse(call, "not sent");
+    }
+    asking
 }
 
 /// For results that are not sent. What was said about a toolbox stays, as the
@@ -538,31 +588,22 @@ fn run_one(
     if time::has(name) {
         return Ok(time::Clock::system().run(name, arguments)?);
     }
-    let workspace = workspace.ok_or_else(|| "there is no workspace open".to_owned())?;
+    let workspace = workspace.ok_or_else(|| NO_WORKSPACE.to_owned())?;
     match name {
-        "list_files" => workspace.list(arguments, cancel),
+        LIST => workspace.list(arguments, cancel),
         READ => workspace.read(arguments, cancel),
         _ => workspace.search(arguments, cancel),
     }
 }
 
 fn outcome(call: &Call, found: Found) -> Outcome {
-    let failed = found.is_err();
-    let (result, why, tells) = match found {
-        Ok(result) => (result, None, false),
-        Err(Failure { error, why, tells }) => (format!("error: {error}"), why, tells),
-    };
-    Outcome {
-        label: label(call),
-        result,
-        failed,
-        why: why.map(str::to_owned),
-        tells,
-        change: None,
-        asks: None,
-        harmless: is_harmless(call),
-        by: None,
-        verdict: None,
+    match found {
+        Ok(result) => Outcome::good(call, result),
+        Err(Failure { error, why, tells }) => Outcome {
+            why: why.map(str::to_owned),
+            tells,
+            ..Outcome::refused(call, &error)
+        },
     }
 }
 
@@ -617,6 +658,17 @@ impl Workspace {
         )
     }
 
+    /// Whether a model may have anything at all at a real path, or why not.
+    fn may_hold(&self, real: &Path) -> Result<(), &'static str> {
+        if !real.starts_with(&self.root) {
+            return Err("outside the workspace");
+        }
+        if is_in(real, &self.private) {
+            return Err("yoke's own files are private");
+        }
+        Ok(())
+    }
+
     /// Where a path of the model's leads, and the files there that it may see.
     fn reach(
         &self,
@@ -624,12 +676,7 @@ impl Workspace {
         cancel: &AtomicBool,
     ) -> Result<(PathBuf, Vec<PathBuf>), &'static str> {
         let real = place(&self.root.join(path)).map_err(|_| "not there")?;
-        if !real.starts_with(&self.root) {
-            return Err("outside the workspace");
-        }
-        if is_in(&real, &self.private) {
-            return Err("yoke's own files are private");
-        }
+        self.may_hold(&real)?;
         let tabs = self.tabs.iter().filter(|tab| tab.starts_with(&real));
         let mut found: Vec<_> = tabs.cloned().collect();
         if real.exists() {
@@ -709,10 +756,9 @@ impl Workspace {
                 let below = usize::from(parts.next().is_some());
                 *direct.entry(first.unwrap_or_default()).or_default() += below;
             }
-            let name = |(path, count): (&PathBuf, &usize)| match count {
+            let name = |(path, below): (&PathBuf, &usize)| match below {
                 0 => self.entry(path),
-                1 => format!("{}/ (1 file)", self.name(path)),
-                _ => format!("{}/ ({count} files)", self.name(path)),
+                _ => format!("{}/ ({})", self.name(path), count(*below, "file", "files")),
             };
             // Only what is shown is looked at.
             names.extend(direct.iter().take(FILES).map(name));
@@ -736,7 +782,7 @@ impl Workspace {
     fn file(&self, path: &str, cancel: &AtomicBool) -> Result<PathBuf, Failure> {
         let (real, found) = self.reach(path, cancel).map_err(|why| missing(path, why))?;
         if found != [real.clone()] {
-            return Err(format!("{path} is a folder: use list_files").into());
+            return Err(format!("{path} is a folder: use {LIST}").into());
         }
         Ok(real)
     }
@@ -822,12 +868,7 @@ impl Workspace {
         if path.ends_with('/') {
             return Err(never("it is the name of a folder"));
         }
-        if !real.starts_with(&self.root) {
-            return Err(never("it is outside the workspace"));
-        }
-        if is_in(&real, &self.private) {
-            return Err(never("yoke's own files are private"));
-        }
+        self.may_hold(&real).map_err(never)?;
         if real
             .to_str()
             .is_none_or(|text| text.contains(char::is_control))
@@ -907,11 +948,8 @@ impl Workspace {
         let old = arguments.needed("old_text")?;
         let new = arguments.text("new_text")?;
         let new = new.ok_or_else(|| "new_text is missing".to_owned())?;
-        for (name, text) in [("old_text", old), ("new_text", new)] {
-            if text.chars().count() > LONGEST {
-                return Err(format!("{name} is longer than {LONGEST} characters").into());
-            }
-        }
+        not_too_long("old_text", old)?;
+        not_too_long("new_text", new)?;
         let (real, Text { text, seen, .. }) = self.target(path, texts, cancel)?;
         let name = self.name(&real);
         let change =
@@ -1080,27 +1118,17 @@ pub fn made(change: &Change, saved: bool) -> String {
 
 /// What the model gets if the change is made.
 fn changed(call: &Call, change: Result<Change, Failure>) -> Outcome {
-    let mut outcome = Outcome::refused(call, "");
-    match change {
-        Ok(change) => {
-            outcome.failed = false;
-            outcome.label += &if call.name == EDIT {
-                format!(", line {}", change.line)
-            } else {
-                match line_count(&change.text) {
-                    1 => ", 1 line".to_owned(),
-                    count => format!(", {count} lines"),
-                }
-            };
-            outcome.result = made(&change, true);
-            outcome.change = Some(change);
-        }
-        Err(Failure { error, why, tells }) => {
-            outcome.tells = tells;
-            outcome.result += &error;
-            outcome.why = why.map(str::to_owned);
-        }
-    }
+    let change = match change {
+        Ok(change) => change,
+        Err(failure) => return outcome(call, Err(failure)),
+    };
+    let mut outcome = Outcome::good(call, made(&change, true));
+    outcome.label += &if call.name == EDIT {
+        format!(", line {}", change.line)
+    } else {
+        format!(", {}", count(line_count(&change.text), "line", "lines"))
+    };
+    outcome.change = Some(change);
     outcome
 }
 
@@ -1119,12 +1147,12 @@ fn lines(all: impl Iterator<Item = String>) -> (String, usize) {
     (text, count)
 }
 
-/// A size in few characters.
+/// A size as the user sees it, but exact if it is small, so that the model can
+/// tell an empty file from a short one.
 fn size(bytes: u64) -> String {
     match bytes {
         0..1_000 => format!("{bytes} B"),
-        1_000..1_000_000 => format!("{} KB", bytes.div_ceil(1_000)),
-        _ => format!("{:.1} MB", bytes as f64 / 1e6),
+        _ => words::size(bytes),
     }
 }
 
@@ -1173,7 +1201,7 @@ fn numbered(text: &Rope, first: usize, count: usize, from: usize) -> Result<Stri
         result.push('\n');
         if last < length {
             result += &format!(
-                "{CUT_OFF}: characters {from}-{last} of {length}. Call read_file again with \
+                "{CUT_OFF}: characters {from}-{last} of {length}. Call {READ} again with \
                  first_line {first} and first_character {} for more]\n",
                 last + 1
             );
@@ -1184,12 +1212,19 @@ fn numbered(text: &Rope, first: usize, count: usize, from: usize) -> Result<Stri
     if shown < wanted {
         let next = last + 1;
         result += &format!(
-            "[lines {first}-{last} of {total}. Call read_file again with first_line {next} for more]\n"
+            "[lines {first}-{last} of {total}. Call {READ} again with first_line {next} for more]\n"
         );
     } else if shown < total {
         result += &format!("[lines {first}-{last} of {total}]\n");
     }
     Ok(result)
+}
+
+fn not_too_long(name: &str, text: &str) -> Result<(), String> {
+    if text.chars().count() > LONGEST {
+        return Err(format!("{name} is longer than {LONGEST} characters"));
+    }
+    Ok(())
 }
 
 /// The arguments of a call, which are only known to have the right names.
@@ -1236,9 +1271,7 @@ impl Arguments {
     /// All of a file, with LF at the end of each line.
     fn whole_text(&self) -> Result<String, String> {
         let text = self.text("text")?.ok_or("text is missing")?;
-        if text.chars().count() > LONGEST {
-            return Err(format!("text is longer than {LONGEST} characters"));
-        }
+        not_too_long("text", text)?;
         Ok(with_line_ends(text, false))
     }
 
@@ -1247,43 +1280,54 @@ impl Arguments {
         given.ok_or_else(|| format!("{name} is missing"))
     }
 
-    /// Some models send numbers as text, or with a point.
+    /// An argument that `read` has to understand, if it is there.
+    fn read<T>(
+        &self,
+        name: &str,
+        what: &str,
+        read: impl Fn(&Value) -> Option<T>,
+    ) -> Result<Option<T>, String> {
+        let value = self.0.get(name);
+        let read = |value| read(value).ok_or_else(|| format!("{name} must be {what}, not {value}"));
+        value.map(read).transpose()
+    }
+
     fn number(&self, name: &str) -> Result<Option<usize>, String> {
-        let Some(value) = self.0.get(name) else {
-            return Ok(None);
-        };
-        let number = match value {
-            Value::String(text) => text.trim().parse().ok(),
-            value => value.as_f64(),
-        };
-        let number = number.filter(|n| n.fract() == 0.0 && (1.0..1e15).contains(n));
-        let wrong = || format!("{name} must be a whole number of at least 1, not {value}");
-        number.map(|n| Some(n as usize)).ok_or_else(wrong)
+        let read = |value: &Value| whole(value).filter(|n| (1.0..1e15).contains(n));
+        let number = self.read(name, "a whole number of at least 1", read)?;
+        Ok(number.map(|n| n as usize))
     }
 
     /// A whole number that may be negative.
     fn signed(&self, name: &str) -> Result<Option<i64>, String> {
-        const MOST: f64 = 1e10;
-        let Some(value) = self.0.get(name) else {
-            return Ok(None);
-        };
-        let number = match value {
-            Value::String(text) => text.trim().parse().ok(),
-            value => value.as_f64(),
-        };
-        let number = number.filter(|n: &f64| n.fract() == 0.0 && n.abs() <= MOST);
-        let wrong = || format!("{name} must be a whole number, not {value}");
-        number.map(|n| Some(n as i64)).ok_or_else(wrong)
+        let read = |value: &Value| whole(value).filter(|n| n.abs() <= 1e10);
+        let number = self.read(name, "a whole number", read)?;
+        Ok(number.map(|n| n as i64))
     }
 
     fn flag(&self, name: &str) -> Result<bool, String> {
-        match self.0.get(name) {
-            None => Ok(false),
-            Some(Value::Bool(on)) => Ok(*on),
-            Some(Value::String(text)) if text == "true" => Ok(true),
-            Some(Value::String(text)) if text == "false" => Ok(false),
-            Some(value) => Err(format!("{name} must be true or false, not {value}")),
-        }
+        let flag = self.read(name, "true or false", truth)?;
+        Ok(flag.unwrap_or(false))
+    }
+}
+
+/// A number from a model. Some send it as text.
+fn number(value: &Value) -> Option<f64> {
+    let text = || value.as_str()?.trim().parse().ok();
+    value.as_f64().or_else(text)
+}
+
+/// The same for a whole one, which some send with a point.
+fn whole(value: &Value) -> Option<f64> {
+    number(value).filter(|n| n.fract() == 0.0)
+}
+
+/// The same for true and false.
+fn truth(value: &Value) -> Option<bool> {
+    match value {
+        Value::Bool(on) => Some(*on),
+        Value::String(text) => text.parse().ok(),
+        _ => None,
     }
 }
 
@@ -1340,4 +1384,4 @@ fn label(call: &Call) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

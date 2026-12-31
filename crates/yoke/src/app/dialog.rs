@@ -31,10 +31,11 @@ use crate::notes;
 use crate::prompt::{Action, Item, List, Prompt};
 use crate::system;
 use crate::tools::servers::{self, Kept};
-use crate::tools::{self, Outcome, Seen, external, visible};
+use crate::tools::{self, Outcome, Seen, marked};
 use crate::tries::Tries;
 use crate::words::{
-    count, first_words, label, row, share, size, stopped_after, thought, tokens, told, total,
+    self, count, first_words, label, like_a_key, row, share, size, stopped_after, thought, tokens,
+    told, total,
 };
 
 /// The most characters of the first message in the title.
@@ -158,7 +159,7 @@ impl Dialog {
         };
         // What matters most comes first, as a narrow window cuts off the end.
         let kept = if self.not_kept { "  [not kept]" } else { "" };
-        let server = start.server.to_string().replace("http://", "");
+        let server = start.server.short();
         let used = self.usage().zip(self.context());
         let used = used.and_then(|(usage, size)| share(tools::used(usage), size));
         let used = used.map_or(String::new(), |used| format!(" {used}"));
@@ -176,7 +177,7 @@ impl Dialog {
             let last = self.exchanges.last();
             let done = last.map_or(0, |e| stopped_after(e).unwrap_or(e.steps.len()));
             if done > 0 {
-                header += &match running.limit.most {
+                header += &match running.round.limit.most {
                     Some(most) => format!("  {done} of {}", count(most, "step", "steps")),
                     None => format!("  {}", count(done, "step", "steps")),
                 };
@@ -387,41 +388,33 @@ impl Dialog {
                 });
             }
             parts.push(part(Show::Markdown, &exchange.reply));
-            let steps = exchange.steps.len();
-            let done = count(exchange.completed(), "step", "steps");
             let limited = stopped_after(exchange).is_some();
-            let ended = |why: &str| self.ended(exchange, why, i == newest);
-            let end = match &exchange.end {
-                None => match self.running.as_ref().and_then(|r| r.waits_because()) {
+            let end = match (&exchange.end, words::end(exchange)) {
+                (None, _) => match self.running.as_ref().and_then(|r| r.waits_because()) {
                     Some((why, tries)) => {
                         let tries = count(tries, "try", "tries");
                         let why = printable(why);
                         let kept = match exchange.completed() {
                             0 => tries,
-                            done => {
-                                format!("{tries}, {} kept", count(done, "step is", "steps are"))
-                            }
+                            done => format!("{tries}, {}", words::kept(done)),
                         };
                         format!("[{why}. {kept}. Enter in the empty box tries now, Esc stops]")
                     }
                     None => continue,
                 },
-                Some(End::Whole) if limited && i == newest => {
-                    format!("[stopped after {done}. Enter goes on, or write what to do next]")
+                (_, None) => String::new(),
+                (Some(End::Whole), Some(end)) if limited && i == newest => {
+                    format!("[{end}. Enter goes on, or write what to do next]")
                 }
-                Some(End::Whole) if limited => format!("[stopped after {done}]"),
-                Some(End::Whole) if steps > 0 && exchange.reply.is_empty() => {
-                    "[the model gave no answer]".into()
+                (Some(End::Whole | End::CutOff), Some(end)) => format!("[{end}]"),
+                (Some(End::Stopped | End::Failed(_)), Some(why)) => {
+                    self.ended(exchange, &why, i == newest)
                 }
-                Some(End::Whole) => String::new(),
-                Some(End::CutOff) => "[cut off by a limit on its length]".into(),
-                Some(End::Stopped) => ended("stopped"),
-                Some(End::Failed(why)) => ended(&printable(why)),
             };
             if !end.is_empty() {
                 parts.push(part(Show::Dim, &end));
             }
-            if steps > 0 {
+            if !exchange.steps.is_empty() {
                 // The header only has the last one.
                 parts.push(part(Show::Dim, &total(exchange)));
             }
@@ -438,23 +431,19 @@ impl Dialog {
                 format!("[{why}: not part of what is sent next]")
             };
         }
-        let done = exchange.completed();
-        let steps = count(done, "step is", "steps are");
-        let kept = if !self.wants_tools() {
-            "kept, but not sent while tools are off"
+        let then = if !self.wants_tools() {
+            ", but not sent while tools are off"
         } else if newest {
-            "kept. Enter goes on, or write what to do instead"
+            ". Enter goes on, or write what to do instead"
         } else {
-            "kept"
+            ""
         };
-        format!("[{why}. {steps} {kept}]")
+        format!("[{why}. {}{then}]", words::kept(exchange.completed()))
     }
 
     /// Whether the next question can have tools, as far as is known.
     fn wants_tools(&self) -> bool {
-        let able = self.details.as_ref().and_then(|details| details.tools);
-        let off = matches!(&self.start, Some(Ok(start)) if start.tools == Tools::Off);
-        able != Some(false) && (self.is_yolo() || !off)
+        self.is_able() && self.wanted() != Tools::Off
     }
 
     /// Whether the model can go on without a new message from the user.
@@ -509,8 +498,8 @@ impl Dialog {
             Event::Done(usage, ending) => {
                 running.tries = Tries::default();
                 let offered = exchange.tools != Tools::Off;
-                if ending == Ending::Calls && offered && running.may_go_on() {
-                    running.usage = usage;
+                if ending == Ending::Calls && offered && !running.round.last {
+                    running.round.usage = usage;
                     return Next::Tools;
                 }
                 exchange.usage = Some(usage);
@@ -608,7 +597,7 @@ fn change(call: &Call, outcome: &Outcome, waits: bool) -> Vec<Part> {
     }
     let asked = Some(call).filter(|call| tools::is_edit(call));
     let (old, new) = asked.and_then(tools::asked).unwrap_or_default();
-    let line = |show, mark| move |line: &String| part(show, &format!("{mark} {}", visible(line)));
+    let line = |show, mark| move |line: &String| part(show, &marked(mark, line));
     let old = old.iter().map(line(Show::Removed, '-'));
     old.chain(new.iter().map(line(Show::Added, '+'))).collect()
 }
@@ -621,17 +610,11 @@ fn asked(call: &Call, outcome: &Outcome) -> Vec<Part> {
     let Some(question) = question else {
         return Vec::new();
     };
-    let look = external::long_words(&question);
-    let look = (!look.is_empty()).then(|| part(Show::Dim, &like_a_key(&look)));
+    let look = like_a_key(&question).map(|look| part(Show::Dim, &look));
     [part(Show::Plain, &question)]
         .into_iter()
         .chain(look)
         .collect()
-}
-
-/// Marks words in a question that could be a secret.
-fn like_a_key(words: &[&str]) -> String {
-    format!("[could be a key or encoded text: {}]", words.join(" "))
 }
 
 fn title(question: &str) -> String {
@@ -713,7 +696,7 @@ impl App {
         }) else {
             return;
         };
-        self.ask_server(id, move |send| {
+        self.in_background(id, move |send| {
             let start = folder.ok_or("there is no home folder for llm.toml".to_owned());
             let start = start.and_then(|folder| llm::start(&folder, want));
             send(Update::Ready(number, Box::new(start.clone())));
@@ -726,16 +709,16 @@ impl App {
 
     /// Makes the answers to earlier questions count no more.
     fn new_question<T>(&mut self, id: Id, set: impl FnOnce(&mut Dialog) -> T) -> Option<(T, u64)> {
-        let index = self.index(id)?;
-        let dialog = self.documents[index].dialog.as_mut()?;
+        let dialog = self.dialog(id)?;
         dialog.question += 1;
         Some((set(dialog), dialog.question))
     }
 
-    fn ask_server(&self, id: Id, ask: impl FnOnce(&dyn Fn(Update)) + Send + 'static) {
+    /// Does something slow for a dialog on another thread, which sends updates.
+    fn in_background(&self, id: Id, work: impl FnOnce(&dyn Fn(Update)) + Send + 'static) {
         let sender = self.sender.clone();
         thread::spawn(move || {
-            ask(&|update| {
+            work(&|update| {
                 let _ = sender.send(AppMessage::Dialog(id, update));
             });
         });
@@ -755,9 +738,25 @@ impl App {
         None
     }
 
-    pub(super) fn change_server(&mut self) {
-        let Some(dialog) = &self.document().dialog else {
+    /// The dialog in front. If there is none, says so.
+    pub(super) fn need_dialog(&mut self) -> Option<&mut Dialog> {
+        if self.document().dialog.is_none() {
             self.notice = ONLY_IN_DIALOG.into();
+        }
+        self.document().dialog.as_deref_mut()
+    }
+
+    /// The same for one that has messages.
+    pub(super) fn need_messages(&mut self) -> Option<&mut Dialog> {
+        if self.need_dialog()?.is_empty() {
+            self.notice = "there is nothing in this dialog yet".into();
+            return None;
+        }
+        self.need_dialog()
+    }
+
+    pub(super) fn change_server(&mut self) {
+        let Some(dialog) = self.need_dialog() else {
             return;
         };
         let begun = !dialog.exchanges.is_empty();
@@ -793,7 +792,7 @@ impl App {
         let id = self.document().id;
         let number = self.document().dialog.as_ref().map_or(0, |d| d.question);
         self.wait = Some(Wait::Models);
-        self.ask_server(id, move |send| {
+        self.in_background(id, move |send| {
             send(Update::Models(number, models(&start.server)));
         });
     }
@@ -833,7 +832,7 @@ impl App {
             Some(start.clone())
         });
         if let Some((Some(start), number)) = asked {
-            self.ask_server(id, move |send| {
+            self.in_background(id, move |send| {
                 if let Some(details) = start.details() {
                     send(Update::Details(number, details));
                 }
@@ -1002,7 +1001,7 @@ impl App {
 
     pub(super) fn send_message(&mut self) {
         let limit = self.limit;
-        let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
+        let workspace = self.root();
         let document = self.document();
         let id = document.id;
         let Some(dialog) = &mut document.dialog else {
@@ -1032,7 +1031,7 @@ impl App {
             return;
         }
         if dialog.running.is_some() {
-            self.notice = "a reply is still arriving: wait for it, or stop it".into();
+            self.notice = STILL_ARRIVING.into();
             return;
         }
         let start = match &dialog.start {
@@ -1129,7 +1128,7 @@ impl App {
         let Some(number) = self.does(id, "reading the key") else {
             return;
         };
-        self.ask_server(id, move |send| {
+        self.in_background(id, move |send| {
             let start = llm::start(&folder, Some((kind, None)));
             send(Update::Server(number, start.ok().map(|start| start.server)));
         });
@@ -1150,7 +1149,7 @@ impl App {
         let Some(Ok(start)) = dialog.start.clone() else {
             return;
         };
-        self.ask_server(id, move |send| {
+        self.in_background(id, move |send| {
             if let Some(details) = start.details() {
                 send(Update::Details(number, details));
             }
@@ -1177,7 +1176,7 @@ impl App {
         if size == 0 || size > LARGEST {
             let why = match size {
                 0 => "empty".into(),
-                _ => format!("over {}", crate::words::size(LARGEST as u64)),
+                _ => format!("over {}", words::size(LARGEST as u64)),
             };
             let name = self.documents[file].name();
             self.notice = format!("not attached: {name} is {why}");
@@ -1237,11 +1236,10 @@ impl App {
         dialog.is_some_and(|dialog| dialog.attached.pop().is_some())
     }
 
-    /// The last reply in the dialog in front, or says why there is none.
     /// What the model is told before the dialog, or will be told.
     pub(super) fn system_prompt(&mut self) -> Option<String> {
         let start = self.llm_start()?;
-        let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
+        let workspace = self.root();
         let dialog = self.document().dialog.as_ref()?;
         let system = dialog.system(&start, workspace.as_deref());
         if system.is_empty() {
@@ -1251,11 +1249,9 @@ impl App {
         Some(system)
     }
 
+    /// The last reply in the dialog in front, or says why there is none.
     pub(super) fn last_reply(&mut self) -> Option<String> {
-        let Some(dialog) = &self.document().dialog else {
-            self.notice = ONLY_IN_DIALOG.into();
-            return None;
-        };
+        let dialog = self.need_dialog()?;
         let mut replies = dialog.exchanges.iter().rev().map(|e| &e.reply);
         let reply = replies.find(|reply| !reply.is_empty()).cloned();
         if reply.is_none() {
@@ -1283,7 +1279,7 @@ impl App {
 
     /// The folder in the workspace tree, or else the one yoke started in.
     pub(super) fn workspace_folder(&self) -> PathBuf {
-        let root = self.tree.as_ref().map(|tree| tree.root.clone());
+        let root = self.root();
         root.or_else(|| env::current_dir().ok()).unwrap_or_default()
     }
 
@@ -1331,8 +1327,7 @@ impl App {
                     self.wait = Some(Wait::Dialogs);
                 }
                 self.notice = format!("this dialog is not being kept: {error}");
-                let index = self.index(id);
-                if let Some(dialog) = index.and_then(|i| self.documents[i].dialog.as_mut()) {
+                if let Some(dialog) = self.dialog(id) {
                     dialog.not_kept = true;
                 }
             }
@@ -1414,11 +1409,9 @@ impl App {
     }
 
     pub(super) fn add_line(&mut self) {
-        if self.document().dialog.is_some() {
+        if self.need_dialog().is_some() {
             self.document().follow = true;
             self.document().new_line();
-        } else {
-            self.notice = ONLY_IN_DIALOG.into();
         }
     }
 
@@ -1447,7 +1440,8 @@ impl App {
     }
 }
 
-pub(super) const ONLY_IN_DIALOG: &str = "only in an LLM dialog";
+const ONLY_IN_DIALOG: &str = "only in an LLM dialog";
+const STILL_ARRIVING: &str = "a reply is still arriving: wait for it, or stop it";
 
 impl Document {
     /// Replaces the message. Undo does not bring back what was sent.

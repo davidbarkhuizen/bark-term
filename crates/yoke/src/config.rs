@@ -1,6 +1,5 @@
 //! Settings and key bindings, kept in TOML files.
 
-use std::env;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -152,8 +151,17 @@ impl Files {
 
 /// Where tool servers say that they are there. It is empty after a restart.
 pub fn servers() -> Option<PathBuf> {
-    let folder = PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?);
-    folder.is_absolute().then(|| folder.join("tool-servers"))
+    Some(absolute_var("XDG_RUNTIME_DIR")?.join("tool-servers"))
+}
+
+/// A path that the user has written, where `~` may stand for the home folder.
+pub fn expand(text: &str) -> PathBuf {
+    let rest = text.strip_prefix('~');
+    let rest = rest.filter(|rest| rest.is_empty() || rest.starts_with('/'));
+    match (rest, absolute_var("HOME")) {
+        (Some(rest), Some(home)) => home.join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(text),
+    }
 }
 
 /// Creates the settings file, unless there is one.
@@ -327,6 +335,15 @@ pub fn keys_template() -> String {
 mod tests {
     use super::*;
     use crate::command::{Command, Key};
+
+    #[test]
+    fn a_tilde_is_the_home_folder() {
+        let home = absolute_var("HOME").unwrap();
+        assert_eq!(expand("~"), home);
+        assert_eq!(expand("~/a"), home.join("a"));
+        assert_eq!(expand("~a"), Path::new("~a"));
+        assert_eq!(expand("a/~"), Path::new("a/~"));
+    }
 
     #[test]
     fn templates_give_the_defaults() {

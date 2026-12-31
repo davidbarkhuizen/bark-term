@@ -69,7 +69,10 @@ struct Flat {
 }
 
 impl Flat {
-    fn new(rope: &Rope) -> Self {
+    fn new(rope: &Rope, name: &str) -> Result<Self, String> {
+        if rope.len_bytes() > LARGEST {
+            return Err(format!("{name} is too large to be changed"));
+        }
         let whole = rope.to_string();
         let mut parts = whole.split("\r\n");
         let mut text = parts.next().unwrap_or_default().to_owned();
@@ -79,7 +82,7 @@ impl Flat {
             text.push('\n');
             text += part;
         }
-        Self { text, cut }
+        Ok(Self { text, cut })
     }
 
     /// A place in the original, in bytes.
@@ -112,14 +115,11 @@ pub fn replace(
     old: &str,
     new: &str,
 ) -> Result<Change, String> {
-    if rope.len_bytes() > LARGEST {
-        return Err(format!("{name} is too large to be changed"));
-    }
+    let flat = Flat::new(rope, name)?;
     let (old, new) = (with_line_ends(old, false), with_line_ends(new, false));
     if old == new {
         return Err("old_text and new_text are the same".into());
     }
-    let flat = Flat::new(rope);
     let places = flat.places(&old);
     let start = match places[..] {
         [] => {
@@ -171,7 +171,7 @@ pub fn replace(
 
 /// A new file. The text has LF alone at the end of each line.
 pub fn create((path, name): (PathBuf, &str), text: &str, folder: Option<String>) -> Change {
-    let mut shown: Vec<_> = text.lines().map(|l| format!("+ {}", visible(l))).collect();
+    let mut shown: Vec<_> = text.lines().map(|l| marked('+', l)).collect();
     if shown.is_empty() {
         shown.push("(empty)".into());
     }
@@ -195,10 +195,7 @@ pub fn replace_all(
     (path, name): (PathBuf, &str),
     new: &str,
 ) -> Result<Change, String> {
-    if rope.len_bytes() > LARGEST {
-        return Err(format!("{name} is too large to be changed"));
-    }
-    let old = Flat::new(rope).text;
+    let old = Flat::new(rope, name)?.text;
     if old == new {
         return Err(format!("{name} has this text already"));
     }
@@ -282,13 +279,7 @@ fn differences(old: &str, new: &str) -> (usize, Vec<String>) {
         if at > 0 && !near[at - 1] && !shown.is_empty() {
             shown.push(format!("[line {number}]"));
         }
-        let changed = *mark != ' ';
-        let line = if changed {
-            visible(line)
-        } else {
-            (*line).to_owned()
-        };
-        shown.push(format!("{mark} {line}"));
+        shown.push(marked(*mark, line));
     }
     (head + 1, shown)
 }
@@ -354,20 +345,29 @@ fn show(text: &str, changed: Range<usize>, new: &str) -> (usize, Vec<String>) {
         // There is no line after the last line end.
         below.pop();
     }
-    let around = |line: &&str| format!("  {line}");
+    let around = |line: &&str| marked(' ', line);
     let mut shown: Vec<_> = before[before.len().saturating_sub(AROUND)..]
         .iter()
         .map(around)
         .collect();
-    let marked = |mark: char| move |line: &&str| format!("{mark} {}", visible(line));
-    shown.extend(old[head..old.len() - tail].iter().map(marked('-')));
-    shown.extend(new[head..new.len() - tail].iter().map(marked('+')));
+    let gone = old[head..old.len() - tail].iter();
+    shown.extend(gone.map(|line| marked('-', line)));
+    let come = new[head..new.len() - tail].iter();
+    shown.extend(come.map(|line| marked('+', line)));
     shown.extend(below.iter().map(around));
     (line, shown)
 }
 
+/// A line that goes (`-`), comes (`+`) or stays (a space).
+pub fn marked(mark: char, line: &str) -> String {
+    match mark {
+        ' ' => format!("  {line}"),
+        _ => format!("{mark} {}", visible(line)),
+    }
+}
+
 /// Shows tabs, and spaces at the end.
-pub fn visible(line: &str) -> String {
+fn visible(line: &str) -> String {
     let text = line.trim_end_matches(' ');
     text.replace('\t', "→") + &"·".repeat(line.len() - text.len())
 }

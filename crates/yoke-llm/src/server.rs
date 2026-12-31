@@ -119,6 +119,11 @@ impl Server {
         self.kind
     }
 
+    /// How the user sees it, where there is little room.
+    pub fn short(&self) -> String {
+        self.to_string().replace("http://", "")
+    }
+
     /// Whether messages to it may leave the user's network. A model may be
     /// remote as well.
     pub fn is_remote(&self) -> bool {
@@ -309,10 +314,9 @@ pub fn details(server: &Server, model: &str) -> Result<Details, String> {
         Some(true)
     } else {
         // Not saying is not the same as being near.
-        let latest = format!("{model}:latest");
         let all = models(server).unwrap_or_default();
-        let model = all.iter().find(|m| m.name == model || m.name == latest);
-        model.map(|model| model.remote)
+        let found = all.iter().find(|known| wire::is_model(&known.name, model));
+        found.map(|model| model.remote)
     };
     Ok(details)
 }

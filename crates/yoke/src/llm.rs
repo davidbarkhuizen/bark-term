@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 use std::{env, fs, thread};
 
@@ -16,7 +16,7 @@ use signal_hook::consts::SIGINT;
 use signal_hook::iterator::Signals;
 use toml::{Table, Value};
 use yoke_core::Rope;
-use yoke_llm::{Call, Ending, Event, Key, Kind, Message, Phase, Request, Server, Stop, Usage};
+use yoke_llm::{Call, Ending, Event, Key, Kind, Message, Phase, Request, Server, Stop};
 use yoke_llm::{Details, ask, details, models};
 use yoke_tui::printable;
 use yoke_workspace::{OpenText, Store};
@@ -25,11 +25,12 @@ use self::workspaces::{Instructions, Toolboxes};
 use crate::approval::{Approval, Classifier, Decision};
 use crate::config;
 use crate::notes;
+use crate::round::Round;
 use crate::system;
 use crate::tools::external::{self, Asking, Proxy};
 use crate::tools::{self, Allowed, Asks, Known, Limit, Outcome, Servers, Workspace};
 use crate::tries::{self, Tries};
-use crate::words::count;
+use crate::words::{kept, like_a_key, names};
 
 const KEY_VARIABLE: &str = "DEEPSEEK_API_KEY";
 const KEY_FILE: &str = "deepseek.key";
@@ -93,21 +94,7 @@ pub enum Tools {
     On,
 }
 
-impl Tools {
-    pub const ALL: [Self; 3] = [Self::Off, Self::Ask, Self::On];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Ask => "ask",
-            Self::On => "on",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|tools| tools.name() == name)
-    }
-}
+names! { Tools { Off: "off", Ask: "ask", On: "on" } }
 
 /// What a new dialog starts with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -164,24 +151,11 @@ impl Settings {
                 continue;
             }
             if section == "max-steps" {
-                let number = values.as_integer().and_then(|n| usize::try_from(n).ok());
-                settings.common.limit.most = match number {
-                    Some(most) if most > 0 => Some(most),
-                    None if values.as_str() == Some("unlimited") => None,
-                    _ => {
-                        let error = "max-steps must be a number from 1, or \"unlimited\"";
-                        return Err(error.into());
-                    }
-                };
+                settings.common.limit.most = steps(&section, &values, "unlimited")?;
                 continue;
             }
             if section == "warn-steps" {
-                let number = values.as_integer().and_then(|n| usize::try_from(n).ok());
-                settings.common.limit.warn = match number {
-                    Some(left) if left > 0 => Some(left),
-                    None if values.as_str() == Some("off") => None,
-                    _ => return Err("warn-steps must be a number from 1, or \"off\"".into()),
-                };
+                settings.common.limit.warn = steps(&section, &values, "off")?;
                 continue;
             }
             if section == "approval" {
@@ -293,16 +267,24 @@ pub struct Start {
 }
 
 impl Start {
-    pub fn request(&self, messages: Vec<Message>) -> Request {
+    /// `allowed` is what the model may use, if it may use anything. `last` if
+    /// it has to answer now.
+    pub fn request(
+        &self,
+        system: String,
+        messages: Vec<Message>,
+        allowed: Option<&Allowed>,
+        last: bool,
+    ) -> Request {
         Request {
             server: self.server.clone(),
             model: self.model.clone(),
             think: self.think.clone(),
             context: self.context,
-            system: String::new(),
+            system,
             messages,
-            tools: Vec::new(),
-            last: false,
+            tools: allowed.map(Allowed::tools).unwrap_or_default(),
+            last: last && allowed.is_some(),
         }
     }
 
@@ -468,6 +450,16 @@ pub fn kind(name: &str) -> Option<Kind> {
     }
 }
 
+/// A number of steps, or a word for no limit.
+fn steps(name: &str, value: &Value, none: &str) -> Result<Option<usize>, String> {
+    let number = value.as_integer().and_then(|n| usize::try_from(n).ok());
+    match number {
+        Some(steps) if steps > 0 => Ok(Some(steps)),
+        None if value.as_str() == Some(none) => Ok(None),
+        _ => Err(format!("{name} must be a number from 1, or \"{none}\"")),
+    }
+}
+
 impl Choice {
     fn set(
         &mut self,
@@ -578,10 +570,8 @@ impl Terminal {
     fn ask(&mut self, asks: &Asks, lines: &Sender<Next>) -> io::Result<()> {
         let mut terminal = fs::OpenOptions::new();
         let mut terminal = terminal.read(true).write(true).open("/dev/tty")?;
-        let look = external::long_words(&asks.text);
-        if !look.is_empty() {
-            let look = look.join(" ");
-            writeln!(terminal, "[could be a key or encoded text: {look}]")?;
+        if let Some(look) = like_a_key(&asks.text) {
+            writeln!(terminal, "{look}")?;
         }
         let (heading, text) = (asks.heading(), &asks.text);
         write!(terminal, "{heading}\n  {text}\nw sends, r refuses: ")?;
@@ -687,11 +677,10 @@ pub fn ask_each_line(
     });
 
     let ask = |dialog: &[Message], allowed: &Allowed, last| {
-        let mut request = start.request(dialog.to_vec());
-        // The same for the whole dialog, also if the model opens a toolbox.
-        system.clone_into(&mut request.system);
-        request.tools = allowed.tools();
-        request.last = last && allowed.any();
+        // The system prompt is the same for the whole dialog, also if the model
+        // opens a toolbox.
+        let may = Some(allowed).filter(|allowed| allowed.any());
+        let request = start.request(system.clone(), dialog.to_vec(), may, last);
         let events = send.clone();
         Doing::Asking(ask(request, move |event| {
             events.send(Next::Reply(event)).is_ok()
@@ -704,7 +693,8 @@ pub fn ask_each_line(
     let mut failed = false;
     let mut out = stdout();
     // About the present question.
-    let (mut number, mut begun, mut steps, mut last) = (0, 0, 0, false);
+    let (mut number, mut begun, mut steps, mut told) = (0, 0, 0, false);
+    let mut round = Round::new(start.common.limit, context);
     let (mut reply, mut thinking) = (String::new(), String::new());
     let mut calls: Vec<Call> = Vec::new();
     // What came of the calls, while something of it is asked elsewhere.
@@ -714,7 +704,6 @@ pub fn ask_each_line(
         is_input: stdin().is_terminal(),
         reads: false,
     };
-    let mut used = Usage::default();
     // Up to here, all calls have results that the model may know.
     let mut complete = 0;
     let mut tries = Tries::default();
@@ -724,11 +713,12 @@ pub fn ask_each_line(
     loop {
         if doing.is_none() {
             if let Some(text) = questions.pop_front() {
-                (number, begun, steps, last) = (number + 1, dialog.len(), 0, false);
+                (number, begun, steps, told) = (number + 1, dialog.len(), 0, false);
+                round = Round::new(start.common.limit, context);
                 complete = begun;
                 tries = Tries::default();
                 dialog.push(Message::User(notes::before(note.as_deref(), text)));
-                doing = Some(ask(&dialog, &allowed, last));
+                doing = Some(ask(&dialog, &allowed, round.last));
             } else if !more {
                 break;
             }
@@ -766,7 +756,7 @@ pub fn ask_each_line(
             },
             Next::Again => {
                 if matches!(doing, Some(Doing::Pausing(_))) {
-                    doing = Some(ask(&dialog, &allowed, last));
+                    doing = Some(ask(&dialog, &allowed, round.last));
                 }
                 continue;
             }
@@ -785,8 +775,7 @@ pub fn ask_each_line(
                     Next::Answered(_, answer) => {
                         if let Some(place) = asked {
                             outcomes[place] = *answer;
-                            if !tools::fits(context, used, &outcomes) {
-                                last = true;
+                            if !round.takes(&outcomes) {
                                 outcomes[place] = Outcome::refused(&calls[place], tools::FULL);
                             }
                         }
@@ -797,22 +786,26 @@ pub fn ask_each_line(
                         terminal.reads &= line.is_some();
                         match line.as_deref().map(str::trim) {
                             Some("w") => {
-                                let Some(asks) = outcomes[place].asks.take() else {
+                                let Some(asks) = outcomes[place].asks.clone() else {
                                     continue;
                                 };
-                                outcomes[place] = external::on_its_way(call);
-                                asked = Some(place);
-                                outside = true;
-                                eprintln!("[{}]", asks.doing());
                                 let send = send.clone();
                                 let report = move |outcome| {
                                     let _ = send.send(Next::Answered(number, Box::new(outcome)));
                                 };
-                                let asking = match allowed.served.tool(&call.name) {
-                                    Some(tool) => servers.send(&tool, call, &asks, report),
-                                    None => Some(start.external.ask(call, asks.text, report)),
-                                };
+                                let asking = tools::send(
+                                    call,
+                                    &mut outcomes[place],
+                                    &asks,
+                                    &allowed.served,
+                                    &servers,
+                                    &start.external,
+                                    report,
+                                );
                                 if let Some(asking) = asking {
+                                    asked = Some(place);
+                                    outside = true;
+                                    eprintln!("[{}]", asks.doing());
                                     doing = Some(Doing::Outside(asking));
                                     continue;
                                 }
@@ -828,10 +821,7 @@ pub fn ask_each_line(
                     }
                     _ => {}
                 }
-                if !last && !tools::fits(context, used, &outcomes) {
-                    last = true;
-                    outcomes = tools::refuse_found(&calls, outcomes, tools::FULL);
-                }
+                outcomes = round.take(&calls, outcomes);
                 let waits = outcomes.iter().position(|o| o.asks.is_some());
                 if let Some(place) = waits {
                     let Some(asks) = outcomes[place].asks.clone() else {
@@ -844,13 +834,7 @@ pub fn ask_each_line(
                     }
                     continue;
                 }
-                let limit = start.common.limit;
-                // Once, when it begins to be true.
-                let left = limit.left(steps).filter(|_| !last);
-                let left = left.filter(|_| steps == 1 || limit.left(steps - 1).is_none());
-                let (place, left) = (notes::place(outcomes.iter()), left.map(notes::left));
-                let results = calls.drain(..).zip(outcomes.drain(..)).enumerate();
-                for (i, (call, outcome)) in results {
+                for outcome in &outcomes {
                     if let Some(change) = &outcome.change {
                         let name = printable(&change.name);
                         match change.kind {
@@ -873,12 +857,15 @@ pub fn ask_each_line(
                         format!("{size} characters")
                     };
                     eprintln!("[{}: {what}]", printable(&outcome.label));
-                    let told = left.as_deref().filter(|_| i == place);
-                    dialog.push(outcome.message(&call, told));
                 }
+                let left = round.note(steps, told);
+                told |= left.is_some();
+                dialog.extend(results(&calls, &outcomes, left.as_deref()));
+                calls.clear();
+                outcomes.clear();
                 complete = dialog.len();
                 outside = false;
-                doing = Some(ask(&dialog, &allowed, last));
+                doing = Some(ask(&dialog, &allowed, round.last));
                 continue;
             }
             Next::Reply(event) => event,
@@ -909,9 +896,9 @@ pub fn ask_each_line(
                 continue;
             }
             Event::Done(usage, ending) => {
-                used = usage;
+                round.usage = usage;
                 tries = Tries::default();
-                let again = ending == Ending::Calls && !last;
+                let again = ending == Ending::Calls && !round.last;
                 if !again {
                     calls.clear();
                 }
@@ -932,7 +919,7 @@ pub fn ask_each_line(
                 } else {
                     writeln!(out)?;
                     eprintln!("[{count}]");
-                    last = !start.common.limit.may_go_on(steps);
+                    let may_run = round.may_run(steps);
                     steps += 1;
                     let cancel = Arc::new(AtomicBool::new(false));
                     doing = Some(Doing::Running(Arc::clone(&cancel)));
@@ -946,10 +933,10 @@ pub fn ask_each_line(
                     };
                     let (servers, mut allowed) = (servers.clone(), allowed.clone());
                     thread::spawn(move || {
-                        let outcomes = if last {
-                            tools::refuse_all(&calls, tools::NO_MORE)
-                        } else {
+                        let outcomes = if may_run {
                             tools::run(workspace.as_ref(), &servers, &mut allowed, &calls, &cancel)
+                        } else {
+                            tools::refuse_all(&calls, tools::NO_MORE)
                         };
                         let _ = send.send(Next::Results(number, outcomes, allowed));
                     });
@@ -965,14 +952,9 @@ pub fn ask_each_line(
                         eprintln!("\n[{why}. Trying again in {seconds} s]");
                         reply.clear();
                         thinking.clear();
-                        let (wake, woken) = channel();
                         let send = send.clone();
-                        thread::spawn(move || {
-                            if woken.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
-                                let _ = send.send(Next::Again);
-                            }
-                        });
-                        doing = Some(Doing::Pausing(wake));
+                        let again = move || drop(send.send(Next::Again));
+                        doing = Some(Doing::Pausing(tries::later(pause, again)));
                         continue;
                     }
                     Ok(_) => failure.why,
@@ -991,14 +973,11 @@ pub fn ask_each_line(
         } else {
             if outside {
                 // The model has to know that it asked.
-                for (call, mut outcome) in calls.drain(..).zip(outcomes.drain(..)) {
-                    if outcome.change.is_some() {
-                        outcome.refuse(&call, "stopped before it was made");
-                    } else if outcome.asks.is_some() {
-                        outcome.refuse(&call, "stopped before it was sent");
-                    }
-                    dialog.push(outcome.message(&call, None));
+                for (call, outcome) in calls.iter().zip(&mut outcomes) {
+                    outcome.stop(call);
                 }
+                let left = round.note(steps, told);
+                dialog.extend(results(&calls, &outcomes, left.as_deref()));
                 complete = dialog.len();
                 outside = false;
             }
@@ -1010,10 +989,7 @@ pub fn ask_each_line(
                 note = Some(notes::limited(steps - 1));
             } else if done > 0 {
                 note = Some(notes::interrupted(done, by_user));
-                eprintln!(
-                    "\n[{} kept for the next question]",
-                    count(done, "step is", "steps are")
-                );
+                eprintln!("\n[{} for the next question]", kept(done));
             }
             reply.clear();
             thinking.clear();
@@ -1028,6 +1004,15 @@ pub fn ask_each_line(
         return Err(io::Error::other("not every question was answered"));
     }
     Ok(())
+}
+
+/// What the model gets for its calls, with a note from yoke below one result.
+fn results(calls: &[Call], outcomes: &[Outcome], note: Option<&str>) -> Vec<Message> {
+    let place = notes::place(outcomes.iter());
+    let results = calls.iter().zip(outcomes).enumerate();
+    let note = |i| note.filter(|_| i == place);
+    let results = results.map(|(i, (call, outcome))| outcome.message(call, note(i)));
+    results.collect()
 }
 
 /// As if they were open in the editor.
@@ -1062,6 +1047,11 @@ mod tests {
         assert_eq!(template.toolboxes.boxes(None), Boxes::default());
         template.toolboxes = Toolboxes::default();
         assert_eq!(template, Settings::default());
+        // Those that are comments are the defaults as well.
+        let steps = TEMPLATE.lines().filter_map(|line| line.strip_prefix("# "));
+        let steps: Vec<_> = steps.filter(|l| l.contains("-steps = ")).collect();
+        assert_eq!(steps.len(), 2);
+        assert_eq!(Settings::parse(&steps.join("\n")), Ok(Settings::default()));
         let text = "[deepseek]\nmodel = 'x'\nthink = 'off'\n\
             [ollama]\naddress = 'http://server.local:11434'\nmodel = 'y'\nthink = 'on'\nnum-ctx = 8192";
         let settings = Settings::parse(text).unwrap();

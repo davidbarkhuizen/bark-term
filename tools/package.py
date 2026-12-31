@@ -11,6 +11,7 @@ import tarfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TARGET = "x86_64-unknown-linux-gnu"
+PACKAGE = "yoke-interface"
 NAMES = ("licen", "copying", "notice", "unlicense")
 
 
@@ -23,7 +24,7 @@ def licences():
     data = json.loads(run("cargo", "metadata", "--locked", "--format-version=1", f"--filter-platform={TARGET}"))
     packages = {p["id"]: p for p in data["packages"]}
     nodes = {n["id"]: n for n in data["resolve"]["nodes"]}
-    waiting = [p["id"] for p in data["packages"] if p["name"] == "yoke-interface"]
+    waiting = [p["id"] for p in data["packages"] if p["name"] == PACKAGE]
     used = set()
     while waiting:
         package = waiting.pop()
@@ -59,8 +60,8 @@ def owned_by_root(entry):
 
 def main():
     version = json.loads(run("cargo", "metadata", "--locked", "--no-deps", "--format-version=1"))
-    version = next(p["version"] for p in version["packages"] if p["name"] == "yoke-interface")
-    subprocess.run(["cargo", "build", "--release", "--locked", "--package=yoke-interface"], cwd=ROOT, check=True)
+    version = next(p["version"] for p in version["packages"] if p["name"] == PACKAGE)
+    subprocess.run(["cargo", "build", "--release", "--locked", f"--package={PACKAGE}"], cwd=ROOT, check=True)
     folder = os.path.join(ROOT, "target/package")
     os.makedirs(folder, exist_ok=True)
     text, missing = licences()

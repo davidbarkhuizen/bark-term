@@ -1,11 +1,11 @@
 //! Settings that can be different for single workspaces: the toolboxes, and the
 //! user's own instructions.
 
-use std::env;
 use std::path::{Path, PathBuf};
 
 use toml::{Table, Value};
 
+use crate::config;
 use crate::tools::servers::is_name;
 use crate::tools::{Boxes, State, Toolbox};
 
@@ -29,6 +29,8 @@ impl<T: Default> Default for Scoped<T> {
     }
 }
 
+const AS_TABLES: &str = "workspaces must be written as [[….workspaces]]";
+
 impl<T> Scoped<T> {
     /// Reads a section. `one` reads what can be there in general and for each
     /// workspace.
@@ -36,11 +38,11 @@ impl<T> Scoped<T> {
         let workspaces = match values.remove("workspaces") {
             None => Vec::new(),
             Some(Value::Array(workspaces)) => workspaces,
-            Some(_) => return Err("workspaces must be written as [[….workspaces]]".into()),
+            Some(_) => return Err(AS_TABLES.into()),
         };
         let workspace = |value| {
             let Value::Table(mut values) = value else {
-                return Err("workspaces must be written as [[….workspaces]]".to_owned());
+                return Err(AS_TABLES.to_owned());
             };
             let folder = values.remove("folder");
             let folder = folder.as_ref().and_then(Value::as_str);
@@ -76,13 +78,7 @@ fn real(path: PathBuf) -> PathBuf {
 
 /// `~/` is the user's own folder.
 fn absolute(folder: &str) -> Result<PathBuf, String> {
-    let path = match folder.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            let home = env::var_os("HOME").ok_or("HOME is not set")?;
-            PathBuf::from(home).join(rest.trim_start_matches('/'))
-        }
-        _ => PathBuf::from(folder),
-    };
+    let path = config::expand(folder);
     if path.is_absolute() {
         Ok(path)
     } else {
@@ -139,7 +135,7 @@ impl Instructions {
             let mut text = String::new();
             for (name, value) in values {
                 if name != "instructions" {
-                    return Err(format!("there is no setting \"{name}\" there"));
+                    return Err(super::unknown(&name));
                 }
                 let given = value.as_str().ok_or("instructions must be text")?;
                 given.trim().clone_into(&mut text);

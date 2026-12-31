@@ -401,10 +401,7 @@ impl<'a> Builder<'a> {
                 ..
             }) => {
                 look.link = Some(self.links.len());
-                self.links.push(match link_type {
-                    LinkType::Email => format!("mailto:{dest_url}"),
-                    _ => dest_url.into_string(),
-                });
+                self.links.push(whole_address(link_type, &dest_url));
                 run.looks.push(look);
             }
             Event::Start(Tag::Image { dest_url, .. }) => {
@@ -440,6 +437,21 @@ impl<'a> Builder<'a> {
 
 const TASK_DONE: &str = "[x]";
 const TASK_OPEN: &str = "[ ]";
+
+/// Whether a link with this scheme may be followed. Others could make the
+/// desktop run any program.
+pub fn is_web(scheme: &str) -> bool {
+    let known = ["http", "https", "mailto"];
+    known.iter().any(|name| scheme.eq_ignore_ascii_case(name))
+}
+
+/// Where a link goes. An address for mail has no scheme of its own.
+fn whole_address(kind: LinkType, address: &str) -> String {
+    match kind {
+        LinkType::Email => format!("mailto:{address}"),
+        _ => address.to_owned(),
+    }
+}
 
 #[cfg(test)]
 mod tests;

@@ -6,7 +6,7 @@ use std::time::Instant;
 use yoke_core::Rope;
 use yoke_workspace::{Fingerprint, SaveError};
 
-use super::{App, ONLY_IN_DIALOG};
+use super::{App, STILL_ARRIVING};
 use crate::app::{Focus, shown, shown_folder};
 use crate::disk::{self, Job};
 use crate::export::{Export, Format, Version, zone};
@@ -14,17 +14,12 @@ use crate::prompt::{Action, Item, List, PathField, Prompt};
 
 impl App {
     pub(in crate::app) fn choose_export(&mut self) {
-        let Some(dialog) = &self.document().dialog else {
-            self.notice = ONLY_IN_DIALOG.into();
+        let Some(dialog) = self.need_messages() else {
             return;
         };
-        if dialog.is_empty() {
-            self.notice = "there is nothing in this dialog yet".into();
-            return;
-        }
         if dialog.running.is_some() {
             // Half a reply would look like a whole one.
-            self.notice = "a reply is still arriving: wait for it, or stop it".into();
+            self.notice = STILL_ARRIVING.into();
             return;
         }
         let item = |title: &str, note: &str, format, version| Item {
@@ -89,12 +84,12 @@ impl App {
             text,
             expected,
             open: self.other_paths(None),
-            workspace: self.tree.as_ref().map(|tree| tree.root.clone()),
+            workspace: self.root(),
         });
         if self.disk.send(job).is_ok() {
             self.exporting += 1;
         } else {
-            self.notice = "NOT saved: the part of yoke that writes files has failed".into();
+            self.cannot_write();
         }
     }
 
@@ -122,10 +117,7 @@ impl App {
                     vec![('o', "Overwrite it", action)],
                 );
             }
-            Err(error) => {
-                self.flow = None;
-                self.notice = format!("NOT saved: {}: {error}", shown(path));
-            }
+            Err(error) => self.not_saved(path, &error),
         }
     }
 }

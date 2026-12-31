@@ -4,11 +4,12 @@ mod export;
 mod messages;
 mod steps;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::thread;
 
 use super::*;
+use crate::tools::tests::http::{Request, closed};
 
 /// One question to the server.
 struct Asked {
@@ -39,10 +40,8 @@ impl Asked {
     }
 
     /// Waits until the editor closes the connection.
-    fn closed(mut self) {
-        let wait = Some(Duration::from_secs(10));
-        self.stream.set_read_timeout(wait).unwrap();
-        assert!(matches!(self.stream.read(&mut [0]), Ok(0)));
+    fn closed(self) {
+        closed(self.stream);
     }
 }
 
@@ -88,24 +87,14 @@ fn dialog_set(more: &str) -> (Run, Receiver<Asked>) {
 
 /// The first question loads a model, and only then has `late` a size.
 fn serve(mut stream: TcpStream, asked: &Sender<Asked>, loaded: &mut bool) {
-    let mut reader = BufReader::new(stream.try_clone().unwrap());
-    let (mut first, mut line, mut length) = (String::new(), String::new(), 0);
-    reader.read_line(&mut first).unwrap();
-    while reader.read_line(&mut line).unwrap() > 2 {
-        let lower = line.to_lowercase();
-        if let Some(value) = lower.strip_prefix("content-length:") {
-            length = value.trim().parse().unwrap();
-        }
-        line.clear();
-    }
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body).unwrap();
+    let request = Request::read(&stream);
+    let first = &request.line;
     write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
     if first.starts_with("GET /api/tags") {
         let models = r#"{"models":[{"name":"small:latest"},{"name":"big","remote_model":"b"}]}"#;
         write!(stream, "{models}").unwrap();
     } else if first.starts_with("POST /api/show") {
-        let big = String::from_utf8(body).unwrap().contains("big");
+        let big = request.json()["model"] == "big";
         let details = if big {
             r#"{"thinking":{"values":["low","high"]},"serving_context_length":8,"capabilities":[]}"#
         } else {
@@ -113,7 +102,7 @@ fn serve(mut stream: TcpStream, asked: &Sender<Asked>, loaded: &mut bool) {
         };
         write!(stream, "{details}").unwrap();
     } else if first.starts_with("POST /api/chat") {
-        let mut body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let mut body = request.json();
         let messages = body["messages"].as_array_mut().unwrap();
         // A dialog from an older yoke has none.
         let first = if messages[0]["role"] == "system" {
@@ -141,7 +130,7 @@ impl Run {
     fn finish_files(&self) {
         let (send, done) = channel();
         self.app.keep_dialogs(crate::dialogs::Job::Finish(send));
-        done.recv_timeout(Duration::from_secs(10)).unwrap();
+        done.recv_timeout(WAIT).unwrap();
     }
 
     /// Waits until the row above the messages contains something.
@@ -160,23 +149,62 @@ impl Run {
     /// Waits until the screen contains something, and returns its rows.
     #[track_caller]
     fn shows(&mut self, text: &str) -> Vec<String> {
-        let end = Instant::now() + Duration::from_secs(10);
-        loop {
-            let screen = self.screen();
+        self.wait(text, |run| {
+            let screen = run.screen();
             if screen.iter().any(|row| row.contains(text)) {
-                return screen;
+                return Some(screen);
             }
-            assert!(Instant::now() < end, "no {text:?}: {screen:#?}");
-            self.app.ask_for_dialog();
-            if let Ok(message) = self.messages.recv_timeout(Duration::from_millis(5)) {
-                self.app.handle(message);
+            run.app.ask_for_dialog();
+            None
+        })
+    }
+}
+
+fn front(app: &App) -> &Dialog {
+    app.documents[app.current].dialog.as_ref().unwrap()
+}
+
+impl Run {
+    fn send(&mut self, question: &str) {
+        self.typed(question);
+        self.press("enter");
+    }
+
+    /// Waits until no reply is arriving any more.
+    #[track_caller]
+    fn ended(&mut self) {
+        self.until("end of the reply", |app| !front(app).is_replying());
+    }
+
+    /// Opens the folder of the test. It leaves the dialog as much room as before.
+    fn open_workspace(&mut self) {
+        self.app.open(self.place.clone(), false);
+        self.until("workspace", |app| app.tree.is_some());
+        self.app.toggle_tree();
+        self.app.focus = Focus::Editor;
+    }
+
+    /// How many rows the messages have.
+    fn height(&mut self) -> usize {
+        self.app.document().page().unwrap().sheet.height()
+    }
+
+    /// Waits until the messages have more rows, or fewer.
+    #[track_caller]
+    fn gets_higher(&mut self, before: usize) {
+        self.wait("other height", |run| {
+            if run.height() != before {
+                return Some(());
             }
-        }
+            run.screen();
+            run.app.ask_for_dialog();
+            None
+        });
     }
 }
 
 fn next(asked: &Receiver<Asked>) -> Asked {
-    asked.recv_timeout(Duration::from_secs(10)).unwrap()
+    asked.recv_timeout(WAIT).unwrap()
 }
 
 #[test]
@@ -215,8 +243,7 @@ fn a_dialog_goes_on() {
     let rows: Vec<_> = screen[3..7].iter().map(|row| without_bar(row)).collect();
     assert_eq!(rows, expected, "{screen:#?}");
     // A second question would cost twice.
-    run.typed("next");
-    run.press("enter");
+    run.send("next");
     assert!(run.app.notice.contains("still arriving"));
     assert_eq!(run.text(), "next");
     first.end();
@@ -232,8 +259,7 @@ fn a_dialog_goes_on() {
 #[test]
 fn a_stopped_question_comes_back_and_is_not_sent_again() {
     let (mut run, asked) = dialog();
-    run.typed("one");
-    run.press("enter");
+    run.send("one");
     let mut first = next(&asked);
     first.reply("part");
     run.shows("part");
@@ -321,8 +347,7 @@ fn new_text_after_sending_is_kept_too() {
 #[test]
 fn the_end_stays_in_sight_unless_the_user_scrolls_up() {
     let (mut run, asked) = dialog();
-    run.typed("go");
-    run.press("enter");
+    run.send("go");
     let mut reply = next(&asked);
     for i in 0..20 {
         reply.reply(&format!("row {i}\\n\\n"));
@@ -332,20 +357,8 @@ fn the_end_stays_in_sight_unless_the_user_scrolls_up() {
     run.press("f9");
     run.press("up");
     reply.reply("row 20\\n\\n");
-    let height = |app: &App| {
-        let dialog = app.documents[0].dialog.as_ref().unwrap();
-        dialog.page.sheet.height()
-    };
-    let before = height(&run.app);
-    let end = Instant::now() + Duration::from_secs(10);
-    while height(&run.app) == before {
-        assert!(Instant::now() < end);
-        run.screen();
-        run.app.ask_for_dialog();
-        if let Ok(message) = run.messages.recv_timeout(Duration::from_millis(5)) {
-            run.app.handle(message);
-        }
-    }
+    let before = run.height();
+    run.gets_higher(before);
     let screen = run.screen();
     assert!(!screen.concat().contains("row 20"), "{screen:#?}");
     run.press("ctrl+end");
@@ -380,12 +393,7 @@ fn typing_in_the_messages_goes_to_the_box() {
     let (mut run, _asked) = dialog();
     run.screen();
     let click = |run: &mut Run| {
-        run.event(Event::Mouse(MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: 5,
-            row: 4,
-            modifiers: KeyModifiers::NONE,
-        }));
+        run.event(mouse_event(LEFT, 5, 4));
         assert_eq!(run.app.focus, Focus::Preview);
     };
     click(&mut run);
@@ -442,8 +450,7 @@ fn a_dialog_is_kept_and_goes_on_where_it_was() {
     assert_eq!(run.app.notice, "there are no dialogs yet");
     run.exchange(&asked, "one", "first");
     // Closing in the middle keeps what has arrived.
-    run.typed("two");
-    run.press("enter");
+    run.send("two");
     let mut second = next(&asked);
     second.reply("part");
     run.shows("part");
@@ -472,8 +479,7 @@ fn a_dialog_is_kept_and_goes_on_where_it_was() {
     let screen = run.shows("[stopped: not part of what is sent next]");
     assert!(screen[0].contains("dialog: one"), "{screen:#?}");
     assert!(!run.app.document().modified());
-    run.typed("three");
-    run.press("enter");
+    run.send("three");
     let third = next(&asked);
     assert!(third.body.contains("\"small\"") && third.body.contains("first"));
     assert!(third.body.contains("three") && !third.body.contains("part"));
@@ -508,8 +514,7 @@ fn dialogs_are_cleared_after_asking() {
 #[test]
 fn quitting_waits_until_the_reply_is_kept() {
     let (mut run, asked) = dialog();
-    run.typed("one");
-    run.press("enter");
+    run.send("one");
     let mut reply = next(&asked);
     reply.reply("part");
     run.shows("part");
@@ -529,8 +534,7 @@ fn quitting_waits_until_the_reply_is_kept() {
 fn a_dialog_that_cannot_be_kept_says_so() {
     let (mut run, asked) = dialog();
     fs::write(run.path("state/dialogs"), "").unwrap();
-    run.typed("one");
-    run.press("enter");
+    run.send("one");
     run.header("[not kept]");
     assert!(run.app.notice.contains("not being kept"));
     next(&asked).end();
@@ -556,8 +560,7 @@ fn the_model_and_its_thinking_can_be_changed() {
     assert_eq!(run.listed(), ["default", "low", "high"]);
     run.typed("high");
     run.press("enter");
-    run.typed("two");
-    run.press("enter");
+    run.send("two");
     let second = next(&asked);
     assert!(second.body.contains("\"big\"") && second.body.contains("\"think\":\"high\""));
     assert!(second.body.contains("first"));
@@ -570,16 +573,14 @@ fn the_share_of_the_context_is_after_the_server() {
     let (mut run, asked) = dialog_with("num-ctx = 100");
     // Nothing is known before the first reply has ended.
     assert!(!run.screen()[1].contains('%'));
-    run.typed("one");
-    run.press("enter");
+    run.send("one");
     let first = next(&asked);
     run.header("  waiting 0:0");
     assert!(!run.screen()[1].contains('%'));
     first.end();
     run.header(" 7%  7 of 100  small");
     // It stays while the next one arrives.
-    run.typed("two");
-    run.press("enter");
+    run.send("two");
     let mut second = next(&asked);
     second.reply("part");
     run.header(" 7%  replying 0:0");
@@ -594,12 +595,10 @@ fn the_share_of_the_context_is_after_the_server() {
 #[test]
 fn without_a_count_there_is_no_percentage() {
     let (mut run, asked) = dialog_with("num-ctx = 100");
-    run.typed("one");
-    run.press("enter");
+    run.send("one");
     next(&asked).end();
     run.header(" 7%  7 of 100");
-    run.typed("two");
-    run.press("enter");
+    run.send("two");
     // An older number would be too low.
     next(&asked).send(r#"{"done":true,"done_reason":"stop"}"#);
     run.until("no share", |app| {
@@ -616,8 +615,7 @@ fn a_size_that_is_known_late_counts_from_then_on() {
     fs::write(run.path("config/llm.toml"), text).unwrap();
     run.press("f4");
     run.header("late  think: default");
-    run.typed("one");
-    run.press("enter");
+    run.send("one");
     next(&asked).end();
     run.header(" 7%");
     run.header("  7 of 100  late");
@@ -643,7 +641,11 @@ fn the_users_text_has_a_mark() {
     run.press("enter");
     next(&asked).end();
     run.header("7 tokens");
+    // The export says that too.
+    run.shows("[the model gave no answer]");
     // The first row of the messages is out of sight.
+    run.press("f9");
+    run.press("up");
     run.shows("> one");
     let screen = rows(&mut run);
     assert_eq!(screen[2..4], ["> one", ""], "{screen:#?}");
@@ -658,8 +660,7 @@ fn without_a_model_sending_asks_for_one() {
     fs::write(&path, text.replace("model = \"small\"\n", "")).unwrap();
     run.press("f4");
     run.header("no model: use Change LLM Model");
-    run.typed("one");
-    run.press("enter");
+    run.send("one");
     run.until("models", |app| app.prompt.is_some());
     run.press("enter");
     run.header("small:latest  think: default");
@@ -737,8 +738,7 @@ fn files_and_selections_are_attached() {
     assert!(rule(&mut run).contains("; a.txt"));
     run.press("backspace");
     assert!(!rule(&mut run).contains("; a.txt"));
-    run.typed("why?");
-    run.press("enter");
+    run.send("why?");
     let first = next(&asked);
     let sent = r#""a.txt, lines 1-2:\n```\none\ntwo\n```\n\nwhy?""#;
     assert!(first.body.contains(sent), "{}", first.body);
@@ -788,8 +788,7 @@ fn a_reply_can_be_copied_or_opened() {
 #[test]
 fn past_thinking_can_be_shown() {
     let (mut run, asked) = dialog();
-    run.typed("one");
-    run.press("enter");
+    run.send("one");
     let mut first = next(&asked);
     let thinking: Vec<_> = (0..20).map(|i| format!("step {i}.")).collect();
     let thinking = thinking.join("\\n");
@@ -821,8 +820,7 @@ fn past_thinking_can_be_shown() {
     run.press("enter");
     run.shows("step 0.");
     // It is sent, shown or not, and new messages are followed again.
-    run.typed("two");
-    run.press("enter");
+    run.send("two");
     let mut second = next(&asked);
     assert!(second.body.contains("step 19."));
     second.reply("last");
@@ -834,10 +832,7 @@ fn past_thinking_can_be_shown() {
 #[test]
 fn steps_are_shown_folded_and_sent_again() {
     let (mut run, asked) = dialog();
-    run.app.open(run.place.clone(), false);
-    run.until("workspace", |app| app.tree.is_some());
-    run.app.toggle_tree();
-    run.app.focus = Focus::Editor;
+    run.open_workspace();
     let question = |tools: &str| {
         format!(
             r#"{{"from":"user","server":"ollama","model":"small","text":"one","tools":"{tools}"}}"#
@@ -898,12 +893,7 @@ fn steps_are_shown_folded_and_sent_again() {
     };
     let click = |run: &mut Run| {
         for kind in [MouseEventKind::Down, MouseEventKind::Up] {
-            run.event(Event::Mouse(MouseEvent {
-                kind: kind(MouseButton::Left),
-                column: 3,
-                row: 8,
-                modifiers: KeyModifiers::NONE,
-            }));
+            run.event(mouse_event(kind(MouseButton::Left), 3, 8));
         }
     };
     click(&mut run);
@@ -919,8 +909,7 @@ fn steps_are_shown_folded_and_sent_again() {
 
     // The user agrees again, as this may be another workspace.
     run.header("small");
-    run.typed("two");
-    run.press("enter");
+    run.send("two");
     let second = next(&asked).body;
     let body: serde_json::Value = serde_json::from_str(&second).unwrap();
     assert_eq!(body["tools"].as_array().unwrap().len(), 3);
@@ -945,8 +934,7 @@ fn steps_are_shown_folded_and_sent_again() {
     run.until("opened", |app| app.wait.is_none());
     run.shows("done");
     run.header("small");
-    run.typed("two");
-    run.press("enter");
+    run.send("two");
     let body = serde_json::from_str(&next(&asked).body).unwrap();
     assert_eq!(roles(&body), ["user", "assistant", "user"]);
     assert_eq!(body.get("tools"), None);

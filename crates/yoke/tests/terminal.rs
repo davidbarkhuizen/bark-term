@@ -134,9 +134,14 @@ impl Editor {
 
     #[track_caller]
     fn shows(&self, wanted: &str) {
+        self.wait(wanted, || self.text().contains(wanted));
+    }
+
+    #[track_caller]
+    fn wait(&self, what: &str, done: impl Fn() -> bool) {
         let end = Instant::now() + Duration::from_secs(10);
-        while !self.text().contains(wanted) {
-            assert!(Instant::now() < end, "no {wanted:?} in:\n{}", self.text());
+        while !done() {
+            assert!(Instant::now() < end, "no {what:?} in:\n{}", self.text());
             thread::sleep(Duration::from_millis(5));
         }
     }
@@ -590,9 +595,5 @@ fn nothing_uses_the_network_before_a_dialog() {
 
     // A dialog does use it, and is noticed here.
     editor.send(b"\x1bOS");
-    let end = Instant::now() + Duration::from_secs(10);
-    while listener.accept().is_err() {
-        assert!(Instant::now() < end, "no connection:\n{}", editor.text());
-        thread::sleep(Duration::from_millis(5));
-    }
+    editor.wait("connection", || listener.accept().is_ok());
 }

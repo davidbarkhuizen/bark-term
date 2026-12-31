@@ -1,31 +1,15 @@
 //! Questions of a model to another one, which the user agrees to.
 
 use super::*;
-use crate::tools::external::tests::{Put, fake};
-
-const WAIT: Duration = Duration::from_secs(10);
 
 fn ask(question: &str) -> String {
     json!({ "question": question }).to_string()
 }
 
-/// A dialog in a workspace, with the toolbox open.
-fn with_box(more: &str) -> (Run, Receiver<Asked>, Receiver<Put>) {
-    let (address, put) = fake();
-    let settings = format!(
-        "{more}\n[toolboxes]\ntime = 'off'\nexternal-llm = 'open'\n\
-         [external-llm]\naddress = '{address}'"
-    );
-    let (run, asked) = in_workspace(dialog_set(&settings));
-    (run, asked, put)
-}
-
 impl Run {
     #[track_caller]
     fn asks_about(&mut self, question: &str) {
-        self.until("question", |app| app.prompt.is_some());
-        let expected = format!("Send this question to brave.ai? \"{question}\"");
-        assert_eq!(self.question(), expected);
+        self.asks(&format!("Send this question to brave.ai? \"{question}\""));
     }
 
     fn sent_lines(&self) -> Vec<Value> {
@@ -63,15 +47,12 @@ fn a_question_is_sent_only_after_the_user_has_agreed() {
         assert_eq!(run.sent_lines()[0]["question"], "Which version?");
         question.answer("It is **7**.");
         // The answer goes to the model without another question.
-        let mut second = run.next(&asked);
+        let second = run.next(&asked);
         assert!(second.results()[0].starts_with("Answer of another model, brave.ai."));
         assert!(second.results()[0].ends_with("\n\nIt is **7**."));
-        second.reply("seven");
-        second.end();
-        run.until("reply", |app| !front(app).is_replying());
+        run.ends(second, "seven");
         assert!(run.app.used_tools());
-        let from: Vec<_> = run.kept()[1..].iter().map(|l| l["from"].clone()).collect();
-        assert_eq!(from, ["user", "asked", "step", "model"]);
+        assert_eq!(run.kinds(), ["user", "asked", "step", "model"]);
     }
 }
 
@@ -128,13 +109,12 @@ fn stopping_after_sending_leaves_the_question_in_the_file() {
     run.answer("w");
     let question = put.recv_timeout(WAIT).unwrap();
     run.press("esc");
-    run.until("stopped", |app| !front(app).is_replying());
+    run.ended();
     question.closed();
     run.shows("▸ query_external_llm one?: sent, but there is no answer");
     run.shows("▸ query_external_llm two?: stopped before it was sent");
     let lines = run.kept();
-    let from: Vec<_> = lines[1..].iter().map(|l| l["from"].clone()).collect();
-    assert_eq!(from, ["user", "asked", "step", "model"]);
+    assert_eq!(run.kinds(), ["user", "asked", "step", "model"]);
     assert_eq!(lines[2]["question"], "one?");
 
     // The model knows that it asked. Stopping instead of an answer to yoke's
@@ -152,7 +132,7 @@ fn stopping_after_sending_leaves_the_question_in_the_file() {
     run.asks_about("one?");
     run.press("esc");
     run.press("esc");
-    run.until("stopped", |app| !front(app).is_replying());
+    run.ended();
     run.quiet();
     assert!(put.try_recv().is_err() && asked.try_recv().is_err());
     assert_eq!(run.sent_lines().len(), 1);
@@ -200,7 +180,7 @@ fn all_of_a_long_question_is_shown() {
     run.send("why?");
     run.next(&asked)
         .call(&[("query_external_llm", &ask(&question))]);
-    run.until("question", |app| app.prompt.is_some());
+    run.waits_for_answer();
     let screen = run.screen_of(24);
     let rows: String = screen.iter().map(|row| row.trim()).collect();
     let bare = |text: &str| text.replace(' ', "");

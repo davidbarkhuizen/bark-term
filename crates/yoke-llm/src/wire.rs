@@ -297,12 +297,17 @@ pub fn ollama_details(shown: &Value) -> Details {
 
 /// A model in Ollama's list of those that are loaded.
 fn loaded<'a>(running: &'a Value, model: &str) -> Option<&'a Value> {
-    let latest = format!("{model}:latest");
     let mut models = running["models"].as_array().into_iter().flatten();
     models.find(|running| {
         let name = running["name"].as_str();
-        name == Some(model) || name == Some(&latest)
+        name.is_some_and(|name| is_model(name, model))
     })
+}
+
+/// Whether Ollama means this model by a name. It shows the version, which can
+/// be left out if it is the latest.
+pub fn is_model(name: &str, model: &str) -> bool {
+    name == model || name.strip_suffix(":latest") == Some(model)
 }
 
 /// The size of the context that a model was loaded with, in tokens.

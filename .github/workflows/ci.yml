@@ -28,8 +28,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
-      # The rust-version in Cargo.toml.
-      - run: rustup toolchain install 1.96 --profile minimal && rustup default 1.96
+      - run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal && rustup default "$version"
       - uses: Swatinem/rust-cache@v2.9.3
       - run: cargo check --workspace --locked
 

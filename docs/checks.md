@@ -116,7 +116,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-38 | `without_a_count_there_is_no_percentage`, `a_size_that_is_known_late_counts_from_then_on`, `a_loaded_model_has_a_size` | |
 | LLM-39 | `the_percentage_is_never_too_good` | |
 | LLM-40 | `the_whole_dialog_is_sent_as_each_server_wants_it` | |
-| LLM-41, LLM-45 | `a_question_with_tools_can_be_stopped_anywhere`, `enter_goes_on_in_the_same_round`, `another_message_takes_the_steps_along_with_a_note`, `stopping_after_sending_leaves_the_question_in_the_file`, `a_question_for_others_is_known_even_if_nothing_came_of_it`, `the_terminal_keeps_the_steps_of_a_stopped_question` | |
+| LLM-41, LLM-45 | `a_question_with_tools_can_be_stopped_anywhere`, `enter_goes_on_in_the_same_round`, `another_message_takes_the_steps_along_with_a_note`, `stopping_after_sending_leaves_the_question_in_the_file`, `a_question_for_others_is_known_even_if_nothing_came_of_it`, `the_terminal_keeps_the_steps_of_a_stopped_question`, `a_model_in_the_terminal_hears_of_a_question_that_was_stopped`, `tools_are_off_while_the_settings_have_a_mistake` | |
 | LLM-42 | `enter_goes_on_in_the_same_round`, `a_question_that_went_on_has_only_its_last_reply`, `going_on_needs_what_the_steps_are_made_of` | |
 | LLM-43, LLM-44 | `another_message_takes_the_steps_along_with_a_note`, `the_detail_has_all_of_it` | |
 | LLM-46, LLM-48 | `a_server_that_is_away_is_waited_for` | |
@@ -209,7 +209,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | APPR-9 | `the_settings_decide_about_every_action`, `a_classifier_cannot_allow_what_is_off_or_out_of_reach` | |
 | APPR-10 | `a_stand_in_that_refuses_says_so_only_to_the_user`, `a_stand_in_that_asks_leaves_it_to_the_user` | Tab 18 |
 | APPR-11 | `a_classifier_gets_all_of_an_action_and_only_what_the_user_would_be_asked` | |
-| APPR-12 | `what_the_user_does_while_a_classifier_decides_counts` | |
+| APPR-12 | `what_the_user_does_while_a_classifier_decides_counts`, `what_a_stand_in_said_is_kept_if_the_user_stops` | |
 | APPR-13 | `whatever_goes_wrong_the_user_is_asked`, `if_a_classifier_fails_the_user_is_asked` | |
 | APPR-14 | `a_change_that_is_worked_out_again_is_decided_again`, `what_the_user_does_while_a_classifier_decides_counts` | |
 | APPR-15 | `a_stand_in_that_allows_takes_the_place_of_the_user`, and the two for the other answers | Tab 18 |

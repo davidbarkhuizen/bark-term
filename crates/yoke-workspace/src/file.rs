@@ -411,6 +411,14 @@ enum Step {
 
 type Fail<'a> = &'a mut dyn FnMut(Step) -> io::Result<()>;
 
+/// Fails if the file has another text than expected.
+fn is_unchanged(path: &Path, expected: &Fingerprint) -> Result<(), SaveError> {
+    match Fingerprint::of(path, expected)? {
+        found if found.same_text(expected) => Ok(()),
+        found => Err(SaveError::Changed(found)),
+    }
+}
+
 fn save_with(
     path: &Path,
     text: &Rope,
@@ -419,10 +427,7 @@ fn save_with(
     store: Option<&Store>,
     fail: Fail,
 ) -> Result<Saved, SaveError> {
-    let check = || match Fingerprint::of(path, expected)? {
-        found if found.same_text(expected) => Ok(()),
-        found => Err(SaveError::Changed(found)),
-    };
+    let check = || is_unchanged(path, expected);
     check()?;
     let old = match fs::metadata(path) {
         Ok(meta) => {
@@ -569,24 +574,9 @@ fn save_in_place(
         store.remove(&previous);
         store.remove(&new_text);
     };
-    match Fingerprint::of(path, expected) {
-        Ok(found) if found.same_text(expected) => {}
-        Ok(found) => {
-            clean_up();
-            return Err(SaveError::Changed(found));
-        }
-        Err(error) => {
-            clean_up();
-            return Err(error.into());
-        }
-    }
-    let mut file = match OpenOptions::new().write(true).open(path) {
-        Ok(file) => file,
-        Err(error) => {
-            clean_up();
-            return Err(error.into());
-        }
-    };
+    is_unchanged(path, expected).inspect_err(|_| clean_up())?;
+    let file = OpenOptions::new().write(true).open(path);
+    let mut file = file.inspect_err(|_| clean_up())?;
     let written = (|| {
         let hash = write(&mut file, text, bom)?;
         fail(Step::WriteInPlace)?;

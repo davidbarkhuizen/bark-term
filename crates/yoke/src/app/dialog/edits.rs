@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::thread;
 
 use yoke_core::{Format, Selection};
 use yoke_llm::Call;
@@ -13,11 +12,10 @@ use yoke_tui::printable;
 use yoke_workspace::{Fingerprint, LoadError, Loaded, is_free};
 
 use super::steps::{REFUSED, UNTIL_THEN};
-use super::{App, AppMessage, Update};
+use super::{App, Dialog, Update};
 use crate::app::Focus;
 use crate::approval::{About, Approval, By};
 use crate::disk::{Id, Job, Made, NotSaved, Save, SaveAll, SavedFile, load};
-use crate::document::Document;
 use crate::prompt::Action;
 use crate::tools::{self, Change, Kind, Known, Outcome, Seen, Workspace, is_creating};
 use crate::words::count;
@@ -33,10 +31,7 @@ type Options = Vec<(char, &'static str, Action)>;
 impl App {
     /// The changes of the last step, for each file in order.
     fn changes(&self, id: Id) -> Vec<(PathBuf, Vec<Change>)> {
-        let dialog = self
-            .index(id)
-            .and_then(|i| self.documents[i].dialog.as_ref());
-        let step = dialog.and_then(|d| d.exchanges.last()?.steps.last());
+        let step = self.dialog_of(id).and_then(Dialog::step);
         let outcomes = step.into_iter().flat_map(|step| &step.calls);
         let mut files: Vec<(PathBuf, Vec<Change>)> = Vec::new();
         for change in outcomes.filter_map(|(_, outcome)| outcome.change.clone()) {
@@ -80,9 +75,8 @@ impl App {
         let mut question = parts.join(", and ") + "?";
         question[..1].make_ascii_uppercase();
         for (path, all) in &files {
-            let open = self.documents.iter();
-            let mut open = open.filter(|d| d.path.as_ref() == Some(path) && d.modified());
-            if open.next().is_some() {
+            let open = self.index_of(path);
+            if open.is_some_and(|index| self.documents[index].modified()) {
                 let then = if replaces(all) {
                     "which is replaced too"
                 } else {
@@ -110,7 +104,7 @@ impl App {
 
     /// Refused if nobody has allowed them.
     pub(super) fn decide_changes(&mut self, id: Id, by: Option<By>) {
-        let waiting = |dialog: &&mut super::Dialog| dialog.is_waiting_for_changes();
+        let waiting = |dialog: &&mut Dialog| dialog.is_waiting_for_changes();
         if self.dialog(id).filter(waiting).is_none() {
             return;
         }
@@ -128,11 +122,10 @@ impl App {
             self.make_changes(id, Files::new());
             return;
         }
-        let sender = self.sender.clone();
         let Some(number) = self.does(id, "changing") else {
             return;
         };
-        thread::spawn(move || {
+        self.in_background(id, move |send| {
             let files = closed.into_iter().map(|(path, new)| {
                 let loaded = if new && !is_free(&path) {
                     Err(io::Error::from(io::ErrorKind::AlreadyExists).into())
@@ -141,8 +134,7 @@ impl App {
                 };
                 (path, loaded)
             });
-            let update = Update::Loaded(number, files.collect());
-            let _ = sender.send(AppMessage::Dialog(id, update));
+            send(Update::Loaded(number, files.collect()));
         });
     }
 
@@ -150,8 +142,8 @@ impl App {
     pub(super) fn make_changes(&mut self, id: Id, mut files: Files) {
         let changes = self.changes(id);
         let same = |(path, changes): &(PathBuf, Vec<Change>)| {
-            let open = |d: &&Document| d.path.as_ref() == Some(path);
-            match (changes[0].seen, self.documents.iter().find(open)) {
+            let open = self.index_of(path).map(|index| &self.documents[index]);
+            match (changes[0].seen, open) {
                 (Seen::Open { id, version }, Some(d)) => {
                     d.id == id && d.buffer.version() == version && !d.lossy
                 }
@@ -172,7 +164,7 @@ impl App {
             return;
         }
         let agreed = self.edits(id).any(|(_, o)| o.by == Some(By::User));
-        let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
+        let workspace = self.root();
         let (mut made, mut saves, mut new) = (Vec::new(), Vec::new(), Vec::new());
         // Files whose changes stay in the editor.
         let mut unsaved = Vec::new();
@@ -195,10 +187,10 @@ impl App {
             if let Some(Ok((loaded, format))) = files.remove(&path) {
                 self.open_behind(path.clone(), loaded, format, changes[0].place.start);
             }
-            let open = |d: &&mut Document| d.path.as_ref() == Some(&path);
-            let Some(document) = self.documents.iter_mut().find(open) else {
+            let Some(index) = self.index_of(&path) else {
                 continue;
             };
+            let document = &mut self.documents[index];
             document.buffer.end_step();
             // Unsaved text of the user is theirs to save, unless they have
             // agreed that it is replaced.
@@ -266,7 +258,7 @@ impl App {
                     outcome.refuse(call, "it could not be written");
                 }
             }
-            self.notice = "NOT saved: the part of yoke that writes files has failed".into();
+            self.cannot_write();
             self.send_step(id);
         }
     }
@@ -363,8 +355,7 @@ impl App {
 
     /// Opens a file that was just created. Returns its tab.
     fn open_new(&mut self, file: SavedFile) -> usize {
-        let open = |d: &Document| d.path.as_ref() == Some(&file.path);
-        if let Some(index) = self.documents.iter().position(open) {
+        if let Some(index) = self.index_of(&file.path) {
             // The user was faster.
             self.check(index);
             return index;
@@ -399,16 +390,14 @@ impl App {
         let Some(number) = self.does(id, "changing") else {
             return;
         };
-        let sender = self.sender.clone();
         let workspace = self.workspace_for_edits(id);
         let calls: Vec<Call> = self.edits(id).map(|(call, _)| call.clone()).collect();
-        thread::spawn(move || {
+        self.in_background(id, move |send| {
             let outcomes = match workspace() {
                 Some(workspace) => workspace.run(&calls, &AtomicBool::new(false)),
                 None => Vec::new(),
             };
-            let update = Update::WorkedOut(number, outcomes);
-            let _ = sender.send(AppMessage::Dialog(id, update));
+            send(Update::WorkedOut(number, outcomes));
         });
     }
 
@@ -417,7 +406,8 @@ impl App {
             // Nothing about the new text.
             let mut taken = Vec::new();
             for ((call, _), outcome) in self.edits(id).zip(&outcomes) {
-                let own = is_creating(call) && outcome.failed && outcome.result != not_made();
+                let own =
+                    is_creating(call) && outcome.failed && outcome.error() != Some(tools::NOT_MADE);
                 // One that could not be created anywhere has a reason of its own.
                 let there = own && outcome.why.is_none();
                 taken.push(own.then(|| (!there).then(|| outcome.clone())));
@@ -437,7 +427,7 @@ impl App {
         for ((_, before), outcome) in self.edits(id).zip(outcomes) {
             *before = outcome;
         }
-        self.ask_for_changes(id);
+        self.rule(id, About::Changes);
         if self.dialog(id).is_some_and(|d| d.is_waiting_for_changes()) {
             self.notice = "the text has changed: look at the changes again".into();
         }
@@ -447,7 +437,7 @@ impl App {
     fn edits(&mut self, id: Id) -> impl Iterator<Item = &mut (Call, Outcome)> {
         let step = self.dialog(id).and_then(|dialog| {
             dialog.version += 1;
-            dialog.exchanges.last_mut()?.steps.last_mut()
+            dialog.step_mut()
         });
         let calls = step.into_iter().flat_map(|step| &mut step.calls);
         calls.filter(|(_, outcome)| outcome.change.is_some())
@@ -465,15 +455,13 @@ impl App {
         &self,
         id: Id,
     ) -> impl FnOnce() -> Option<Workspace> + Send + 'static {
-        let root = self.tree.as_ref().map(|tree| tree.root.clone());
+        let root = self.root();
         let (open, private) = (self.open_texts(), self.private.clone());
         let copies = self.copies.iter();
         let unsaved = copies
             .filter_map(|copy| copy.details.path.clone())
             .collect();
-        let dialog = self.index(id).map(|index| &self.documents[index]);
-        let dialog = dialog.and_then(|document| document.dialog.as_ref());
-        let messages = dialog.map_or(Vec::new(), |dialog| dialog.messages());
+        let messages = self.dialog_of(id).map_or(Vec::new(), Dialog::messages);
         move || {
             let workspace = Workspace::new(&root?, &private, open).ok()?;
             let workspace = workspace.with_known(Known::of(&messages));
@@ -519,10 +507,6 @@ fn is_new(changes: &[Change]) -> bool {
 /// Whether all of an old text goes.
 fn replaces(changes: &[Change]) -> bool {
     changes.iter().any(|change| change.kind == Kind::Replace)
-}
-
-fn not_made() -> String {
-    format!("error: {}", tools::NOT_MADE)
 }
 
 /// Whether something waits for the user, who has to see all of it.

@@ -1,46 +1,25 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use jiff::tz::Offset;
-use yoke_llm::{Kind, Usage};
+use yoke_llm::Usage;
 use yoke_syntax::markdown::{BlockKind, parse};
 
 use super::*;
 use crate::approval::By;
+use crate::dialogs::tests::plain;
 use crate::dialogs::{Attachment, Step};
-use crate::llm::Tools;
-use crate::tools::{Boxes, Served};
+use crate::tools;
 
 fn exchange(question: &str, reply: &str, end: Option<End>) -> Exchange {
     Exchange {
-        question: question.into(),
         // Late in the evening of 30 December in UTC.
         asked: Some(UNIX_EPOCH + Duration::from_secs(1_798_673_400)),
-        attached: Vec::new(),
-        kind: Kind::Ollama,
-        model: "small".into(),
-        think: None,
-        tools: Tools::Off,
-        edits: false,
-        yolo: false,
-        keeps: true,
-        note: None,
-        boxes: Boxes::default(),
-        served: Served::default(),
-        system: String::new(),
-        steps: Vec::new(),
-        thinking: String::new(),
-        reply: reply.into(),
-        usage: None,
-        end,
+        ..plain(question, reply, end)
     }
 }
 
 fn call(name: &str, arguments: &str, result: &str, why: Option<&str>) -> (Call, Outcome) {
-    let call = Call {
-        id: "x".into(),
-        name: name.into(),
-        arguments: arguments.into(),
-    };
+    let call = tools::tests::call(name, arguments);
     let why = why.map(str::to_owned);
     let outcome = Outcome::again(&call, result.into(), why.is_some(), why);
     (call, outcome)

@@ -400,7 +400,7 @@ impl Scanner<'_> {
         };
         let kind = if prefix && matches!(self.peek(0), b'"' | b'\'') {
             Kind::String
-        } else if !member && has(self.rules.keywords) {
+        } else if !member && (has(self.rules.keywords) || has(self.rules.more_keywords)) {
             self.state.value = matches!(word, "this" | "super" | "self");
             Kind::Keyword
         } else if !member && has(self.rules.constants) {

@@ -22,7 +22,7 @@ use crate::disk::Id;
 use crate::llm::{self, Tools};
 use crate::notes;
 use crate::tools::{Allowed, Asks, Boxes, Outcome, Served, is_edit};
-use crate::words::stopped_after;
+use crate::words::{block, stopped_after};
 
 const EXTENSION: &str = "jsonl";
 
@@ -88,6 +88,16 @@ pub struct Step {
     pub note: Option<String>,
 }
 
+/// A line that an older yoke takes for the end of a reply that was stopped. What
+/// comes later in the file replaces that.
+fn passing_line(mut line: Value) -> String {
+    line["time"] = time(SystemTime::now()).into();
+    line["thinking"] = "".into();
+    line["text"] = "".into();
+    line["end"] = "stopped".into();
+    format!("{line}\n")
+}
+
 fn call_to_json((call, outcome): &(Call, Outcome)) -> Value {
     json!({
         "id": call.id,
@@ -129,23 +139,17 @@ impl Step {
     }
 
     /// For something that goes to a third party now, as it may be the last
-    /// that is heard of this step. An older yoke takes it for the end of a
-    /// reply that was stopped, and what comes later in the file replaces that.
+    /// that is heard of this step.
     pub fn asked_line(&self, place: usize, asks: &Asks) -> String {
         let call = &self.calls[place];
-        let line = json!({
+        passing_line(json!({
             "from": "asked",
-            "time": time(SystemTime::now()),
             "to": asks.to,
             "question": asks.text,
             "calls": [call_to_json(call)],
-            "thinking": "",
-            "text": "",
-            "end": "stopped",
             "tokens_read": self.usage.read,
             "tokens_written": self.usage.written,
-        });
-        format!("{line}\n")
+        }))
     }
 
     fn read(line: &Value) -> Option<Self> {
@@ -261,11 +265,7 @@ impl Exchange {
     pub fn sent(&self) -> String {
         let mut sent = String::new();
         for Attachment { name, text } in &self.attached {
-            // Longer than any fence in the text, so that it cannot end early.
-            let runs = text.split(|c| c != '`').map(str::len);
-            let fence = "`".repeat(runs.max().unwrap_or(0).max(2) + 1);
-            let end = if text.ends_with('\n') { "" } else { "\n" };
-            sent += &format!("{name}:\n{fence}\n{text}{end}{fence}\n\n");
+            sent += &format!("{name}:\n{}\n\n", block("", text));
         }
         sent + &self.question
     }
@@ -292,18 +292,9 @@ impl Exchange {
         format!("{line}\n")
     }
 
-    /// For what was found about tool servers. An older yoke takes it for the
-    /// end of a reply that was stopped, and what comes later replaces that.
+    /// For what was found about tool servers.
     pub fn servers_line(&self) -> String {
-        let line = json!({
-            "from": "servers",
-            "time": time(SystemTime::now()),
-            "servers": self.served.to_json(),
-            "thinking": "",
-            "text": "",
-            "end": "stopped",
-        });
-        format!("{line}\n")
+        passing_line(json!({ "from": "servers", "servers": self.served.to_json() }))
     }
 
     pub fn reply_line(&self) -> String {
@@ -665,35 +656,12 @@ fn list(folder: &Path) -> Vec<Entry> {
     all
 }
 
-/// Year, month, day, hour, minute and second, in UTC.
-fn utc(time: SystemTime) -> [u64; 6] {
-    let seconds = time
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let mut days = seconds / 86_400;
-    let leap = |year: u64| year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let mut year = 1970;
-    while days >= 365 + u64::from(leap(year)) {
-        days -= 365 + u64::from(leap(year));
-        year += 1;
-    }
-    let february = 28 + u64::from(leap(year));
-    let mut month = 1;
-    for length in [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30] {
-        if days < length {
-            break;
-        }
-        days -= length;
-        month += 1;
-    }
-    let (hour, minute) = (seconds / 3_600 % 24, seconds / 60 % 60);
-    [year, month, days + 1, hour, minute, seconds % 60]
-}
-
+/// In UTC, without the part of a second.
 fn time(time: SystemTime) -> String {
-    let [year, month, day, hour, minute, second] = utc(time);
-    format!("{year}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+    let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let seconds = i64::try_from(since.as_secs()).ok();
+    let time = seconds.and_then(|seconds| Timestamp::from_second(seconds).ok());
+    time.unwrap_or_default().to_string()
 }
 
 fn parse_time(text: &str) -> Option<SystemTime> {
@@ -712,41 +680,58 @@ fn file_name(at: SystemTime) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::tools::external;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::mpsc::Receiver;
 
-    fn exchange(question: &str, reply: &str, end: End) -> Exchange {
+    /// With a small model on this machine, and nothing else that matters.
+    pub fn plain(question: &str, reply: &str, end: Option<End>) -> Exchange {
         Exchange {
             question: question.into(),
+            asked: None,
+            attached: Vec::new(),
+            kind: Kind::Ollama,
+            model: "small".into(),
+            think: None,
+            tools: Tools::Off,
+            edits: false,
+            yolo: false,
+            keeps: true,
+            note: None,
+            boxes: Boxes::default(),
+            served: Served::default(),
+            system: String::new(),
+            steps: Vec::new(),
+            thinking: String::new(),
+            reply: reply.into(),
+            usage: None,
+            end,
+        }
+    }
+
+    fn exchange(question: &str, reply: &str, end: End) -> Exchange {
+        Exchange {
             asked: Some(UNIX_EPOCH + Duration::from_secs(1_798_553_002)),
             attached: vec![Attachment {
                 name: "a.rs, line 2".into(),
                 text: "x\n".into(),
             }],
-            kind: Kind::Ollama,
-            model: "small".into(),
             think: Some("low".into()),
-            tools: Tools::Off,
-            edits: false,
-            yolo: false,
-            keeps: true,
             note: Some("[yoke: before]".into()),
-            boxes: Boxes::default(),
-            served: Served::default(),
             system: "be kind".into(),
-            steps: Vec::new(),
             thinking: "hm".into(),
-            reply: reply.into(),
             usage: Some(Usage {
                 read: 1,
                 written: 2,
             }),
-            end: Some(end),
+            ..plain(question, reply, Some(end))
         }
     }
+
+    /// The first line of a file.
+    const HEAD: &str = "{\"yoke_dialog\":3,\"workspace\":\"/p\"}\n";
 
     struct Keeper(Sender<Job>, Receiver<Done>);
 
@@ -936,7 +921,7 @@ mod tests {
             step.asked_line(1, &asks("two")),
         ];
         assert!(start[1].contains(r#""question":"one""#) && start[1].contains("brave.ai"));
-        let head = "{\"yoke_dialog\":3,\"workspace\":\"/p\"}\n".to_owned() + &start.concat();
+        let head = HEAD.to_owned() + &start.concat();
         let file = place.path().join("a.jsonl");
         let read = |id, more: &str| {
             fs::write(&file, head.clone() + more).unwrap();
@@ -1059,7 +1044,7 @@ mod tests {
             sent: true,
             note: Some("[yoke: soon]".into()),
         };
-        let head = "{\"yoke_dialog\":3,\"workspace\":\"/p\"}\n".to_owned();
+        let head = HEAD.to_owned();
         let begun = head + &one.question_line() + &step.line() + &one.reply_line() + &step.line();
         let file = place.path().join("a.jsonl");
         // yoke ended after the second step.

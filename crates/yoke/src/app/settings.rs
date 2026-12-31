@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use yoke_tui::{THEMES, Theme, printable};
 
-use super::{App, CHECK_AFTER};
+use super::{App, CHECK_AFTER, NO_HOME, NO_WRITER};
 use crate::config::{self, Settings};
 use crate::disk::{Change, Job};
 use crate::prompt::{Action, Item, List, Prompt};
@@ -76,7 +76,7 @@ impl App {
         let unsaved = self.settings_tab();
         let unsaved = unsaved.is_some_and(|index| self.documents[index].modified());
         let error = match self.files.settings.clone() {
-            None => "there is no home folder for settings",
+            None => NO_HOME,
             // Writing now would make the two conflict.
             Some(_) if unsaved => "settings.toml has unsaved changes",
             Some(path) => {
@@ -92,7 +92,7 @@ impl App {
                     self.notice = notice;
                     return;
                 }
-                "the part of yoke that writes files has failed"
+                NO_WRITER
             }
         };
         self.notice = format!("{notice}, but not kept: {error}");

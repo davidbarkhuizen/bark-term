@@ -2,6 +2,7 @@ mod dialog;
 
 use super::*;
 use crate::prompt::Naming;
+use crate::tools::tests::http::WAIT;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use yoke_syntax::Kind;
@@ -68,14 +69,29 @@ impl Run {
     /// Handles messages until something is so.
     #[track_caller]
     fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
-        let end = Instant::now() + Duration::from_secs(10);
-        while !done(&self.app) {
-            assert!(Instant::now() < end, "{what}: notice {:?}", self.app.notice);
-            let message = self.messages.recv_timeout(Duration::from_millis(5));
-            if let Ok(message) = message {
+        if !done(&self.app) {
+            self.wait(what, |run| {
+                run.app.tick(Instant::now());
+                done(&run.app).then_some(())
+            });
+        }
+    }
+
+    /// Handles messages until there is something to find.
+    #[track_caller]
+    fn wait<T>(&mut self, what: &str, mut find: impl FnMut(&mut Self) -> Option<T>) -> T {
+        let end = Instant::now() + WAIT;
+        loop {
+            if let Some(found) = find(self) {
+                return found;
+            }
+            if Instant::now() >= end {
+                let screen = self.screen();
+                panic!("no {what}: notice {:?}, {screen:#?}", self.app.notice);
+            }
+            if let Ok(message) = self.messages.recv_timeout(Duration::from_millis(5)) {
                 self.app.handle(message);
             }
-            self.app.tick(Instant::now());
         }
     }
 
@@ -94,6 +110,16 @@ impl Run {
                 KeyModifiers::NONE,
             )));
         }
+    }
+
+    /// A question opens by itself, and is closed again.
+    fn interrupt(&mut self) {
+        self.app.prompt = Some(Prompt::Choice {
+            question: String::new(),
+            options: Vec::new(),
+        });
+        self.app.handle(Message::Input(Input::Resized));
+        self.app.prompt = None;
     }
 
     /// Answers a question that appears by itself.
@@ -1046,14 +1072,10 @@ impl Run {
 
     #[track_caller]
     fn tree_shows(&mut self, wanted: &[&str]) {
-        let end = Instant::now() + Duration::from_secs(10);
-        while self.tree() != wanted {
-            assert!(Instant::now() < end, "{:?}, wanted {wanted:?}", self.tree());
-            if let Ok(message) = self.messages.recv_timeout(Duration::from_millis(5)) {
-                self.app.handle(message);
-            }
-            self.app.tick(Instant::now());
-        }
+        self.wait(&format!("tree with {wanted:?}"), |run| {
+            run.app.tick(Instant::now());
+            (run.tree() == wanted).then_some(())
+        });
     }
 
     #[track_caller]
@@ -1450,27 +1472,22 @@ impl Run {
     /// What is on a screen of some width, once the preview is up to date.
     #[track_caller]
     fn wide(&mut self, width: u16) -> Vec<String> {
-        let end = Instant::now() + Duration::from_secs(10);
-        loop {
+        self.wait("preview", |run| {
             let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
-            terminal.draw(|frame| self.app.draw(frame)).unwrap();
-            self.app.ask_for_preview();
-            let document = &self.app.documents[self.app.current];
+            terminal.draw(|frame| run.app.draw(frame)).unwrap();
+            run.app.ask_for_preview();
+            let document = &run.app.documents[run.app.current];
             let version = document.buffer.version();
             let current = document.preview.as_ref().is_none_or(|p| {
                 let page = &p.page;
                 let shown = (page.sheet.version, page.sheet.width);
                 page.area.width == 0 || shown == (version, page.area.width)
             });
-            if current {
-                terminal.draw(|frame| self.app.draw(frame)).unwrap();
-                return rows(terminal.backend().buffer());
-            }
-            assert!(Instant::now() < end, "no preview");
-            if let Ok(message) = self.messages.recv_timeout(Duration::from_millis(5)) {
-                self.app.handle(message);
-            }
-        }
+            current.then(|| {
+                terminal.draw(|frame| run.app.draw(frame)).unwrap();
+                rows(terminal.backend().buffer())
+            })
+        })
     }
 }
 
@@ -1558,6 +1575,17 @@ impl Run {
 }
 
 /// A text of some paragraphs with its preview.
+/// Beside its text, with 30 paragraphs that begin with `start0` and so on.
+fn long_preview(words: usize) -> Run {
+    let words = "word ".repeat(words);
+    let text: String = (0..30).map(|n| format!("start{n} {words}\n\n")).collect();
+    let mut run = start(&[("a.md", &text)], &["a.md"]);
+    run.wide(100);
+    run.press("f8");
+    run.wide(100);
+    run
+}
+
 fn with_preview(paragraphs: usize) -> Run {
     let text: String = (0..paragraphs).map(|n| format!("para {n}\n\n")).collect();
     let mut run = start(&[("a.md", &text), ("b.md", "b")], &["a.md"]);
@@ -1709,12 +1737,7 @@ fn commands_move_the_edge_of_a_preview() {
 
 #[test]
 fn a_preview_in_use_keeps_its_place_when_it_gets_wider() {
-    let words = "word ".repeat(100);
-    let text: String = (0..30).map(|n| format!("start{n} {words}\n\n")).collect();
-    let mut run = start(&[("a.md", &text)], &["a.md"]);
-    run.wide(100);
-    run.press("f8");
-    run.wide(100);
+    let mut run = long_preview(100);
     run.press("f9");
     while !run.wide(100)[1].contains("│ start20") {
         run.press("down");
@@ -1745,6 +1768,11 @@ impl Run {
     /// of some width.
     fn bar_of(&mut self, width: u16) -> Option<(u16, u16, u16)> {
         self.wide(width);
+        self.handle()
+    }
+
+    /// The same as it was drawn last.
+    fn handle(&mut self) -> Option<(u16, u16, u16)> {
         let handle = self.app.document().page()?.handle()?;
         Some((handle.x, handle.y, handle.height))
     }
@@ -1928,12 +1956,7 @@ fn a_scrolled_preview_keeps_its_place_when_its_width_changes() {
         assert_eq!(run.top_of_page(), top, "{way}");
     }
     // One that was not scrolled still follows.
-    let words = "word ".repeat(60);
-    let text: String = (0..30).map(|n| format!("start{n} {words}\n\n")).collect();
-    let mut run = start(&[("a.md", &text)], &["a.md"]);
-    run.wide(100);
-    run.press("f8");
-    run.wide(100);
+    let mut run = long_preview(60);
     for _ in 0..20 {
         run.mouse_of(100, MouseEventKind::ScrollDown, 5, 5);
     }
@@ -2018,12 +2041,7 @@ fn a_narrow_preview_opens_at_the_place_of_the_text() {
 
 #[test]
 fn a_scrolled_preview_keeps_its_place_when_the_edge_scrolls_the_text() {
-    let words = "word ".repeat(15);
-    let text: String = (0..30).map(|n| format!("start{n} {words}\n\n")).collect();
-    let mut run = start(&[("a.md", &text)], &["a.md"]);
-    run.wide(100);
-    run.press("f8");
-    run.wide(100);
+    let mut run = long_preview(15);
     for _ in 0..9 {
         run.press("down");
     }
@@ -2105,12 +2123,7 @@ fn a_prompt_that_opens_by_itself_ends_what_the_mouse_holds() {
     for (x, y) in [(50, 3), (99, 1)] {
         let mut run = with_preview(60);
         run.mouse_of(100, LEFT, x, y);
-        run.app.prompt = Some(Prompt::Choice {
-            question: String::new(),
-            options: Vec::new(),
-        });
-        run.app.handle(Message::Input(Input::Resized));
-        run.app.prompt = None;
+        run.interrupt();
         run.mouse_of(100, DRAG, 60, 9);
         assert_eq!((run.edge(100), run.top_of_page()), (Some(50), 0));
     }
@@ -2773,12 +2786,7 @@ fn dragging_the_edge_of_the_tree_ends_without_a_release_too() {
             "moved" => run.mouse_of(120, MouseEventKind::Moved, 60, 3),
             "key" => run.press("right"),
             "prompt" => {
-                run.app.prompt = Some(Prompt::Choice {
-                    question: String::new(),
-                    options: Vec::new(),
-                });
-                run.app.handle(Message::Input(Input::Resized));
-                run.app.prompt = None;
+                run.interrupt();
             }
             "narrow" => run.mouse_of(29, DRAG, 15, 3),
             _ => run.mouse_of(120, MouseEventKind::ScrollDown, 39, 3),

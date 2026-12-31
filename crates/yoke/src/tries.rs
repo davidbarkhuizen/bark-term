@@ -1,5 +1,7 @@
 //! When a request that failed is sent again.
 
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use yoke_llm::{Again, Failure};
@@ -42,6 +44,17 @@ impl Tries {
     pub fn time(&self) -> Duration {
         self.since.map_or(Duration::ZERO, |since| since.elapsed())
     }
+}
+
+/// Does something after a pause, unless what this returns is dropped before.
+pub fn later(pause: Duration, again: impl FnOnce() + Send + 'static) -> Sender<()> {
+    let (wake, woken) = channel();
+    thread::spawn(move || {
+        if woken.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
+            again();
+        }
+    });
+    wake
 }
 
 #[cfg(test)]

@@ -11,10 +11,14 @@ mod yolo;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::app::dialog::{Dialog, Update};
+use crate::app::dialog::Update;
+use crate::document::Document;
 use crate::llm::Tools;
 use crate::tools;
+use crate::tools::external::tests::{Put, fake};
+use crate::tools::tests::{edit, whole};
 
+const SAVED: &str = "changed a.txt at line 1, and saved it";
 const READ: (&str, &str) = ("read_file", r#"{"path":"a.txt"}"#);
 
 impl Asked {
@@ -50,34 +54,101 @@ fn workspace(more: &str) -> (Run, Receiver<Asked>) {
 
 fn in_workspace((mut run, asked): (Run, Receiver<Asked>)) -> (Run, Receiver<Asked>) {
     fs::create_dir(run.path(".git")).unwrap();
-    run.app.open(run.place.clone(), false);
-    run.until("workspace", |app| app.tree.is_some());
-    // It is still open, but leaves the dialog more room.
-    run.app.toggle_tree();
+    run.open_workspace();
     (run, asked)
 }
 
-fn front(app: &App) -> &Dialog {
-    app.documents[app.current].dialog.as_ref().unwrap()
+/// The same, with the box for the external model open, and what it is asked.
+fn with_box(more: &str) -> (Run, Receiver<Asked>, Receiver<Put>) {
+    let (address, put) = fake();
+    let (run, asked) = in_workspace(dialog_set(&format!(
+        "{more}\n[toolboxes]\ntime = 'off'\nexternal-llm = 'open'\n\
+         [external-llm]\naddress = '{address}'"
+    )));
+    (run, asked, put)
 }
 
 impl Run {
     #[track_caller]
     fn asks_to_send(&mut self) {
-        self.until("question", |app| app.prompt.is_some());
+        self.waits_for_answer();
         assert!(self.question().starts_with("Send "), "{}", self.question());
     }
 
-    fn send(&mut self, question: &str) {
-        self.typed(question);
-        self.press("enter");
+    #[track_caller]
+    fn waits_for_answer(&mut self) {
+        self.until("question", |app| app.prompt.is_some());
+    }
+
+    #[track_caller]
+    fn asks(&mut self, question: &str) {
+        self.waits_for_answer();
+        assert_eq!(self.question(), question);
+    }
+
+    /// The model says this, and no more.
+    #[track_caller]
+    fn ends(&mut self, mut asked: Asked, text: &str) {
+        asked.reply(text);
+        asked.end();
+        self.ended();
+    }
+
+    /// The tab of a file.
+    #[track_caller]
+    fn tab(&mut self, name: &str) -> &mut Document {
+        let index = self.app.index_of(&self.path(name)).expect(name);
+        &mut self.app.documents[index]
+    }
+
+    fn open_tab(&mut self, name: &str) {
+        self.app.open(self.path(name), false);
+        self.until("opened", |app| app.wait.is_none());
+    }
+
+    /// The dialog is the first tab.
+    fn back(&mut self) {
+        self.app.show(0);
+        self.app.focus = Focus::Editor;
+        self.quiet();
+    }
+
+    /// The file of the only dialog, once all is in it.
+    fn dialog_file(&self) -> PathBuf {
+        self.finish_files();
+        let mut files = fs::read_dir(self.path("state/dialogs")).unwrap();
+        files.next().unwrap().unwrap().path()
+    }
+
+    /// Closes the dialog, and opens it from its file.
+    fn reopen(&mut self) {
+        let file = self.dialog_file();
+        self.app.run_command(Command::CloseTab);
+        self.app.open_dialog(file);
+        self.until("opened", |app| app.wait.is_none());
+        self.header("small");
+    }
+
+    /// Whose lines are in the file, after the first one.
+    fn kinds(&self) -> Vec<Value> {
+        let lines = self.kept().into_iter().skip(1);
+        lines.map(|line| line["from"].clone()).collect()
+    }
+
+    /// The calls of all steps in the file.
+    fn kept_calls(&self) -> Vec<Value> {
+        let steps = self
+            .kept()
+            .into_iter()
+            .filter(|line| line["from"] == "step");
+        steps
+            .flat_map(|step| step["calls"].as_array().unwrap().clone())
+            .collect()
     }
 
     /// The lines of the only dialog's file.
     fn kept(&self) -> Vec<Value> {
-        self.finish_files();
-        let mut files = fs::read_dir(self.path("state/dialogs")).unwrap();
-        let text = fs::read_to_string(files.next().unwrap().unwrap().path()).unwrap();
+        let text = fs::read_to_string(self.dialog_file()).unwrap();
         let lines = text.lines().map(|line| serde_json::from_str(line).unwrap());
         lines.collect()
     }
@@ -85,16 +156,7 @@ impl Run {
     /// The next request, while the editor goes on.
     #[track_caller]
     fn next(&mut self, asked: &Receiver<Asked>) -> Asked {
-        let end = Instant::now() + Duration::from_secs(10);
-        loop {
-            if let Ok(next) = asked.try_recv() {
-                return next;
-            }
-            assert!(Instant::now() < end, "no request: {:?}", self.app.notice);
-            if let Ok(message) = self.messages.recv_timeout(Duration::from_millis(5)) {
-                self.app.handle(message);
-            }
-        }
+        self.wait("request", |_| asked.try_recv().ok())
     }
 
     fn quiet(&mut self) {
@@ -156,8 +218,7 @@ fn nothing_that_a_tool_found_is_sent_before_the_user_agrees() {
     run.shows("[the model gave no answer]");
     run.shows("2 requests, 10 tokens read, 4 written");
     let kept = run.kept();
-    let from: Vec<_> = kept[1..].iter().map(|line| line["from"].clone()).collect();
-    assert_eq!(from, ["user", "step", "model"]);
+    assert_eq!(run.kinds(), ["user", "step", "model"]);
     assert_eq!(kept[2]["calls"][0]["result"], "1: text\n");
 }
 
@@ -210,8 +271,7 @@ fn a_question_with_tools_can_be_stopped_anywhere() {
     run.press("esc");
     run.shows("[stopped: not part of what is sent next]");
     assert_eq!(run.text(), "one");
-    let from: Vec<_> = run.kept()[1..].iter().map(|l| l["from"].clone()).collect();
-    assert_eq!(from, ["user", "model"], "nothing was sent");
+    assert_eq!(run.kinds(), ["user", "model"], "nothing was sent");
 
     // While the tools run. What they find comes too late.
     run.press("enter");
@@ -240,7 +300,7 @@ fn a_question_with_tools_can_be_stopped_anywhere() {
     let second = run.next(&asked);
     run.press("esc");
     second.closed();
-    run.until("stopped", |app| !front(app).is_replying());
+    run.ended();
 
     // Closing the tab, while waiting for an answer.
     run.press("enter");
@@ -586,12 +646,12 @@ fn a_model_opens_a_toolbox_without_a_workspace() {
     third.reply("Wednesday");
     third.end();
     run.header("(tools: ask, but no workspace, time)");
-    run.until("reply", |app| !front(app).is_replying());
+    run.ended();
 
     // It stays open, also after a question that failed.
     run.send("and now?");
     run.next(&asked).fails();
-    run.until("failed", |app| !front(app).is_replying());
+    run.ended();
     run.app.run_command(Command::SelectAll);
     run.send("again");
     let last = run.next(&asked);
@@ -635,11 +695,9 @@ fn the_model_is_told_what_the_user_wants() {
     first.end();
     run.header("7 tokens");
     run.send("two");
-    let mut second = run.next(&asked);
+    let second = run.next(&asked);
     assert_eq!(second.system, told);
-    second.reply("yes");
-    second.end();
-    run.until("reply", |app| !front(app).is_replying());
+    run.ends(second, "yes");
     // Kept once, and shown as it was sent.
     let lines = run.kept();
     assert_eq!(lines[1]["system"], told.as_str());
@@ -669,14 +727,12 @@ fn a_model_that_takes_over_is_told_its_own_name() {
     for (question, model) in [("one", "small"), ("two", "big"), ("three", "big")] {
         run.app.use_model(model.into());
         run.send(question);
-        let mut next = run.next(&asked);
+        let next = run.next(&asked);
         let expected = format!("You are an LLM, {model}, working with a user");
         assert!(next.system.starts_with(&expected), "{}", next.system);
         assert!(next.system.ends_with("\nBe brief."));
         told.push(next.system.clone());
-        next.reply("yes");
-        next.end();
-        run.until("reply", |app| !front(app).is_replying());
+        run.ends(next, "yes");
     }
     // It is in the file whenever it changes.
     let lines = run.kept().into_iter();
@@ -700,7 +756,7 @@ fn without_any_toolbox_there_are_no_tools() {
     let first = run.next(&asked);
     assert!(names(&first).is_empty());
     first.fails();
-    run.until("failed", |app| !front(app).is_replying());
+    run.ended();
     run.app.use_tools(Tools::On);
     assert_eq!(
         run.app.notice,

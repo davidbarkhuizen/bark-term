@@ -1,13 +1,14 @@
-use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 use super::*;
-use crate::tools::{Allowed, State, Toolbox, run};
+use crate::tools::external::Proxy;
+use crate::tools::tests::http::{Request, WAIT, closed, respond};
+use crate::tools::tests::{self, names};
+use crate::tools::{Allowed, State, Toolbox, run, send};
 
-const WAIT: Duration = Duration::from_secs(10);
 const SECRET: &str = "0123456789abcdef0123456789abcdef";
 
 /// A call that arrived at a server.
@@ -23,21 +24,12 @@ impl Put {
     }
 
     pub fn respond(mut self, status: &str, body: &Value) {
-        respond(&mut self.stream, status, body);
+        let _ = respond(&mut self.stream, status, &body.to_string());
     }
 
-    /// Waits until nobody wants the answer any more.
-    pub fn closed(mut self) {
-        self.stream.set_read_timeout(Some(WAIT)).unwrap();
-        assert!(matches!(self.stream.read(&mut [0]), Ok(0)));
+    pub fn closed(self) {
+        closed(self.stream);
     }
-}
-
-fn respond(stream: &mut TcpStream, status: &str, body: &Value) {
-    let body = body.to_string();
-    let length = body.len();
-    let head = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n");
-    let _ = write!(stream, "{head}{body}");
 }
 
 /// A server that has announced itself.
@@ -60,31 +52,17 @@ impl Fake {
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut lines = Vec::new();
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) <= 2 {
-                        break;
-                    }
-                    lines.push(line.trim_end().to_owned());
-                }
-                let header = |name: &str| {
-                    let mut headers = lines.iter().filter_map(|line| line.split_once(": "));
-                    let found = headers.find(|(known, _)| known.eq_ignore_ascii_case(name));
-                    found.map(|(_, value)| value.to_owned())
-                };
-                assert_eq!(header("authorization"), Some(format!("Bearer {SECRET}")));
-                if lines[0] == "GET /v1/info HTTP/1.1" {
-                    respond(&mut stream, "200 OK", &known.lock().unwrap());
+                let request = Request::read(&stream);
+                let secret = format!("Bearer {SECRET}");
+                assert_eq!(request.header("authorization"), Some(&*secret));
+                if request.line == "GET /v1/info HTTP/1.1" {
+                    let info = known.lock().unwrap().to_string();
+                    let _ = respond(&mut stream, "200 OK", &info);
                     continue;
                 }
-                let tool = lines[0].strip_prefix("POST /v1/tools/").unwrap();
+                let tool = request.line.strip_prefix("POST /v1/tools/").unwrap();
                 let tool = tool.strip_suffix(" HTTP/1.1").unwrap().to_owned();
-                let length = header("content-length").unwrap().parse().unwrap();
-                let mut body = vec![0; length];
-                reader.read_exact(&mut body).unwrap();
-                let body = serde_json::from_slice(&body).unwrap();
+                let body = request.json();
                 if send.send(Put { tool, body, stream }).is_err() {
                     return;
                 }
@@ -254,15 +232,7 @@ impl Place {
 }
 
 fn call(name: &str, arguments: &Value) -> Call {
-    Call {
-        id: "x".into(),
-        name: name.into(),
-        arguments: arguments.to_string(),
-    }
-}
-
-fn names(allowed: &Allowed) -> Vec<String> {
-    allowed.tools().iter().map(|t| t.name.to_string()).collect()
+    tests::call(name, &arguments.to_string())
 }
 
 #[test]
@@ -572,17 +542,25 @@ fn all_that_is_sent_is_shown_first() {
         "Let fetch_url send this to any site? url: https://a.example/b?q=1"
     );
     let two = json!({ "url": "a\", count: 9", "count": "2", "first_character": 1 });
-    let asks = place.run(&allowed, "fetch_url", &two).asks.unwrap();
+    let mut outcome = place.run(&allowed, "fetch_url", &two);
+    let asks = outcome.asks.clone().unwrap();
     assert_eq!(asks.text, r#"count: 2, url: "a\", count: 9""#);
 
     let mut servers = place.servers.clone();
-    let tool = allowed.served.tool("fetch_url").unwrap();
-    // Nothing goes that is not what the user saw.
-    assert!(
-        servers
-            .send(&tool, &call("fetch_url", &hidden), &asks, |_| ())
-            .is_none()
+    // Nothing goes that is not what the user saw, and the model hears that.
+    let (served, external) = (&allowed.served, Proxy::default());
+    let other = call("fetch_url", &hidden);
+    let asking = send(
+        &other,
+        &mut outcome,
+        &asks,
+        served,
+        &servers,
+        &external,
+        drop,
     );
+    assert!(asking.is_none() && outcome.asks.is_none());
+    assert_eq!(outcome.result, "error: not sent");
     assert!(fake.calls.try_recv().is_err());
 
     let url = json!({ "url": hidden["url"], "first_character": 1 });
@@ -701,6 +679,11 @@ fn a_long_result_is_read_on_without_the_server() {
     }
     assert_eq!(go_on("https://a.example", 2), gone);
     assert!(go_on("https://0.example", 2).starts_with("[from "));
+    // Nor is one that the server has replaced by a short one.
+    let short = json!({ "text": "gone" });
+    let url = json!({ "url": "https://0.example" });
+    place.after(&allowed, &fake, &url, |put| put.answer(&short));
+    assert_eq!(go_on("https://0.example", 2), gone);
 }
 
 #[test]

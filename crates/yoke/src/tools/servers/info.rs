@@ -3,10 +3,11 @@
 
 use serde_json::{Map, Value, json};
 
-use super::super::Toolbox;
 use super::super::boxes::every;
 use super::super::external::is_hidden;
-use super::INTERFACE;
+use super::super::{Toolbox, number, truth, whole};
+use super::{INTERFACE, OTHER_VERSION};
+use crate::words::names;
 
 /// The argument that yoke adds to every tool of a server.
 pub const FIRST: &str = "first_character";
@@ -61,15 +62,7 @@ pub enum Returns {
     Private,
 }
 
-impl Returns {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Stranger => "stranger",
-            Self::Public => "public",
-            Self::Private => "private",
-        }
-    }
-}
+names! { Returns { Stranger: "stranger", Public: "public", Private: "private" } }
 
 pub fn is_name(text: &str) -> bool {
     let good = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b);
@@ -91,7 +84,7 @@ impl Info {
     /// Also what is left out of it.
     pub fn read(value: &Value) -> Result<(Self, Refused), String> {
         if value["interface"] != INTERFACE {
-            return Err("it needs another version of yoke".into());
+            return Err(OTHER_VERSION.into());
         }
         let own = name(&value["name"]).ok_or("it has no name")?;
         if value["context"] == true {
@@ -187,8 +180,7 @@ impl Uses {
                     uses.files = files.collect::<Option<_>>().ok_or_else(wrong)?;
                 }
                 "returns" => {
-                    let all = [Returns::Stranger, Returns::Public, Returns::Private];
-                    let returns = all.into_iter().find(|known| *value == known.name());
+                    let returns = value.as_str().and_then(Returns::parse);
                     uses.returns = returns.ok_or_else(wrong)?;
                 }
                 "runs" if *value == false => {}
@@ -358,11 +350,6 @@ fn parameters(value: &Value) -> Result<Value, String> {
 /// Some models send numbers and the like as text.
 fn fit(name: &str, value: Value, kind: &Value) -> Result<Value, String> {
     let wrong = |what: &str| Err(format!("{name} must be {what}"));
-    let parsed = || {
-        value
-            .as_str()
-            .and_then(|text| text.trim().parse::<f64>().ok())
-    };
     match kind["type"].as_str().unwrap_or_default() {
         "string" => {
             let Some(text) = value.as_str() else {
@@ -377,26 +364,22 @@ fn fit(name: &str, value: Value, kind: &Value) -> Result<Value, String> {
             Ok(value)
         }
         "integer" => {
-            let number = value.as_f64().or_else(parsed);
-            let number = number.filter(|n| n.fract() == 0.0 && n.abs() < 1e15);
-            let Some(number) = number else {
+            let Some(number) = whole(&value).filter(|n| n.abs() < 1e15) else {
                 return wrong("a whole number");
             };
             in_range(name, number, kind)?;
             Ok((number as i64).into())
         }
         "number" => {
-            let Some(number) = value.as_f64().or_else(parsed).filter(|n| n.is_finite()) else {
+            let Some(number) = number(&value).filter(|n| n.is_finite()) else {
                 return wrong("a number");
             };
             in_range(name, number, kind)?;
             Ok(number.into())
         }
-        "boolean" => match &value {
-            Value::Bool(_) => Ok(value),
-            Value::String(text) if text == "true" => Ok(true.into()),
-            Value::String(text) if text == "false" => Ok(false.into()),
-            _ => wrong("true or false"),
+        "boolean" => match truth(&value) {
+            Some(on) => Ok(on.into()),
+            None => wrong("true or false"),
         },
         "array" => {
             let Value::Array(list) = value else {

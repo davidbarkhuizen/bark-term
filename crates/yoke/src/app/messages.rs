@@ -5,7 +5,6 @@ use yoke_core::Motion;
 use yoke_tui::Place;
 use yoke_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
-use super::dialog::ONLY_IN_DIALOG;
 use super::preview::Page;
 use super::{App, Focus};
 use crate::command::{self, Command, Movement};
@@ -232,14 +231,9 @@ impl App {
     }
 
     pub(super) fn copy_dialog(&mut self) {
-        let Some(dialog) = &self.document().dialog else {
-            self.notice = ONLY_IN_DIALOG.into();
+        let Some(dialog) = self.need_messages() else {
             return;
         };
-        if dialog.is_empty() {
-            self.notice = "there is nothing in this dialog yet".into();
-            return;
-        }
         let text = Export::of(dialog.exchanges(), Version::Summary, &zone()).markdown();
         self.copy(vec![text]);
     }

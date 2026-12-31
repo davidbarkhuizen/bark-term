@@ -10,6 +10,7 @@ use std::sync::mpsc::Sender;
 use std::thread;
 
 use yoke_core::Motion;
+use yoke_syntax::markdown::is_web;
 use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{Extent, PageRequest, Sheet, Theme, folded, is_remote, printable, start_preview};
 
@@ -170,7 +171,7 @@ impl App {
             return;
         }
         if document.buffer.rope().len_bytes() > LARGEST {
-            self.notice = "no preview: the text is over 10 MB".into();
+            self.notice = format!("no preview: the text is over {} MB", LARGEST >> 20);
             return;
         }
         if document.preview.is_none() {
@@ -206,7 +207,7 @@ impl App {
         if rope.len_bytes() > LARGEST {
             document.preview = None;
             self.focus = Focus::Editor;
-            self.notice = "preview closed: the text is over 10 MB".into();
+            self.notice = format!("preview closed: the text is over {} MB", LARGEST >> 20);
             return;
         }
         preview.asked = Some(wanted);
@@ -296,7 +297,7 @@ impl App {
             return;
         }
         let (folder, why) = if self.document().dialog.is_some() {
-            let root = self.tree.as_ref().map(|tree| tree.root.clone());
+            let root = self.root();
             (root, "open a workspace to follow links to its files")
         } else {
             let path = self.document().path.as_ref();
@@ -352,10 +353,10 @@ fn target(address: &str) -> Target {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
     {
-        // Others could make the desktop run any program.
-        return match &*scheme.to_ascii_lowercase() {
-            "http" | "https" | "mailto" => Target::Web,
-            _ => Target::Other,
+        return if is_web(scheme) {
+            Target::Web
+        } else {
+            Target::Other
         };
     }
     let path = address.split(['#', '?']).next().unwrap_or("");

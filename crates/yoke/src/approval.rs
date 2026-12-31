@@ -10,6 +10,7 @@ use yoke_llm::Call;
 
 use crate::llm::Tools;
 use crate::tools::Kind;
+use crate::words::names;
 
 /// What a model wants to do, in the order in which it is decided.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,22 +31,7 @@ pub enum Decision {
     Ask,
 }
 
-impl Decision {
-    pub const ALL: [Self; 3] = [Self::Ask, Self::Allow, Self::Refuse];
-
-    /// For the settings and the file of a dialog.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Allow => "allow",
-            Self::Refuse => "refuse",
-            Self::Ask => "ask",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|answer| answer.name() == name)
-    }
-}
+names! { Decision { Ask: "ask", Allow: "allow", Refuse: "refuse" } }
 
 /// Who has allowed something.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,23 +42,7 @@ pub enum By {
     Yolo,
 }
 
-impl By {
-    const ALL: [Self; 4] = [Self::Settings, Self::User, Self::Classifier, Self::Yolo];
-
-    /// For the file of a dialog.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Settings => "settings",
-            Self::User => "user",
-            Self::Classifier => "classifier",
-            Self::Yolo => "yolo",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|by| by.name() == name)
-    }
-}
+names! { By { Settings: "settings", User: "user", Classifier: "classifier", Yolo: "yolo" } }
 
 /// How approval works, for all dialogs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

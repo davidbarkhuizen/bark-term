@@ -1,12 +1,11 @@
-use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 
 use super::*;
-use crate::tools::{Allowed, Servers, State, Toolbox, run};
-
-const WAIT: Duration = Duration::from_secs(10);
+use crate::tools::tests::http::{Request, WAIT, closed, respond};
+use crate::tools::tests::{self, outcomes};
+use crate::tools::{Allowed, State, Toolbox};
 
 /// A question that arrived at the proxy.
 pub struct Put {
@@ -22,15 +21,11 @@ impl Put {
     }
 
     pub fn respond(mut self, status: &str, body: &str) {
-        let length = body.len();
-        let head = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n");
-        write!(self.stream, "{head}{body}").unwrap();
+        respond(&mut self.stream, status, body).unwrap();
     }
 
-    /// Waits until nobody wants the answer any more.
-    pub fn closed(mut self) {
-        self.stream.set_read_timeout(Some(WAIT)).unwrap();
-        assert!(matches!(self.stream.read(&mut [0]), Ok(0)));
+    pub fn closed(self) {
+        closed(self.stream);
     }
 }
 
@@ -42,21 +37,9 @@ pub fn fake() -> (String, Receiver<Put>) {
     thread::spawn(move || {
         for stream in listener.incoming() {
             let stream = stream.unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let (mut line, mut length) = (String::new(), 0);
-            reader.read_line(&mut line).unwrap();
-            assert_eq!(line, "POST /query-external-llm HTTP/1.1\r\n");
-            line.clear();
-            while reader.read_line(&mut line).unwrap() > 2 {
-                let lower = line.to_lowercase();
-                if let Some(value) = lower.strip_prefix("content-length:") {
-                    length = value.trim().parse().unwrap();
-                }
-                line.clear();
-            }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            let body: Value = serde_json::from_slice(&body).unwrap();
+            let request = Request::read(&stream);
+            assert_eq!(request.line, "POST /query-external-llm HTTP/1.1");
+            let body = request.json();
             let text = |name: &str| body[name].as_str().unwrap().to_owned();
             let (uuid, query) = (text("uuid"), text("query"));
             if send
@@ -75,25 +58,13 @@ pub fn fake() -> (String, Receiver<Put>) {
 }
 
 fn call(question: &str) -> Call {
-    Call {
-        id: "x".into(),
-        name: QUERY.into(),
-        arguments: json!({ "question": question }).to_string(),
-    }
+    tests::call(QUERY, &json!({ "question": question }).to_string())
 }
 
 fn prepared(question: &str) -> Outcome {
     let mut allowed = Allowed::default();
     allowed.set(Toolbox::ExternalLlm, State::Open);
-    let calls = [call(question)];
-    run(
-        None,
-        &Servers::default(),
-        &mut allowed,
-        &calls,
-        &AtomicBool::new(false),
-    )
-    .remove(0)
+    outcomes(&mut allowed, &[call(question)]).remove(0)
 }
 
 fn text(outcome: &Outcome) -> Option<&str> {

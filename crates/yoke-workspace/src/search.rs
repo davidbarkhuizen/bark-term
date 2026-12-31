@@ -1,6 +1,6 @@
 //! Searching and replacing in all files of a workspace.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::ErrorKind;
 use std::ops::Range;
@@ -370,13 +370,27 @@ fn excerpt(line: &[u8], m: Range<usize>) -> (String, Range<usize>) {
     (before + &middle + after, shown)
 }
 
+/// All replacements but those with these numbers.
+pub fn replace_most(
+    rope: &Rope,
+    query: &Query,
+    template: &str,
+    excluded: &BTreeSet<usize>,
+) -> Vec<Replacement> {
+    let all = replace_all(rope, query, template, &AtomicBool::new(false)).unwrap_or_default();
+    let all = all.into_iter().enumerate();
+    all.filter(|(number, _)| !excluded.contains(number))
+        .map(|(_, edit)| edit)
+        .collect()
+}
+
 /// Replacements in one file that is not open.
 pub struct Replace {
     pub path: PathBuf,
     /// The file when it was searched.
     pub print: Fingerprint,
     /// Matches to leave alone, by number.
-    pub excluded: HashSet<usize>,
+    pub excluded: BTreeSet<usize>,
 }
 
 /// What happened to each file, with reasons.
@@ -425,12 +439,7 @@ fn replace_file(
     if loaded.lossy {
         return Err(Refusal::Skipped(NOT_UTF8.into()));
     }
-    let edits = replace_all(&loaded.text, query, template, &AtomicBool::new(false));
-    let edits = edits.unwrap_or_default().into_iter().enumerate();
-    let edits: Vec<Replacement> = edits
-        .filter(|(number, _)| !file.excluded.contains(number))
-        .map(|(_, edit)| edit)
-        .collect();
+    let edits = replace_most(&loaded.text, query, template, &file.excluded);
     let text = &mut loaded.text;
     for (range, new) in edits.iter().rev() {
         let (start, end) = (text.byte_to_char(range.start), text.byte_to_char(range.end));

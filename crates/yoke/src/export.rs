@@ -15,7 +15,7 @@ use yoke_tui::{copyable, printable};
 use crate::dialogs::{End, Exchange};
 use crate::notes;
 use crate::tools::{self, Outcome};
-use crate::words::{first_words, row, size, stopped_after, told, total};
+use crate::words::{self, block, first_words, fitting, row, size, ticks, told, total};
 
 /// The most characters of the first question in the title and in the name.
 const TITLE: usize = 50;
@@ -232,20 +232,12 @@ fn inside(call: &Call, outcome: &Outcome, note: Option<&str>) -> Inside {
 }
 
 fn end(exchange: &Exchange) -> Option<String> {
-    Some(match &exchange.end {
-        None => "still arriving".into(),
-        Some(End::Whole) if let Some(done) = stopped_after(exchange) => {
-            format!(
-                "stopped after {done} {}",
-                if done == 1 { "step" } else { "steps" }
-            )
-        }
-        Some(End::Whole) if exchange.reply.trim().is_empty() => "the model gave no answer".into(),
-        Some(End::Whole) => return None,
-        Some(End::CutOff) => "cut off by a limit on its length".into(),
-        Some(End::Stopped) => "stopped".into(),
-        Some(End::Failed(why)) => format!("failed: {}", without_addresses(&printable(why))),
-    })
+    let end = words::end(exchange);
+    match exchange.end {
+        None => Some("still arriving".into()),
+        Some(End::Failed(_)) => end.map(|why| format!("failed: {}", without_addresses(&why))),
+        _ => end,
+    }
 }
 
 /// Where the user's server is concerns nobody else.
@@ -260,27 +252,14 @@ fn without_addresses(text: &str) -> String {
 /// The first words of a question, as the name of a file.
 fn name(question: &str) -> String {
     let lower = question.to_lowercase();
-    let mut name = String::new();
-    for word in lower.split(|c: char| !c.is_alphanumeric()) {
-        let gap = usize::from(!name.is_empty());
-        if word.is_empty() {
-            continue;
-        }
-        if name.chars().count() + gap + word.chars().count() > TITLE {
-            if name.is_empty() {
-                name.extend(word.chars().take(TITLE));
-            }
-            break;
-        }
-        if gap > 0 {
-            name.push('-');
-        }
-        name += word;
-    }
+    let words = lower.split(|c: char| !c.is_alphanumeric());
+    let words = words.filter(|word| !word.is_empty()).map(str::to_owned);
+    let (name, _) = fitting(words, '-', TITLE);
     if name.is_empty() {
-        name += "dialog";
+        "dialog".into()
+    } else {
+        name
     }
-    name
 }
 
 // ---- Markdown ----
@@ -297,11 +276,6 @@ fn escaped(text: &str) -> String {
     safe
 }
 
-/// The most backticks in a row.
-fn ticks(text: &str) -> usize {
-    text.split(|c| c != '`').map(str::len).max().unwrap_or(0)
-}
-
 /// One line, exactly as it is.
 fn code(text: &str) -> String {
     let marks = "`".repeat(ticks(text) + 1);
@@ -309,17 +283,6 @@ fn code(text: &str) -> String {
     // One space on each side does not count.
     let space = if ends('`') || ends(' ') { " " } else { "" };
     format!("{marks}{space}{text}{space}{marks}")
-}
-
-/// Any text, exactly as it is. It cannot end the block.
-fn block(language: &str, text: &str) -> String {
-    let fence = "`".repeat(ticks(text).max(2) + 1);
-    let end = if text.is_empty() || text.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    format!("{fence}{language}\n{text}{end}{fence}")
 }
 
 #[cfg(test)]
