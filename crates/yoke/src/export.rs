@@ -1,0 +1,306 @@
+//! A dialog as one document, to read or to pass on. All that a model or a file
+//! brought in is from outside: here it is made safe for each format.
+
+use std::fmt::Write;
+
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use yoke_llm::Call;
+use yoke_syntax::markdown::{apart, quoted};
+use yoke_tui::{copyable, printable};
+
+use crate::dialogs::{End, Exchange};
+use crate::tools::{self, Outcome};
+use crate::words::{first_words, row, size, total};
+
+/// The most characters of the first question in the title and in the name.
+const TITLE: usize = 50;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Version {
+    /// The conversation, and what tools were called.
+    Summary,
+    /// With all that the models were sent and thought.
+    Detail,
+}
+
+/// What a dialog is made of, in order. Both formats are written from this, so
+/// that they have the same contents.
+enum Piece {
+    /// For the detail.
+    System(String),
+    /// Who says what follows. None is the user.
+    Speaker(Option<String>),
+    Question(String),
+    /// Its name and size, and its text for the detail.
+    Attached(String, String, Option<String>),
+    /// For the detail.
+    Thinking(String),
+    Reply(String),
+    /// What it did in one line, and the rest for the detail.
+    Tool(String, Option<Inside>),
+    /// How a reply ended, if there is something to say about that.
+    End(String),
+    /// For the detail.
+    Total(String),
+}
+
+/// What a tool was asked, and what the model got.
+struct Inside {
+    asked: Asked,
+    found: String,
+}
+
+enum Asked {
+    /// As the model wrote them.
+    Arguments(String),
+    /// Lines that go and come, with their marks.
+    Change(Vec<String>),
+}
+
+pub struct Export {
+    /// The first words of the first question.
+    title: String,
+    /// When that was asked.
+    date: Option<Date>,
+    name: String,
+    version: Version,
+    pieces: Vec<Piece>,
+}
+
+/// The time zone of the user.
+pub fn zone() -> TimeZone {
+    TimeZone::system()
+}
+
+impl Export {
+    pub fn of(exchanges: &[Exchange], version: Version, zone: &TimeZone) -> Self {
+        let first = exchanges.first();
+        let question = first.map_or("", |exchange| &exchange.question);
+        let asked = first.and_then(|exchange| exchange.asked);
+        let asked = asked.and_then(|time| Timestamp::try_from(time).ok());
+        let mut pieces = Vec::new();
+        for exchange in exchanges {
+            add(&mut pieces, exchange, version == Version::Detail);
+        }
+        Self {
+            title: first_words(question, TITLE),
+            date: asked.map(|time| zone.to_datetime(time).date()),
+            name: name(question),
+            version,
+            pieces,
+        }
+    }
+
+    /// For the file.
+    pub fn name(&self, extension: &str) -> String {
+        let date = self.date.as_ref();
+        let date = date.map(|date| date.strftime("%Y-%m-%d-").to_string());
+        let detail = match self.version {
+            Version::Summary => "",
+            // It is not to be passed on by mistake.
+            Version::Detail => "-detail",
+        };
+        let date = date.unwrap_or_default();
+        format!("{date}{}{detail}.{extension}", self.name)
+    }
+
+    fn date(&self) -> Option<String> {
+        let date = self.date.as_ref()?;
+        Some(date.strftime("%-d %B %Y").to_string())
+    }
+
+    pub fn markdown(&self) -> String {
+        let mut text = format!("# {}\n", escaped(&self.title));
+        if let Some(date) = self.date() {
+            let _ = write!(text, "\n*{date}*\n");
+        }
+        let mut in_list = false;
+        for piece in &self.pieces {
+            let (part, item) = match piece {
+                Piece::System(system) => (
+                    format!("*System prompt*\n\n{}", block("text", system)),
+                    false,
+                ),
+                Piece::Speaker(None) => ("## You".into(), false),
+                Piece::Speaker(Some(model)) => (format!("## {}", escaped(model)), false),
+                Piece::Question(question) => (quoted(question), false),
+                Piece::Attached(name, size, text) => {
+                    let mut part = format!("*Attached: {} ({size})*", code(name));
+                    if let Some(text) = text {
+                        part += &format!("\n\n{}", block("text", text));
+                    }
+                    (part, false)
+                }
+                Piece::Thinking(text) => (format!("*Thinking*\n\n{}", block("text", text)), false),
+                Piece::Reply(reply) => (apart(reply.trim_end()), false),
+                Piece::Tool(row, None) => (format!("- {}", code(row)), true),
+                Piece::Tool(row, Some(inside)) => {
+                    let asked = match &inside.asked {
+                        Asked::Arguments(arguments) => block("json", arguments),
+                        Asked::Change(lines) => block("diff", &lines.join("\n")),
+                    };
+                    let found = block("text", &inside.found);
+                    (format!("- {}\n\n{asked}\n\n{found}", code(row)), false)
+                }
+                Piece::End(end) => (format!("*[{}]*", escaped(end)), false),
+                Piece::Total(total) => (format!("*{total}*"), false),
+            };
+            if !(item && in_list) {
+                text.push('\n');
+            }
+            in_list = item;
+            text += &part;
+            text.push('\n');
+        }
+        text
+    }
+}
+
+fn add(pieces: &mut Vec<Piece>, exchange: &Exchange, detail: bool) {
+    let some = |text: &str| !text.trim().is_empty();
+    let thinking = |text: &str| (detail && some(text)).then(|| Piece::Thinking(copyable(text)));
+    let reply = |text: &str| {
+        // Blank lines at the start would have no meaning.
+        let start = text.len() - text.trim_start().len();
+        let start = text[..start].rfind('\n').map_or(0, |i| i + 1);
+        some(text).then(|| Piece::Reply(copyable(&text[start..])))
+    };
+    if detail && !exchange.system.is_empty() {
+        pieces.push(Piece::System(copyable(&exchange.system)));
+    }
+    pieces.push(Piece::Speaker(None));
+    pieces.push(Piece::Question(copyable(&exchange.question)));
+    for attachment in &exchange.attached {
+        pieces.push(Piece::Attached(
+            printable(&attachment.name),
+            size(attachment.text.len() as u64),
+            detail.then(|| copyable(&attachment.text)),
+        ));
+    }
+    pieces.push(Piece::Speaker(Some(printable(&exchange.model))));
+    for step in &exchange.steps {
+        pieces.extend(thinking(&step.thinking));
+        pieces.extend(reply(&step.text));
+        for (call, outcome) in &step.calls {
+            let inside = detail.then(|| inside(call, outcome));
+            pieces.push(Piece::Tool(row(call, outcome), inside));
+        }
+    }
+    pieces.extend(thinking(&exchange.thinking));
+    pieces.extend(reply(&exchange.reply));
+    pieces.extend(end(exchange).map(Piece::End));
+    if detail && (exchange.usage.is_some() || !exchange.steps.is_empty()) {
+        pieces.push(Piece::Total(total(exchange)));
+    }
+}
+
+fn inside(call: &Call, outcome: &Outcome) -> Inside {
+    // From the call, as a dialog that was opened again has nothing else.
+    let change = Some(call).filter(|call| tools::is_edit(call));
+    let asked = match change.and_then(tools::asked) {
+        Some((old, new)) => {
+            let marked = |mark| move |line: &String| copyable(&format!("{mark} {line}"));
+            let old = old.iter().map(marked('-'));
+            Asked::Change(old.chain(new.iter().map(marked('+'))).collect())
+        }
+        None => Asked::Arguments(copyable(&call.arguments)),
+    };
+    Inside {
+        asked,
+        found: copyable(&outcome.result),
+    }
+}
+
+fn end(exchange: &Exchange) -> Option<String> {
+    let steps = exchange.steps.len();
+    Some(match &exchange.end {
+        None => "still arriving".into(),
+        Some(End::Whole) if steps > tools::STEPS => {
+            format!("stopped after {} steps", tools::STEPS)
+        }
+        Some(End::Whole) if exchange.reply.trim().is_empty() => "the model gave no answer".into(),
+        Some(End::Whole) => return None,
+        Some(End::CutOff) => "cut off by a limit on its length".into(),
+        Some(End::Stopped) => "stopped".into(),
+        Some(End::Failed(why)) => format!("failed: {}", without_addresses(&printable(why))),
+    })
+}
+
+/// Where the user's server is concerns nobody else.
+fn without_addresses(text: &str) -> String {
+    let words = text.split(' ').map(|word| match word.contains("://") {
+        true => "(address left out)",
+        false => word,
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+/// The first words of a question, as the name of a file.
+fn name(question: &str) -> String {
+    let lower = question.to_lowercase();
+    let mut name = String::new();
+    for word in lower.split(|c: char| !c.is_alphanumeric()) {
+        let gap = usize::from(!name.is_empty());
+        if word.is_empty() {
+            continue;
+        }
+        if name.chars().count() + gap + word.chars().count() > TITLE {
+            if name.is_empty() {
+                name.extend(word.chars().take(TITLE));
+            }
+            break;
+        }
+        if gap > 0 {
+            name.push('-');
+        }
+        name += word;
+    }
+    if name.is_empty() {
+        name += "dialog";
+    }
+    name
+}
+
+// ---- Markdown ----
+
+/// Words that are not Markdown.
+fn escaped(text: &str) -> String {
+    let mut safe = String::new();
+    for c in text.chars() {
+        if "\\`*_[]<>&~#$|".contains(c) {
+            safe.push('\\');
+        }
+        safe.push(c);
+    }
+    safe
+}
+
+/// The most backticks in a row.
+fn ticks(text: &str) -> usize {
+    text.split(|c| c != '`').map(str::len).max().unwrap_or(0)
+}
+
+/// One line, exactly as it is.
+fn code(text: &str) -> String {
+    let marks = "`".repeat(ticks(text) + 1);
+    let ends = |c| text.starts_with(c) || text.ends_with(c);
+    // One space on each side does not count.
+    let space = if ends('`') || ends(' ') { " " } else { "" };
+    format!("{marks}{space}{text}{space}{marks}")
+}
+
+/// Any text, exactly as it is. It cannot end the block.
+fn block(language: &str, text: &str) -> String {
+    let fence = "`".repeat(ticks(text).max(2) + 1);
+    let end = if text.is_empty() || text.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    format!("{fence}{language}\n{text}{end}{fence}")
+}
+
+#[cfg(test)]
+mod tests;

@@ -1203,7 +1203,11 @@ impl App {
             Some(path) => shown(path),
             None => shown_folder(&env::current_dir().unwrap_or_default()),
         };
-        self.prompt = Some(Prompt::SaveAs(id, PathField::new("Save as", &start)));
+        self.ask_where_from(id, &start);
+    }
+
+    fn ask_where_from(&mut self, id: Id, start: &str) {
+        self.prompt = Some(Prompt::SaveAs(id, PathField::new("Save as", start)));
     }
 
     fn saved(
@@ -1820,6 +1824,7 @@ impl App {
                 }
             }
             Command::CopyDialog => self.copy_dialog(),
+            Command::ExportDialog => self.choose_export(),
             Command::ShowSystem => {
                 if let Some(prompt) = self.system_prompt() {
                     self.add_untitled(Rope::from_str(&prompt));
@@ -2379,6 +2384,7 @@ impl App {
                 self.answer_about_question(id, &question, agreed);
             }
             Action::Browse(address) => self.browse(address),
+            Action::Export(version) => self.export(version),
             Action::ClearDialogs => {
                 self.keep_dialogs(dialogs::Job::Clear);
             }

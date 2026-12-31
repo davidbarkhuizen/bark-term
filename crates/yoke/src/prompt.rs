@@ -7,6 +7,7 @@ use yoke_workspace::{Copy, Fingerprint};
 use crate::approval::Approval;
 use crate::command::{COMMANDS, Command, Keymap, Movement};
 use crate::disk::Id;
+use crate::export::Version;
 use crate::llm::Tools;
 
 /// What a prompt can lead to.
@@ -35,6 +36,8 @@ pub enum Action {
     Theme(String),
     OpenDialog(PathBuf),
     ClearDialogs,
+    /// Export the dialog in front, in one of its forms.
+    Export(Version),
     /// For the dialog in front.
     LlmServer(yoke_llm::Kind),
     LlmModel(String),

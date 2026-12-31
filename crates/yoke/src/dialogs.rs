@@ -11,8 +11,9 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use jiff::Timestamp;
 use serde_json::{Value, json};
 use yoke_llm::{Call, Kind, Usage};
 
@@ -39,6 +40,8 @@ pub struct Attachment {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Exchange {
     pub question: String,
+    /// In whole seconds, as in the file. None if that does not say.
+    pub asked: Option<SystemTime>,
     pub attached: Vec<Attachment>,
     pub kind: Kind,
     pub model: String,
@@ -206,7 +209,7 @@ impl Exchange {
         let attached = attached.map(|a| json!({ "name": a.name, "text": a.text }));
         let line = json!({
             "from": "user",
-            "time": time(SystemTime::now()),
+            "time": self.asked.map(time),
             "server": llm::kind_name(self.kind),
             "model": self.model,
             "think": self.think,
@@ -251,6 +254,7 @@ impl Exchange {
         });
         Some(Self {
             question: line["text"].as_str()?.to_owned(),
+            asked: line["time"].as_str().and_then(parse_time),
             attached: attached.collect::<Option<_>>()?,
             kind: llm::kind(line["server"].as_str()?)?,
             model: line["model"].as_str()?.to_owned(),
@@ -588,6 +592,16 @@ fn time(time: SystemTime) -> String {
     format!("{year}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
+fn parse_time(text: &str) -> Option<SystemTime> {
+    text.parse::<Timestamp>().ok()?.try_into().ok()
+}
+
+/// Without the part of a second that files do not have.
+pub fn now() -> SystemTime {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    UNIX_EPOCH + Duration::from_secs(since.unwrap_or_default().as_secs())
+}
+
 /// The same without marks, for names.
 fn file_name(at: SystemTime) -> String {
     time(at).replace(['-', ':'], "")
@@ -598,11 +612,11 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::mpsc::Receiver;
-    use std::time::Duration;
 
     fn exchange(question: &str, reply: &str, end: End) -> Exchange {
         Exchange {
             question: question.into(),
+            asked: Some(UNIX_EPOCH + Duration::from_secs(1_798_553_002)),
             attached: vec![Attachment {
                 name: "a.rs, line 2".into(),
                 text: "x\n".into(),
@@ -920,6 +934,7 @@ mod tests {
         ] {
             let at = UNIX_EPOCH + Duration::from_secs(seconds);
             assert_eq!(time(at), expected);
+            assert_eq!(parse_time(expected), Some(at));
         }
         let at = UNIX_EPOCH + Duration::from_secs(1_798_553_002);
         assert_eq!(file_name(at), "20261229T140322Z");

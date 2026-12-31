@@ -13,6 +13,13 @@ impl Run {
         self.app.clipboard.paste(None).join("|")
     }
 
+    /// The same for all of a dialog, without the title and the date.
+    fn said(&mut self) -> String {
+        let copied = self.copied();
+        assert!(copied.starts_with("# ask\n\n*"), "{copied}");
+        copied[copied.find("## ").unwrap()..].to_owned()
+    }
+
     fn marked(&mut self) -> bool {
         self.app.document().page().unwrap().selection().is_some()
     }
@@ -51,16 +58,19 @@ fn the_mouse_selects_in_the_messages() {
     run.mouse(DRAG, 1, 2);
     run.mouse(UP, 1, 2);
     run.mouse(RIGHT, 2, 2);
-    assert_eq!(run.menu(), ["Copy", "Copy All"]);
+    assert_eq!(run.menu(), ["Copy", "Copy All", "Export"]);
     run.pick("Copy");
     assert_eq!(run.copied(), "sk");
     assert!(run.marked());
     // Elsewhere, there is nothing to copy but all of it.
     run.mouse(RIGHT, 2, 4);
-    assert_eq!(run.menu(), ["Copy All"]);
+    assert_eq!(run.menu(), ["Copy All", "Export"]);
     assert!(!run.marked());
     run.pick("Copy All");
-    assert_eq!(run.copied(), format!("You\nask\n\nsmall\n{long}end\n"));
+    assert_eq!(
+        run.said(),
+        format!("## You\n\n> ask\n\n## small\n\n{long}end\n")
+    );
 
     // Whatever goes to the box is not about the messages.
     run.app.run_command(Command::SelectAll);
@@ -356,7 +366,7 @@ fn a_selection_stays_while_a_reply_grows() {
     }
     run.until("more", |app| {
         let dialog = app.documents[0].dialog.as_ref().unwrap();
-        dialog.text().contains("more 8")
+        dialog.exchanges()[0].reply.contains("more 8")
     });
     run.shows("three");
     assert_eq!(run.top(), top);
@@ -394,7 +404,10 @@ fn copies_from_a_dialog_have_tabs_and_no_control_characters() {
     let copied = "Makefile:\n\n```\nall:\n\tcc\n```\n\nesc ␛[201~ ·abc";
     assert_eq!(run.copied(), copied);
     run.app.run_command(Command::CopyDialog);
-    assert_eq!(run.copied(), format!("You\nask\n\nsmall\n{copied}\n"));
+    assert_eq!(
+        run.said(),
+        format!("## You\n\n> ask\n\n## small\n\n{copied}\n")
+    );
     run.press("f9");
     run.press("ctrl+a");
     run.press("ctrl+c");

@@ -6,11 +6,13 @@ mod dialogs;
 mod disk;
 mod document;
 mod draw;
+mod export;
 mod llm;
 mod prompt;
 mod system;
 mod themes;
 mod tools;
+mod words;
 
 use std::collections::HashMap;
 use std::env;

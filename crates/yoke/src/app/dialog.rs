@@ -2,6 +2,7 @@
 //! message being written.
 
 mod edits;
+mod export;
 mod steps;
 
 use std::collections::BTreeSet;
@@ -22,14 +23,15 @@ use self::steps::Running;
 use super::preview::Page;
 use super::workspace::count;
 use super::{App, Focus, Message as AppMessage, Wait, age, shown};
-use crate::approval::{Approval, By, Verdict};
-use crate::dialogs::{Attachment, Done, End, Entry, Exchange, Job, Step};
+use crate::approval::{Approval, Verdict};
+use crate::dialogs::{Attachment, Done, End, Entry, Exchange, Job, Step, now};
 use crate::disk::Id;
 use crate::document::Document;
 use crate::llm::{self, Start, Tools, Want, Wanted};
 use crate::prompt::{Action, Item, List, Prompt};
 use crate::system;
 use crate::tools::{self, Outcome, Seen, external, visible};
+use crate::words::{first_words, label, row, size, thought, tokens, total};
 
 /// The most characters of the first message in the title.
 const TITLE: usize = 30;
@@ -292,7 +294,6 @@ impl Dialog {
             rows += 1;
         };
 
-        let thought = |text: &str| format!("thinking: {} characters", text.chars().count());
         for exchange in &self.exchanges {
             parts.push(part(Show::Name, "You"));
             parts.push(part(Show::Plain, &exchange.question));
@@ -360,39 +361,18 @@ impl Dialog {
             }
             if steps > 0 {
                 // The header only has the last one.
-                let all = exchange.steps.iter().map(|step| step.usage);
-                let all = all.chain(exchange.usage);
-                let (read, written) = all.fold((0, 0), |(r, w), u| (r + u.read, w + u.written));
-                let (read, written) = (tokens(read), tokens(written));
-                let total = format!(
-                    "{} requests, {read} tokens read, {written} written",
-                    steps + 1
-                );
-                parts.push(part(Show::Dim, &total));
+                parts.push(part(Show::Dim, &total(exchange)));
             }
         }
         parts
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.exchanges.is_empty()
+    pub fn exchanges(&self) -> &[Exchange] {
+        &self.exchanges
     }
 
-    /// All of it as text, as it is on screen: what is folded is left out.
-    /// Replies are the Markdown that the model wrote.
-    pub fn text(&self) -> String {
-        let mut text = String::new();
-        for part in self.parts() {
-            if part.show == Show::Name && !text.is_empty() {
-                text.push('\n');
-            }
-            let lines = part.text.trim_end_matches('\n');
-            if !lines.is_empty() {
-                text += lines;
-                text.push('\n');
-            }
-        }
-        text
+    pub fn is_empty(&self) -> bool {
+        self.exchanges.is_empty()
     }
 
     /// What goes with the next message, safe to show, or nothing.
@@ -532,77 +512,12 @@ fn like_a_key(words: &[&str]) -> String {
     format!("[could be a key or encoded text: {}]", words.join(" "))
 }
 
-/// A call and what came of it, safe to show.
-fn row(call: &Call, outcome: &Outcome) -> String {
-    let mut label = printable(&outcome.label);
-    match (outcome.by, &outcome.verdict) {
-        (Some(By::Yolo), _) => label += " [yolo]",
-        (Some(By::Classifier), Some(verdict)) => {
-            label += &format!(" [{}]", printable(&verdict.from));
-        }
-        _ => {}
-    }
-    if outcome.asks.is_some() {
-        return label;
-    }
-    if !outcome.failed && tools::is_edit(call) {
-        return label;
-    }
-    if !outcome.failed {
-        return format!("{label} ({})", size(outcome.result.len() as u64));
-    }
-    let error = outcome.result.trim_start_matches("error: ");
-    let why = outcome.why.as_deref().unwrap_or(error);
-    format!("{label}: {}", printable(why))
-}
-
-fn label(attachment: &Attachment) -> String {
-    let size = size(attachment.text.len() as u64);
-    format!("{} ({size})", printable(&attachment.name))
-}
-
-fn size(bytes: u64) -> String {
-    match bytes {
-        0..1_000_000 => format!("{} KB", bytes.div_ceil(1_000)),
-        _ => format!("{:.1} MB", bytes as f64 / 1e6),
-    }
-}
-
-/// A number of tokens, in few characters.
-fn tokens(count: u64) -> String {
-    match count {
-        0..1_000 => count.to_string(),
-        1_000..1_000_000 => format!("{}k", count / 1_000),
-        _ => format!("{}M", count / 1_000_000),
-    }
-}
-
 fn title(question: &str) -> String {
     format!("dialog: {}", first_words(question, TITLE))
 }
 
 fn dialogs(number: usize) -> String {
     count(number, "dialog", "dialogs")
-}
-
-/// The first words of a message, safe to show.
-fn first_words(text: &str, most: usize) -> String {
-    let mut words = String::new();
-    for word in text.split_whitespace() {
-        let word = printable(word);
-        let gap = usize::from(!words.is_empty());
-        if words.chars().count() + gap + word.chars().count() > most {
-            if words.is_empty() {
-                words.extend(word.chars().take(most));
-            }
-            return words + "…";
-        }
-        if gap > 0 {
-            words.push(' ');
-        }
-        words += &word;
-    }
-    words
 }
 
 impl App {
@@ -994,6 +909,7 @@ impl App {
         }
         let exchange = Exchange {
             question,
+            asked: Some(now()),
             attached: std::mem::take(&mut dialog.attached),
             kind: start.server.kind(),
             model: start.model.clone(),
@@ -1045,7 +961,7 @@ impl App {
         if size == 0 || size > LARGEST {
             let why = match size {
                 0 => "empty".into(),
-                _ => format!("over {}", self::size(LARGEST as u64)),
+                _ => format!("over {}", crate::words::size(LARGEST as u64)),
             };
             let name = self.documents[file].name();
             self.notice = format!("not attached: {name} is {why}");
@@ -1150,7 +1066,7 @@ impl App {
     }
 
     /// The folder in the workspace tree, or else the one yoke started in.
-    fn workspace_folder(&self) -> PathBuf {
+    pub(super) fn workspace_folder(&self) -> PathBuf {
         let root = self.tree.as_ref().map(|tree| tree.root.clone());
         root.or_else(|| env::current_dir().ok()).unwrap_or_default()
     }

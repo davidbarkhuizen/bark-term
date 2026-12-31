@@ -10,7 +10,7 @@ use std::time::Instant;
 use yoke_llm::{Call, Stop, Usage, ask};
 use yoke_tui::printable;
 
-use super::{App, AppMessage, Dialog, ONLY_IN_DIALOG, Update, like_a_key, size};
+use super::{App, AppMessage, Dialog, ONLY_IN_DIALOG, Update, like_a_key};
 use crate::app::workspace::count;
 use crate::approval::{
     self, About, Approval, By, Classifier, Decision, Policy, Proposed, Ruling, Verdict,
@@ -21,6 +21,7 @@ use crate::llm::{Start, Tools};
 use crate::prompt::{Action, Item, List, Prompt, ToolAnswer};
 use crate::tools::external::{self, Asking, PROVIDER};
 use crate::tools::{self, Allowed, Boxes, Outcome, State, Toolbox};
+use crate::words::size;
 
 pub(super) const REFUSED: &str = "the user refused";
 
