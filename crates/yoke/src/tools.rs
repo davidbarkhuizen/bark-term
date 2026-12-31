@@ -10,6 +10,7 @@ mod boxes;
 mod edit;
 pub mod external;
 mod known;
+mod local;
 pub mod servers;
 mod time;
 
