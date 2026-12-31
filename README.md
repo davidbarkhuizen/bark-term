@@ -9,13 +9,13 @@ yoke runs on Linux only. Download it, build it, or copy it from a machine that h
 **Download.** For x86-64 with glibc 2.39 or newer (as in Ubuntu 24.04). `ldd --version` shows what you have.
 
 ```
-curl -LO https://github.com/davidbarkhuizen/yoke/releases/download/v0.5.0/yoke-0.5.0-x86_64-linux.tar.gz
-tar xzf yoke-0.5.0-x86_64-linux.tar.gz
+curl -LO https://github.com/davidbarkhuizen/yoke/releases/download/v0.6.0/yoke-0.6.0-x86_64-linux.tar.gz
+tar xzf yoke-0.6.0-x86_64-linux.tar.gz
 mkdir -p ~/.local/bin
-cp yoke-0.5.0-x86_64-linux/yoke ~/.local/bin/
+cp yoke-0.6.0-x86_64-linux/yoke ~/.local/bin/
 ```
 
-**From GitHub.** This needs [Rust](https://rustup.rs) 1.96 or newer, git and a C compiler (`build-essential` on Debian and Ubuntu). It builds the newest code. Run it again to update. For the release, add `--tag v0.5.0`.
+**From GitHub.** This needs [Rust](https://rustup.rs) 1.96 or newer, git and a C compiler (`build-essential` on Debian and Ubuntu). It builds the newest code. Run it again to update. For the release, add `--tag v0.6.0`.
 
 ```
 cargo install --locked --git https://github.com/davidbarkhuizen/yoke yoke-interface
@@ -54,7 +54,7 @@ To let a language model search the web and read PDF files, install [web-tool-ser
 
 ## Use
 
-Status: every feature in the [specification](docs/spec.md) works, and so do [dialogs with language models](docs/archive/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026, and on the same day 0.1.1, with small fixes, 0.1.2, with scroll bars and a movable edge for the preview, 0.1.3, with a movable edge for the workspace tree, 0.1.4, without the keys that moved these edges, 0.1.5, which can copy to browsers on GNOME, 0.1.6, with toolboxes for language models, 0.1.7, in which they can query another model, 0.1.8, which shows its version in the top left, and 0.1.9, which tells a model its name. 0.2.0 followed on 31 December, with [yolo mode](#yolo-mode) and with workspaces in place of projects: see [what to change](#from-01-to-02). 0.2.1, from the same day, lets a model create and replace files, and saves what you agree to. 0.2.2, also from that day, has a place for [a classifier](#a-classifier-in-place-of-you) that approves in place of you, with a stand-in until there is a real one. 0.2.3, again from that day, [exports dialogs](#copying-and-dialogs-from-before) as Markdown and HTML. 0.2.4, from that day too, lets a model search the web and read pages and PDF files, by [tool servers](#tool-servers). 0.2.5, again from that day, keeps the work of a model when it is interrupted, waits for a server that is away, and lets you set how many steps a question may have. 0.2.6, from that day as well, shows how much of the context a dialog fills in per cent, and marks what you wrote. 0.3.0, also from that day, lets a model move, delete and merge files. 0.4.0, again from that day, has [an icon for your apps](#quick-install). 0.4.1 marks what you write only in the box at the bottom, and no longer in the messages. 0.4.2 tells a model when a search shows only a part of a long line, and which arguments a tool has. 0.5.0 opens the last workspace or file again if you start it without one. [The checks](docs/checks.md) say what was tested, and how.
+Status: every feature in the [specification](docs/spec.md) works, and so do [dialogs with language models](docs/archive/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026, and on the same day 0.1.1, with small fixes, 0.1.2, with scroll bars and a movable edge for the preview, 0.1.3, with a movable edge for the workspace tree, 0.1.4, without the keys that moved these edges, 0.1.5, which can copy to browsers on GNOME, 0.1.6, with toolboxes for language models, 0.1.7, in which they can query another model, 0.1.8, which shows its version in the top left, and 0.1.9, which tells a model its name. 0.2.0 followed on 31 December, with [yolo mode](#yolo-mode) and with workspaces in place of projects: see [what to change](#from-01-to-02). 0.2.1, from the same day, lets a model create and replace files, and saves what you agree to. 0.2.2, also from that day, has a place for [a classifier](#a-classifier-in-place-of-you) that approves in place of you, with a stand-in until there is a real one. 0.2.3, again from that day, [exports dialogs](#copying-and-dialogs-from-before) as Markdown and HTML. 0.2.4, from that day too, lets a model search the web and read pages and PDF files, by [tool servers](#tool-servers). 0.2.5, again from that day, keeps the work of a model when it is interrupted, waits for a server that is away, and lets you set how many steps a question may have. 0.2.6, from that day as well, shows how much of the context a dialog fills in per cent, and marks what you wrote. 0.3.0, also from that day, lets a model move, delete and merge files. 0.4.0, again from that day, has [an icon for your apps](#quick-install). 0.4.1 marks what you write only in the box at the bottom, and no longer in the messages. 0.4.2 tells a model when a search shows only a part of a long line, and which arguments a tool has. 0.5.0 opens the last workspace or file again if you start it without one. 0.6.0 opens a new dialog with `Alt+Y` instead of `F4`. [The checks](docs/checks.md) say what was tested, and how.
 
 ```
 yoke                # open the last workspace or file again
