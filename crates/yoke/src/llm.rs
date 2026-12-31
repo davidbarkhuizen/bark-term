@@ -24,7 +24,7 @@ use self::workspaces::{Instructions, Toolboxes};
 use crate::config;
 use crate::system;
 use crate::tools::external::{self, Asking, PROVIDER, Proxy};
-use crate::tools::{self, Allowed, Outcome, Workspace};
+use crate::tools::{self, Allowed, Known, Outcome, Workspace};
 
 const KEY_VARIABLE: &str = "DEEPSEEK_API_KEY";
 const KEY_FILE: &str = "deepseek.key";
@@ -304,8 +304,8 @@ think = \"high\"
 # Whether the model may list, read and search the files of the open workspace.
 # What it finds is sent to DeepSeek. off, ask (before each step) or on
 tools = \"off\"
-# Whether it may also propose changes to them. Each is shown first, and made
-# only if you agree. off or ask
+# Whether it may also propose to change, create and replace files. Each is shown
+# first, and made and saved only if you agree. off or ask
 edits = \"off\"
 
 [ollama]
@@ -688,7 +688,14 @@ pub fn ask_each_line(
                 }
                 for (call, outcome) in calls.drain(..).zip(outcomes.drain(..)) {
                     if let Some(change) = &outcome.change {
-                        eprintln!("[change in {}:{}]", printable(&change.name), change.line);
+                        let name = printable(&change.name);
+                        match change.kind {
+                            tools::Kind::Edit => eprintln!("[change in {name}:{}]", change.line),
+                            tools::Kind::Create => eprintln!("[new file {name}]"),
+                            tools::Kind::Replace => {
+                                eprintln!("[new text for {name}:{}]", change.line)
+                            }
+                        }
                         for line in &change.shown {
                             eprintln!("{}", printable(line));
                         }
@@ -762,7 +769,10 @@ pub fn ask_each_line(
                     doing = Some(Doing::Running(Arc::clone(&cancel)));
                     let (send, calls) = (send.clone(), calls.clone());
                     let workspace = match &workspace {
-                        Some(path) => Some(Workspace::new(path, &own, open(&changed))?),
+                        Some(path) => {
+                            let workspace = Workspace::new(path, &own, open(&changed))?;
+                            Some(workspace.with_known(Known::of(&dialog)))
+                        }
                         None => None,
                     };
                     let mut allowed = allowed;

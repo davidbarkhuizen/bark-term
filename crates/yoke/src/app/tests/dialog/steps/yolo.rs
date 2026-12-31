@@ -134,7 +134,7 @@ fn yolo_mode_answers_what_waits_and_what_comes_after_it_is_asked_again() {
     assert_eq!(fourth.results()[2], SAVED);
     assert_eq!(run.on_disk("a.txt"), "words\n");
 
-    // What the user allows is not saved, and the file says who it was.
+    // The file of the dialog says who has allowed it.
     run.yolo();
     fourth.call(&[READ, ("edit_file", &edit("a.txt", "words", "more"))]);
     run.asks_to_send();
@@ -142,8 +142,8 @@ fn yolo_mode_answers_what_waits_and_what_comes_after_it_is_asked_again() {
     run.until("question", |app| app.prompt.is_some());
     run.answer("c");
     let fifth = run.next(&asked);
-    assert!(fifth.results()[4].contains("It is not saved yet"));
-    assert_eq!(run.on_disk("a.txt"), "words\n");
+    assert_eq!(fifth.results()[4], SAVED);
+    assert_eq!(run.on_disk("a.txt"), "more\n");
     assert_eq!(run.allowed_by(), ["yolo", "yolo", "yolo", "user", "user"]);
 }
 
@@ -214,9 +214,10 @@ fn if_one_file_cannot_be_saved_nothing_of_the_step_is_made() {
     ]);
     let next = run.next(&asked);
     // Not where the user keeps it.
-    let error = "error: could not be saved: b.txt: changed on disk";
-    assert_eq!(next.results(), [error, error]);
-    run.shows("could not be saved");
+    let error = "error: b.txt could not be written: changed on disk";
+    let other = "error: not made, as another change in this step failed";
+    assert_eq!(next.results(), [other, error]);
+    run.shows("could not be written");
     // The first one was saved already, and has its old text again.
     for (name, text) in [("a.txt", "text\n"), ("b.txt", "b\n")] {
         assert_eq!(run.on_disk(name), text);

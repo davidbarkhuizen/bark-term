@@ -137,7 +137,8 @@ fn a_call_that_makes_no_sense_is_explained() {
         (
             "grep",
             "{}",
-            "no tool named grep; available: list_files, read_file, search_files, edit_file",
+            "no tool named grep; available: list_files, read_file, search_files, edit_file, \
+             create_file, replace_file",
         ),
         ("read_file", "[1]", "the arguments must be a JSON object"),
         (
@@ -223,7 +224,7 @@ fn nothing_private_is_reached() {
     symlink("sub/seen", place.path("fine")).unwrap();
     // Being open in a tab does not make a file less private, nor does being gone.
     place.open.push((".env", "secret"));
-    place.open.push(("gone", "secret"));
+    place.open.push(("target/gone", "secret"));
 
     let listed = place.good("list_files", "{}");
     assert_eq!(listed, ".gitignore\nsub/.gitignore\nsub/seen\n");
@@ -249,7 +250,7 @@ fn nothing_private_is_reached() {
         outside,
         "link",
         "up/outside",
-        "gone",
+        "target/gone",
         "/etc/passwd",
     ] {
         // The same as for a file that does not exist.
@@ -465,7 +466,7 @@ fn a_change_is_worked_out_but_not_made() {
             let lines = change.shown.join("|").replace('\t', "→");
             assert_eq!(lines, *shown, "{old:?}");
             assert_eq!(change.text.to_string(), ends(after), "{old:?}");
-            let place = format!("changed a.txt at line {line}, in the editor. It is not saved yet");
+            let place = format!("changed a.txt at line {line}, and saved it");
             assert!(outcome.result.starts_with(&place), "{outcome:?}");
             assert_eq!(outcome.label, format!("edit_file a.txt, line {line}"));
         }
@@ -600,7 +601,10 @@ fn edits_are_only_offered_if_they_are_allowed() {
             .collect::<Vec<_>>()
     };
     assert_eq!(names(false), ["list_files", "read_file", "search_files"]);
-    assert_eq!(names(true)[3..], ["edit_file"]);
+    assert_eq!(
+        names(true)[3..],
+        ["edit_file", "create_file", "replace_file"]
+    );
     let place = Place::new(&[("a", b"a")]);
     let workspace = Workspace::new(&place.path(""), &[], HashMap::new()).unwrap();
     let call = Call {

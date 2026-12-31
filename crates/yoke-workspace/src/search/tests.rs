@@ -233,3 +233,106 @@ fn a_file_too_large_to_open_is_not_searched_either() {
     assert_eq!(reasons.len(), 1);
     assert_eq!(reasons[0].1, "larger than 100 MB");
 }
+
+/// There are two ways to find out what Git ignores. If they disagreed, a model
+/// could create what it may not see.
+#[test]
+fn a_path_is_judged_as_when_going_through_the_folder() {
+    let deep = "*.log\n!keep.log\n/only-top\nbuild/\ndocs/**/draft\n**/cache\na/**\n!a/b\n\
+                \\#odd\n[z-a]\nspace\\ \n";
+    let names = [
+        "x.log",
+        "keep.log",
+        "only-top",
+        "sub/only-top",
+        "build/x",
+        "sub/build/keep.log",
+        "sub/build2",
+        "docs/draft",
+        "docs/1/2/draft",
+        "docs/1/draft/x",
+        "docs/1/plain",
+        "sub/cache",
+        "sub2/cache/x",
+        "a/b",
+        "a/c",
+        "a/b2/c",
+        "#odd",
+        "space ",
+        "sub/lifted.log",
+        "sub/x.log",
+        "sub/own",
+        "sub/deep/own",
+        "sub/deep/x",
+        ".hidden",
+        "excluded",
+        "sub/excluded",
+        "repo/x.log",
+        "repo/inner",
+        "repo/a/c",
+        "repo/plain",
+        "repo/.gitignore",
+        "sub/.gitignore",
+        ".gitignore",
+        ".ignore",
+        "odd name",
+        "日本",
+        "tracked/.git/x",
+        ".git/config",
+    ];
+    let mut files: Vec<(&str, &[u8])> = names.iter().map(|name| (*name, &b"x"[..])).collect();
+    files.extend([
+        (".gitignore", deep.as_bytes()),
+        (".ignore", b"*\n"),
+        ("sub/.gitignore", b"!lifted.log\nown\n!deep/own\n"),
+        ("repo/.gitignore", b"inner\n"),
+        ("repo/.git/HEAD", b"x"),
+        (".git/info/exclude", b"excluded\n"),
+        (".git/HEAD", b"ref: refs/heads/main\n"),
+    ]);
+    let workspace = Workspace::new(&files);
+    symlink("a", workspace.path("link")).unwrap();
+    // Also below the top of the repository.
+    for folder in ["", "sub", "repo", "docs/1"] {
+        let folder = workspace.path(folder).canonicalize().unwrap();
+        let seen = super::files(&folder, &folder, &AtomicBool::new(false));
+        let mut rules = Rules::new(&folder);
+        let mut both = [0, 0];
+        for name in names {
+            let path = workspace.path(name);
+            if !path.starts_with(&folder) {
+                continue;
+            }
+            let expected = seen.contains(&path);
+            assert_eq!(rules.allow(&path), expected, "{name} in {folder:?}");
+            both[usize::from(expected)] += 1;
+        }
+        assert!(both[1] > 0, "{folder:?}");
+        // It makes no difference whether it is there.
+        for name in names {
+            let gone = workspace.path(name);
+            if gone.starts_with(&folder) && !name.contains(".git") && gone.is_file() {
+                fs::remove_file(&gone).unwrap();
+                let (now, expected) = (Rules::new(&folder).allow(&gone), seen.contains(&gone));
+                fs::write(&gone, "x").unwrap();
+                assert_eq!(now, expected, "{name} in {folder:?}");
+            }
+        }
+        assert!(!rules.allow(&folder) && !rules.allow(Path::new("/etc/hostname")));
+        assert!(!rules.allow(&folder.join("new/../../x")));
+    }
+
+    // Without a repository nothing is ignored, but `.git` stays out of reach.
+    let plain = Workspace::new(&[(".gitignore", b"*.log\n")]);
+    let mut rules = Rules::new(&plain.path("").canonicalize().unwrap());
+    assert!(rules.allow(&plain.path("x.log")) && !rules.allow(&plain.path(".git/config")));
+
+    // If the rules cannot be read, nothing is allowed.
+    let odd = Workspace::new(&[(".git/HEAD", b"x")]);
+    fs::write(odd.path(".gitignore"), "x").unwrap();
+    fs::set_permissions(odd.path(".gitignore"), fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(odd.path(".gitignore")).is_err() {
+        let mut rules = Rules::new(&odd.path("").canonicalize().unwrap());
+        assert!(!rules.allow(&odd.path("a")) && !rules.allow(&odd.path("a")));
+    }
+}

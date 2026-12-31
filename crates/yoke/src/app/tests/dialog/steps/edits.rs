@@ -3,8 +3,7 @@
 use super::*;
 use crate::document::Document;
 
-const DONE: &str =
-    "changed a.txt at line 1, in the editor. It is not saved yet, and the user may still change it";
+const DONE: &str = "changed a.txt at line 1, and saved it";
 
 fn edit(path: &str, old: &str, new: &str) -> String {
     json!({ "path": path, "old_text": old, "new_text": new }).to_string()
@@ -51,7 +50,7 @@ fn a_change_is_made_in_a_tab_if_the_user_agrees() {
     fs::write(run.path("b.txt"), "one\r\ntwo\r\nthree\r\nfour\r\n").unwrap();
     run.send("fix");
     let first = run.next(&asked);
-    assert_eq!(first.json()["tools"].as_array().unwrap().len(), 4);
+    assert_eq!(first.json()["tools"].as_array().unwrap().len(), 6);
     first.call(&[
         ("edit_file", &edit("b.txt", "two", "2\nmore")),
         ("edit_file", &edit("a.txt", "text", "words")),
@@ -82,16 +81,18 @@ fn a_change_is_made_in_a_tab_if_the_user_agrees() {
     run.typed("c");
     let second = run.next(&asked);
     assert_eq!(second.results()[1], DONE);
-    // The tabs are there, but not in front, and nothing is saved.
+    // The tabs are there, but not in front, and all is saved.
     assert_eq!((run.tabs(), run.app.current), (3, 0));
     assert_eq!((run.text(), run.app.focus), ("next".into(), Focus::Editor));
     assert_eq!(run.tab_text("a.txt"), "words\n");
     assert_eq!(run.tab_text("b.txt"), "one\r\n2\r\nmore\r\nthree\r\n");
-    assert_eq!(fs::read_to_string(run.path("a.txt")).unwrap(), "text\n");
-    assert!(run.tab("b.txt").modified() && run.tab("b.txt").crlf);
+    assert_eq!(fs::read_to_string(run.path("a.txt")).unwrap(), "words\n");
+    let saved = fs::read_to_string(run.path("b.txt")).unwrap();
+    assert_eq!(saved, "one\r\n2\r\nmore\r\nthree\r\n");
+    assert!(!run.tab("b.txt").modified() && run.tab("b.txt").crlf);
     // It is one step to undo, and folded now.
     assert!(run.tab("b.txt").buffer.undo());
-    assert!(!run.tab("b.txt").modified());
+    assert!(run.tab("b.txt").modified());
     assert!(!run.tab("b.txt").buffer.undo());
     let screen = run.shows("▸ edit_file b.txt, line 2");
     assert!(!screen.iter().any(|row| row.contains("+ more")));
@@ -193,6 +194,8 @@ fn a_change_is_made_only_to_the_text_it_was_shown_for() {
         asked.call(&calls);
     };
     let question = "Make 2 changes in 2 files?";
+    let unsaved = "Make 2 changes in 2 files? a.txt has unsaved text of yours, so it is \
+                   changed but not saved.";
     call(run.next(&asked), "text");
     run.asks_to_change(question);
 
@@ -221,7 +224,7 @@ fn a_change_is_made_only_to_the_text_it_was_shown_for() {
     // Its tab was closed, or it was opened.
     fs::write(run.path("b.txt"), "b\n").unwrap();
     call(second, "text");
-    run.asks_to_change(question);
+    run.asks_to_change(unsaved);
     run.press("esc");
     run.open_tab("b.txt");
     let place = run.path("a.txt");
@@ -269,7 +272,7 @@ fn a_change_that_was_not_made_never_looks_made() {
     let second = run.next(&asked);
     assert_eq!(second.results(), ["error: the user refused"]);
     // The same tools are listed, but this one does nothing.
-    assert_eq!(second.json()["tools"].as_array().unwrap().len(), 4);
+    assert_eq!(second.json()["tools"].as_array().unwrap().len(), 6);
     second.call(&call);
     let third = run.next(&asked);
     assert!(third.results()[1].contains("no tool named edit_file"));

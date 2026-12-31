@@ -333,3 +333,71 @@ fn a_failed_save_in_place_never_loses_the_old_contents() {
         }
     }
 }
+
+#[test]
+fn a_new_file_has_a_place_before_its_folders_exist() {
+    let there = Place::new();
+    fs::create_dir(there.path("folder")).unwrap();
+    symlink("folder", there.path("link")).unwrap();
+    symlink("nowhere", there.path("dangling")).unwrap();
+    there.file("file", "x");
+    let place = |name: &str| super::place(&there.path(name));
+    assert_eq!(place("link/a/b").unwrap(), there.path("folder/a/b"));
+    assert_eq!(place("file").unwrap(), there.path("file"));
+    assert_eq!(place("link/../new").unwrap(), there.path("new"));
+    // Opening such a path finds the same.
+    assert_eq!(
+        resolve(&there.path("link/a/b")).unwrap(),
+        there.path("folder/a/b")
+    );
+    for wrong in ["new/../b", "dangling", "dangling/a", "file/a"] {
+        assert!(place(wrong).is_err(), "{wrong}");
+    }
+    assert!(place(&"x".repeat(256)).is_err() && place(&"x".repeat(255)).is_ok());
+
+    assert!(is_free(&there.path("folder/a/b")) && is_free(&there.path("new")));
+    for taken in ["file", "folder", "dangling", "link/a"] {
+        assert!(!is_free(&there.path(taken)), "{taken}");
+    }
+}
+
+#[test]
+fn a_new_file_gets_its_folders() {
+    let place = Place::new();
+    let save = |root: Option<&Path>, name: &str| {
+        let text = Rope::from_str("x");
+        let path = place.path(name);
+        save_with_folders(root, &path, &text, false, &Fingerprint::Absent, None)
+    };
+    let root = place.path("");
+    let (_, made) = save(Some(&root), "a/b/c").unwrap();
+    assert_eq!(made, [place.path("a"), place.path("a/b")]);
+    assert_eq!(fs::read(place.path("a/b/c")).unwrap(), b"x");
+    assert!(save(Some(&root), "a/b/d").unwrap().1.is_empty());
+
+    // Not outside, and nothing stays if it fails.
+    assert!(save(None, "e/f").is_err() && save(Some(&place.path("a")), "e/f").is_err());
+    let long = format!("e/f/{}", "x".repeat(300));
+    assert!(save(Some(&root), &long).is_err());
+    assert!(!place.path("e").exists());
+    assert!(matches!(
+        save(Some(&root), "a/b/c"),
+        Err(SaveError::Changed(_))
+    ));
+
+    // A folder has become a link, or a file.
+    fs::create_dir(place.path("other")).unwrap();
+    symlink("other", place.path("moved")).unwrap();
+    symlink("nowhere", place.path("dangling")).unwrap();
+    for name in ["moved/x", "moved/new/x", "dangling/x", "a/b/c/x"] {
+        assert!(save(Some(&root), name).is_err(), "{name}");
+    }
+    assert_eq!(fs::read_dir(place.path("other")).unwrap().count(), 0);
+
+    // Something of somebody else's in a new folder keeps that.
+    let (_, made) = save(Some(&root), "g/h/i").unwrap();
+    fs::remove_file(place.path("g/h/i")).unwrap();
+    place.file("g/other", "x");
+    remove_folders(&made);
+    assert!(!place.path("g/h").exists() && place.path("g/other").exists());
+}

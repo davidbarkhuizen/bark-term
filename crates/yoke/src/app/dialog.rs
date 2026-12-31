@@ -29,7 +29,7 @@ use crate::document::Document;
 use crate::llm::{self, Start, Tools, Want, Wanted};
 use crate::prompt::{Action, Item, List, Prompt};
 use crate::system;
-use crate::tools::{self, Outcome, external, visible};
+use crate::tools::{self, Outcome, Seen, external, visible};
 
 /// The most characters of the first message in the title.
 const TITLE: usize = 30;
@@ -313,7 +313,7 @@ impl Dialog {
                 parts.push(part(Show::Markdown, &step.text));
                 for (call, outcome) in &step.calls {
                     let opened = is_open(outcome, step.sent);
-                    let mut inside = change(call, outcome);
+                    let mut inside = change(call, outcome, opened);
                     inside.extend(asked(call, outcome));
                     // Before it is made, that is not true yet.
                     if !opened {
@@ -483,9 +483,17 @@ fn part(show: Show, text: &str) -> Part {
 
 /// What a model changes or wanted to change, safe to show. Empty for anything
 /// else.
-fn change(call: &Call, outcome: &Outcome) -> Vec<Part> {
+fn change(call: &Call, outcome: &Outcome, waits: bool) -> Vec<Part> {
     if let Some(change) = &outcome.change {
-        let place = format!("{}:{}", change.name, change.line);
+        let mut place = vec![if waits && change.seen == Seen::New {
+            // There is nothing to open yet.
+            part(Show::Plain, &format!("{} (new)", change.name))
+        } else {
+            part(Show::File, &format!("{}:{}", change.name, change.line))
+        }];
+        if let Some(folder) = &change.folder {
+            place.push(part(Show::Dim, &format!("with the new folder {folder}")));
+        }
         let lines = change.shown.iter().map(|line| {
             let show = match line.as_bytes().first() {
                 Some(b'-') => Show::Removed,
@@ -494,10 +502,7 @@ fn change(call: &Call, outcome: &Outcome) -> Vec<Part> {
             };
             part(show, line)
         });
-        return [part(Show::File, &place)]
-            .into_iter()
-            .chain(lines)
-            .collect();
+        return place.into_iter().chain(lines).collect();
     }
     let asked = Some(call).filter(|call| tools::is_edit(call));
     let (old, new) = asked.and_then(tools::asked).unwrap_or_default();
