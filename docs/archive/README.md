@@ -17,5 +17,11 @@ Specifications, results and plans of finished work. They say why something was b
 | [spec-clipboard.md](spec-clipboard.md) | Windows line ends, and copying from dialogs | EDIT-22 to EDIT-24, LLM-14, LLM-15 | 30 December 2026 |
 | [spec-preview-scroll-bar.md](spec-preview-scroll-bar.md) | Scroll bar of the Markdown preview | MD-7, MD-8 | 30 December 2026 |
 | [spec-project-pane-edge.md](spec-project-pane-edge.md) | Movable edge of the project pane | TREE-11 | 30 December 2026 |
+| [spec-llm-toolboxes.md](spec-llm-toolboxes.md) | Boxes of tools, which a model opens itself | TOOL-29 to TOOL-36 | 30 December 2026 |
+| [spec-llm-first-boxes.md](spec-llm-first-boxes.md) | The boxes `workspace`, `time` and `external-llm` | TOOL-37 to TOOL-44 | 30 December 2026 |
+| [spec-llm-system-prompt.md](spec-llm-system-prompt.md) | The system prompt, and the trials behind it | LLM-18 to LLM-22 | 30 December 2026 |
+| [spec-workspace.md](spec-workspace.md) | *Workspace* in place of *project* | WORK | 30 December 2026 |
+| [spec-llm-approval.md](spec-llm-approval.md) | Who approves what a model does, and yolo mode. The classifier is not built, and needs a specification of its own | APPR | 30 December 2026 |
+| [spec-llm-create-file.md](spec-llm-create-file.md) | Creating files, and replacing all of one | TOOL-45 to TOOL-56 | 31 December 2026 |
 
 When a feature is built, its requirements go into the specification, and its own document comes here.

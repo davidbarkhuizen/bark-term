@@ -46,7 +46,7 @@ yoke calls the folder that is open a *project*. That suggests more than there is
 **Two other uses of the word**
 
 - Cargo calls the crates of this repository a workspace. That is only in the build files and the README, where it is clear.
-- The [assembler specification](spec-llm-assembler-tools.md) calls the folder that its service builds in a workspace. That is not the user's folder, so there it becomes *build folder* throughout, a name that it uses already.
+- The [assembler specification](../spec-llm-assembler-tools.md) calls the folder that its service builds in a workspace. That is not the user's folder, so there it becomes *build folder* throughout, a name that it uses already.
 
 ## 4. A breaking change
 

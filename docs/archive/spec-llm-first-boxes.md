@@ -43,7 +43,7 @@ Each of the reserved boxes will have a specification of its own. For `external-a
 
 *Line for the model:* List, read, search and change the files of the user's workspace
 
-**The tools stay exactly as they are:** names, arguments, descriptions, limits and errors. The [tests of today](checks.md) must pass without a change to what they expect, with nothing on offer.
+**The tools stay exactly as they are:** names, arguments, descriptions, limits and errors. The [tests of today](../checks.md) must pass without a change to what they expect, with nothing on offer.
 
 - **`open` is the default.** So nothing changes for those who use tools today, and nobody has to open a box to have a file read.
 - **`edit_file` is in the box only if changes are allowed** (`edits = "ask"`), as today. It is no box of its own: it needs `read_file`, and has its own setting already.
@@ -87,7 +87,7 @@ A model does not know what day it is, and makes mistakes when it counts days.
 - The weekday is always given, as models often add it, wrongly.
 - **Nothing is asked** (TOOL-40), also with `tools = "ask"`. But the time zone tells the model's server roughly where the user is. With DeepSeek, that is a third party. The README says so.
 
-**Why not put the date into the instructions,** as the old project planned? They are at the beginning. A date there would be wrong after midnight in a long dialog, and a new one would make the server [read everything again](llm-optimizations.md#keep-the-beginning-of-a-dialog-the-same).
+**Why not put the date into the instructions,** as the old project planned? They are at the beginning. A date there would be wrong after midnight in a long dialog, and a new one would make the server [read everything again](../llm-optimizations.md#keep-the-beginning-of-a-dialog-the-same).
 
 **The library** is `jiff`. It is in yoke already, through `trash`, at 1.1.1 [V], under MIT or the Unlicense, and needs no newer Rust than yoke does [V]. It would become a direct dependency, with its features for the system's time zones. Time zones come from `/usr/share/zoneinfo`. Without that, only `UTC` works for certain, and other names are an error.
 
@@ -125,7 +125,7 @@ So there is one tool that works, and not two. The client in yoke-python-poc cann
 
 ### Agreeing to each question
 
-The rule of the [tools specification](archive/spec-llm-tools.md) is that three things must not come together: reading private files, reading hostile text, and sending to any address. It left out web tools for that reason. **This box brings the third,** and its answers bring more of the second. A file or a web page could tell the model to put a key into its next question.
+The rule of the [tools specification](spec-llm-tools.md) is that three things must not come together: reading private files, reading hostile text, and sending to any address. It left out web tools for that reason. **This box brings the third,** and its answers bring more of the second. A file or a web page could tell the model to put a key into its next question.
 
 So the user is the lock, for every question:
 

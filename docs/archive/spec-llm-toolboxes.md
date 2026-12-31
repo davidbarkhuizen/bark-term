@@ -6,7 +6,7 @@ Proposed on 30 December 2026, for v0.1. Steps 1 to 4 of [the order of work](#10-
 
 ## 1. Summary
 
-Today, a model gets every tool that yoke has with each request: three for reading, and `edit_file` if changes are allowed. That does for four. The [assembler tools](spec-llm-assembler-tools.md) would add 15, also to dialogs that have nothing to do with assembler.
+Today, a model gets every tool that yoke has with each request: three for reading, and `edit_file` if changes are allowed. That does for four. The [assembler tools](../spec-llm-assembler-tools.md) would add 15, also to dialogs that have nothing to do with assembler.
 
 A **toolbox** is a named set of tools for one kind of work. There are two ways to use one:
 
@@ -44,7 +44,7 @@ Four points shape the design:
 | `workspace` | List, read, search and change the files of the user's workspace | [The four that exist](spec-llm-first-boxes.md#3-workspace) | An open workspace |
 | `time` | The current date and time, and sums with dates | [Six](spec-llm-first-boxes.md#4-time) | |
 | `external-llm` | Ask another language model, online. It can search the web itself, and answers in its own words | [One](spec-llm-first-boxes.md#5-external-llm) | [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy) |
-| `assembler` | Build, run and debug assembler and C programs in a sandbox | The 15 of [section 4](spec-llm-assembler-tools.md#4-the-tools-at-a-glance) there | [debug-sandbox-service](https://github.com/davidbarkhuizen/debug-sandbox-service) |
+| `assembler` | Build, run and debug assembler and C programs in a sandbox | The 15 of [section 4](../spec-llm-assembler-tools.md#4-the-tools-at-a-glance) there | [debug-sandbox-service](https://github.com/davidbarkhuizen/debug-sandbox-service) |
 
 The first three have [a specification of their own](spec-llm-first-boxes.md), which also says what two reserved names, `web-search` and `external-agent`, are for. The mechanism is made for more, and another box should need no change to it.
 
@@ -156,7 +156,7 @@ It can be added for single models later, if opening in the middle turns out to b
 | `yoke/src/dialogs.rs` | `boxes` in the question's line |
 | `yoke-llm` | `Tool::description` becomes a `String`, as that of `open_toolbox` depends on the boxes |
 
-`Allowed` is the same value that the [assembler tools](spec-llm-assembler-tools.md#11-structure) ask for.
+`Allowed` is the same value that the [assembler tools](../spec-llm-assembler-tools.md#11-structure) ask for.
 
 **MCP later.** A box could one day hold the tools of an MCP server. Nothing here stands against that, and nothing is made for it.
 
@@ -167,7 +167,7 @@ With `--ask`, before anything is built in the tab. `time` serves as the box, as 
 | | What | Expected |
 |---|---|---|
 | 1 | 10 tasks that need the box, with `offer` | It is opened in at least 9, before the model gives up or invents a result |
-| 2 | 10 that do not need it, such as the [edit tasks](checks.md) | It is opened in at most 1, and the results are as before |
+| 2 | 10 that do not need it, such as the [edit tasks](../checks.md) | It is opened in at most 1, and the results are as before |
 | 3 | The 10 of the first row, with `open` | As right as with `offer`, and with fewer steps |
 | 4 | Row 1 at the end of a dialog of 10,000 tokens | It is still opened. The time for it is recorded |
 | 5 | A second made-up box on offer beside it | The right one is chosen |
@@ -208,7 +208,7 @@ For this and [the first boxes](spec-llm-first-boxes.md) together:
 | 2 | Boxes, `open_toolbox`, `workspace` and `time`, with `--ask` only. No settings yet, so that none is accepted without an effect | Section 8 is done with the local model, and the 20 edit tasks are as before |
 | 3 | The settings and the tab: header, files of dialogs, tools without a workspace, [the system prompt](spec-llm-system-prompt.md) | TOOL-29 to TOOL-40, with both servers. **First release** |
 | 4 | `external-llm` | TOOL-41 to TOOL-44 |
-| 5 | `assembler`, when its service exists | [Its own specification](spec-llm-assembler-tools.md#14-order-of-work) |
+| 5 | `assembler`, when its service exists | [Its own specification](../spec-llm-assembler-tools.md#14-order-of-work) |
 
 Steps 1 and 2 can be merged at any time, as they change nothing in the tab.
 

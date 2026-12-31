@@ -6,7 +6,7 @@ Decided by the owner on 30 December 2026, for v0.2. Built on 31 December 2026. "
 
 ## 1. Summary
 
-A model can propose to change a file with `edit_file`, but not to add one. It needs that for tests and modules. [Edits](archive/spec-llm-edits.md#12-decisions) left it for a second version, for two reasons, and this document has an answer to each.
+A model can propose to change a file with `edit_file`, but not to add one. It needs that for tests and modules. [Edits](spec-llm-edits.md#12-decisions) left it for a second version, for two reasons, and this document has an answer to each.
 
 This document describes what happens when the user is asked. What is different in yolo mode is in [the specification for approval](spec-llm-approval.md#4-yolo-mode).
 
@@ -251,11 +251,11 @@ After the [change to *workspace*](spec-workspace.md) and [the one place for appr
 | PR | What | Done when |
 |---|---|---|
 | 1 | The check for a path, and tabs without a file in the four tools | TOOL-50, and the comparison in section 5 passes |
-| 2 | `create_file` in `tools.rs`, and in `--ask` | Section 11 is done, and its results are in [checks.md](checks.md). The editor does not offer the tool yet |
+| 2 | `create_file` in `tools.rs`, and in `--ask` | Section 11 is done, and its results are in [checks.md](../checks.md). The editor does not offer the tool yet |
 | 3 | The row, the question, the tab, and saving with folders | TOOL-45 to TOOL-51, with both servers |
 | 4 | `replace_file`, in `--ask` first and then in the editor | TOOL-52 to TOOL-55, with both servers, and section 11 is done for it |
-| 5 | `edit_file` saves once the user has agreed | TOOL-56, and TOOL-13 is changed in the specification for v0.1 and in [checks.md](checks.md) |
-| 6 | README, which says today that nothing can be created, and is to recommend a Git repository as the workspace, the specification and the checks | [checks.md](checks.md) has a row for each requirement |
+| 5 | `edit_file` saves once the user has agreed | TOOL-56, and TOOL-13 is changed in the specification for v0.1 and in [checks.md](../checks.md) |
+| 6 | README, which says today that nothing can be created, and is to recommend a Git repository as the workspace, the specification and the checks | [checks.md](../checks.md) has a row for each requirement |
 
 ## 14. Decisions
 

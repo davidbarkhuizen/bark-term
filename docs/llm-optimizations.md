@@ -74,7 +74,7 @@ Ollama may load the model again when the value changes. So leave out the first a
 | 350 tokens more, with the same tools | 5.5 s |
 | 350 tokens more, as three new tools in the list | 45.1 s |
 
-In yoke, this happens when tools or changes are turned on or off for a dialog. It is best done before the first question. [Toolboxes](spec-llm-toolboxes.md) are designed around it.
+In yoke, this happens when tools or changes are turned on or off for a dialog. It is best done before the first question. [Toolboxes](archive/spec-llm-toolboxes.md) are designed around it.
 
 ## Ollama: set the size of the context
 

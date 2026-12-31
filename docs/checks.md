@@ -1,6 +1,6 @@
 # Checks
 
-How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md), in [that of line ends and copying](archive/spec-clipboard.md), in [that of toolboxes](spec-llm-toolboxes.md), in [that of the first boxes](spec-llm-first-boxes.md) in [that of the system prompt](spec-llm-system-prompt.md), in [that of workspaces](spec-workspace.md), in [that of approval](spec-llm-approval.md) and in [that of new files](spec-llm-create-file.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
+How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md), in [that of line ends and copying](archive/spec-clipboard.md), in [that of toolboxes](archive/spec-llm-toolboxes.md), in [that of the first boxes](archive/spec-llm-first-boxes.md) in [that of the system prompt](archive/spec-llm-system-prompt.md), in [that of workspaces](archive/spec-workspace.md), in [that of approval](archive/spec-llm-approval.md) and in [that of new files](archive/spec-llm-create-file.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
 
 ## Requirements
 
@@ -360,7 +360,7 @@ Check 15 was done once with each server on each day. On 30 December, neither mod
 
 | Check 16 | Ollama | DeepSeek |
 |---|---|---|
-| Without a workspace | **Failed**: `time` was not opened, and the number of days was made up. The question asked for one line: [see the measurements](spec-llm-system-prompt.md#without-the-time-and-the-time-zone) | Passed |
+| Without a workspace | **Failed**: `time` was not opened, and the number of days was made up. The question asked for one line: [see the measurements](archive/spec-llm-system-prompt.md#without-the-time-and-the-time-zone) | Passed |
 | In a workspace | Passed. Only the file's result was asked about | Passed, the same |
 | The user's instruction, and Show LLM System Prompt | Passed | Passed |
 
