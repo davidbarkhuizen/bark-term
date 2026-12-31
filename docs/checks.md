@@ -110,6 +110,12 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-32 | | Tab 19 |
 | LLM-33 | `what_cannot_be_shown_is_there_as_source`, `a_browser_only_gets_what_is_harmless` | |
 | LLM-34 | `folding_changes_neither_a_copy_nor_an_export`, `only_a_whole_dialog_is_exported`, `the_mouse_selects_in_the_messages`, `copies_from_a_dialog_have_tabs_and_no_control_characters` | Tab 13 |
+| LLM-35 | `the_users_text_has_a_mark`, `a_question_is_beside_its_mark`, `a_message_is_beside_its_mark` | |
+| LLM-36 | `the_mark_is_never_copied`, `the_mouse_selects_in_the_messages`, `a_message_is_beside_its_mark` | |
+| LLM-37 | `the_share_of_the_context_is_after_the_server` | |
+| LLM-38 | `without_a_count_there_is_no_percentage`, `a_size_that_is_known_late_counts_from_then_on`, `a_loaded_model_has_a_size` | |
+| LLM-39 | `the_percentage_is_never_too_good` | |
+| LLM-40 | `the_whole_dialog_is_sent_as_each_server_wants_it` | |
 | LLM-41, LLM-45 | `a_question_with_tools_can_be_stopped_anywhere`, `enter_goes_on_in_the_same_round`, `another_message_takes_the_steps_along_with_a_note`, `stopping_after_sending_leaves_the_question_in_the_file`, `a_question_for_others_is_known_even_if_nothing_came_of_it`, `the_terminal_keeps_the_steps_of_a_stopped_question` | |
 | LLM-42 | `enter_goes_on_in_the_same_round`, `a_question_that_went_on_has_only_its_last_reply`, `going_on_needs_what_the_steps_are_made_of` | |
 | LLM-43, LLM-44 | `another_message_takes_the_steps_along_with_a_note`, `the_detail_has_all_of_it` | |

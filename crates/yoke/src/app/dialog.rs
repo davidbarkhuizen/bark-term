@@ -34,7 +34,7 @@ use crate::tools::servers::{self, Kept};
 use crate::tools::{self, Outcome, Seen, external, visible};
 use crate::tries::Tries;
 use crate::words::{
-    count, first_words, label, row, size, stopped_after, thought, tokens, told, total,
+    count, first_words, label, row, share, size, stopped_after, thought, tokens, told, total,
 };
 
 /// The most characters of the first message in the title.
@@ -159,7 +159,10 @@ impl Dialog {
         // What matters most comes first, as a narrow window cuts off the end.
         let kept = if self.not_kept { "  [not kept]" } else { "" };
         let server = start.server.to_string().replace("http://", "");
-        let mut header = format!(" {server}{marks}{kept}");
+        let used = self.usage().zip(self.context());
+        let used = used.and_then(|(usage, size)| share(tools::used(usage), size));
+        let used = used.map_or(String::new(), |used| format!(" {used}"));
+        let mut header = format!(" {server}{used}{marks}{kept}");
         if let Some(running) = &self.running {
             let seconds = match running.pause() {
                 // It ends at 0:00.
@@ -346,7 +349,7 @@ impl Dialog {
             if let Some(note) = &exchange.note {
                 fold(&mut parts, told(note), false, &|| dim(note));
             }
-            parts.push(part(Show::Plain, &exchange.question));
+            parts.push(part(Show::Question, &exchange.question));
             for attachment in &exchange.attached {
                 parts.push(part(
                     Show::Dim,
@@ -548,9 +551,16 @@ impl Dialog {
         }
     }
 
+    /// What the last request that was answered has used. None if the server did
+    /// not say, as an older number would be too low.
     fn usage(&self) -> Option<Usage> {
-        let last = |e: &Exchange| e.usage.or(e.steps.last().map(|step| step.usage));
-        self.exchanges.iter().rev().find_map(last)
+        let last = |e: &Exchange| {
+            let usage = e.usage.or(e.steps.last().map(|step| step.usage));
+            // Every request has something to read.
+            let known = usage.filter(|usage| usage.read > 0);
+            (usage.is_some() || e.is_replied()).then_some(known)
+        };
+        self.exchanges.iter().rev().find_map(last)?
     }
 }
 
@@ -940,7 +950,7 @@ impl App {
             Update::Reply(_, event) => {
                 let whole = matches!(event, Event::Done(..));
                 let next = dialog.reply(event, pause);
-                if whole && dialog.details.is_none() {
+                if whole && dialog.context().is_none() {
                     self.ask_for_details(id);
                 }
                 match next {
@@ -1125,8 +1135,9 @@ impl App {
         });
     }
 
-    /// The server did not answer when the dialog was opened. Without the size
-    /// of the context, nothing keeps it from overflowing.
+    /// The server did not answer when the dialog was opened, or it only knows
+    /// the size of the context now that the model is loaded. Without that size,
+    /// nothing keeps the context from overflowing.
     fn ask_for_details(&mut self, id: Id) {
         let Some(dialog) = self.dialog(id) else {
             return;

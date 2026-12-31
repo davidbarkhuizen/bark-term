@@ -8,7 +8,8 @@ use unicode_width::UnicodeWidthStr;
 use yoke_core::{Buffer, Rope};
 use yoke_syntax::Highlights;
 
-use crate::{Extent, Theme};
+use crate::preview::has_room;
+use crate::{Extent, MARK, Theme};
 
 /// Beyond this, a line is scrolled by characters without measuring it all.
 const LONG_LINE: usize = 10_000;
@@ -30,6 +31,8 @@ pub struct View {
     pub wrap: bool,
     pub tab: usize,
     numbers: bool,
+    /// Whether a mark stands before the text.
+    mark: bool,
     /// Whether the last column is for the scroll bar.
     bar: bool,
 }
@@ -53,6 +56,7 @@ impl Default for View {
             wrap: false,
             tab: 4,
             numbers: true,
+            mark: false,
             bar: true,
         }
     }
@@ -68,20 +72,39 @@ impl View {
         }
     }
 
-    /// A view without line numbers.
+    /// A view without line numbers, but with the mark of the user's text.
     pub fn message() -> Self {
         Self {
             numbers: false,
+            mark: true,
             ..Self::default()
         }
     }
 
     /// How many rows all the text needs, counted up to a limit.
     pub fn rows_needed(&mut self, buffer: &Buffer, width: u16, limit: usize) -> usize {
-        self.text.width = width.saturating_sub(self.bar.into());
+        self.text.width = self.text_width(buffer, width);
         let first = Some(self.row_at(buffer, 0));
         let rows = std::iter::successors(first, |&row| self.next(buffer, row));
         rows.take(limit).count()
+    }
+
+    /// How many columns are left of the text.
+    fn gutter(&self, buffer: &Buffer, width: u16) -> u16 {
+        let bar = u16::from(self.bar);
+        if self.numbers {
+            let digits = buffer.rope().len_lines().to_string().len() as u16;
+            (digits + 2).min(width)
+        } else if self.mark && has_room(width.saturating_sub(bar).into(), MARK.len()) {
+            MARK.len() as u16
+        } else {
+            0
+        }
+    }
+
+    fn text_width(&self, buffer: &Buffer, width: u16) -> u16 {
+        let gutter = self.gutter(buffer, width);
+        (width - gutter).saturating_sub(self.bar.into())
     }
 
     pub fn height(&self) -> usize {
@@ -102,13 +125,10 @@ impl View {
 
     /// Lays the screen out, then scrolls so that the cursor is visible.
     pub fn follow(&mut self, buffer: &Buffer, area: Rect, follow: bool) {
-        let digits = buffer.rope().len_lines().to_string().len() as u16;
-        let gutter = if self.numbers { digits + 2 } else { 0 };
-        let gutter = gutter.min(area.width);
         self.area = area;
         self.text = Rect {
-            x: area.x + gutter,
-            width: (area.width - gutter).saturating_sub(self.bar.into()),
+            x: area.x + self.gutter(buffer, area.width),
+            width: self.text_width(buffer, area.width),
             ..area
         };
         let first = self.top_row(buffer);
@@ -461,6 +481,9 @@ impl View {
                     theme.dim
                 };
                 screen.set_stringn(self.area.x, y, number, gutter, style);
+            }
+            if self.mark && row.start == 0 {
+                screen.set_stringn(self.area.x, y, MARK, gutter, theme.dim);
             }
             if let Some(at) = self.draw_row(screen, buffer, colours, found, theme, row, y) {
                 cursor = Some(at);

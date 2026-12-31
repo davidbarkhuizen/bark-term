@@ -291,6 +291,12 @@ LLM-35 to LLM-40 are kept free for a proposal about the size of the context.
 
 | ID | Requirement |
 |---|---|
+| LLM-35 | `> ` stands before the user's text in a dialog, in the message box and in the messages |
+| LLM-36 | It is not part of the text: it is not selected, copied, exported, kept or sent, and the cursor cannot go there |
+| LLM-37 | The header says right after the server which share of the context the last request and its reply used, in per cent, also while the next reply arrives |
+| LLM-38 | Nothing is guessed. Without a count or a known size there is no percentage |
+| LLM-39 | The percentage never says 0%, nor 100% if there is room |
+| LLM-40 | A dialog that no longer fits in the context is refused by the server, and does not lose its beginning without a word |
 | LLM-41 | A completed step is never lost: not by an error, `Esc`, quitting, a crash, or a change of server or model. Whether it changed a file makes no difference |
 | LLM-42 | `Enter` in the empty box goes on with an interrupted question that has completed steps, in the same round and with the same earlier messages, also after the dialog is opened again. If the settings of the question have changed, it begins a new round |
 | LLM-43 | If the user writes something else instead, the completed steps go with it. The model is told that they are its own, why it was interrupted, and that they still count |

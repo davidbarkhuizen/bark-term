@@ -22,3 +22,6 @@ pub use terminal::Session;
 pub use theme::{THEMES, Theme};
 pub use view::{View, copyable, printable};
 pub use {crossterm, ratatui};
+
+/// Stands before what the user writes to a model. It is only drawn.
+const MARK: &str = "> ";

@@ -405,8 +405,8 @@ pub fn used(usage: Usage) -> u64 {
     usage.read + usage.written
 }
 
-/// How many tokens to use of a context of this size. Ollama drops the oldest
-/// messages without a word when it is full.
+/// How many tokens to use of a context of this size. A server refuses what does
+/// not fit.
 pub fn room(size: u64) -> u64 {
     size / 5 * 4
 }

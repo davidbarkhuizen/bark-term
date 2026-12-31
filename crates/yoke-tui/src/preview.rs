@@ -231,7 +231,7 @@ fn piece(text: impl Into<String>, style: Style) -> Piece {
     }
 }
 
-fn drawn(text: impl Into<String>, style: Style) -> Piece {
+pub(crate) fn drawn(text: impl Into<String>, style: Style) -> Piece {
     Piece {
         drawn: true,
         ..piece(text, style)
@@ -299,7 +299,7 @@ fn block_rows(block: &Block, width: usize, look: Look) -> Vec<Row> {
 }
 
 /// Whether a margin leaves enough. If not, it must not be drawn either.
-fn has_room(width: usize, margin: usize) -> bool {
+pub(crate) fn has_room(width: usize, margin: usize) -> bool {
     width >= NARROWEST + margin
 }
 

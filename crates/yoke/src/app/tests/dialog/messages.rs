@@ -54,10 +54,10 @@ fn the_mouse_selects_in_the_messages() {
         format!("ask\n\nsmall\n{}", "word ".repeat(14)) + "word"
     );
     // Backwards, and with the menu.
-    run.mouse(DOWN, 3, 2);
-    run.mouse(DRAG, 1, 2);
-    run.mouse(UP, 1, 2);
-    run.mouse(RIGHT, 2, 2);
+    run.mouse(DOWN, 5, 2);
+    run.mouse(DRAG, 3, 2);
+    run.mouse(UP, 3, 2);
+    run.mouse(RIGHT, 4, 2);
     assert_eq!(run.menu(), ["Copy", "Copy All", "Export"]);
     run.pick("Copy");
     assert_eq!(run.copied(), "sk");
@@ -81,6 +81,43 @@ fn the_mouse_selects_in_the_messages() {
     run.press("ctrl+a");
     run.press("ctrl+c");
     assert_eq!(run.copied(), "x");
+}
+
+#[test]
+fn the_mark_is_never_copied() {
+    let long = "word ".repeat(20);
+    let (mut run, asked) = replied("fine");
+    let question = format!("{long}end\n\nmore");
+    run.typed(&format!("{long}end"));
+    run.press("alt+enter");
+    run.press("alt+enter");
+    run.typed("more");
+    run.press("ctrl+a");
+    run.press("ctrl+c");
+    assert_eq!(run.copied(), question);
+    run.press("enter");
+    let asks = next(&asked);
+    let body: serde_json::Value = serde_json::from_str(&asks.body).unwrap();
+    assert_eq!(body["messages"][2]["content"], question);
+    asks.end();
+    run.header("7 tokens");
+    // Laid out anew, below its mark.
+    run.shows("  more");
+    run.press("f9");
+    run.press("ctrl+a");
+    run.press("ctrl+c");
+    let copied = run.copied();
+    assert!(copied.starts_with("You\nask\n"), "{copied}");
+    assert!(
+        copied.contains(&question) && !copied.contains('>'),
+        "{copied}"
+    );
+    run.finish_files();
+    let folder = fs::read_dir(run.path("state/dialogs")).unwrap();
+    for file in folder {
+        let text = fs::read_to_string(file.unwrap().path()).unwrap();
+        assert!(!text.contains("> "), "{text}");
+    }
 }
 
 impl Run {

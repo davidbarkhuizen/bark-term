@@ -149,3 +149,30 @@ fn copied_text_has_no_control_characters() {
         assert_eq!(copyable(text), expected);
     }
 }
+
+#[test]
+fn a_message_is_beside_its_mark() {
+    let buffer = buffer("one two three four five six");
+    let mut view = View {
+        wrap: true,
+        ..View::message()
+    };
+    // It needs a second row only because of the mark.
+    let (rows, cursor, _) = draw(&buffer, &mut view);
+    assert_eq!(cursor, Some((2, 0)));
+    assert!(rows[0].starts_with("> one two"), "{rows:?}");
+    assert!(rows[1].starts_with("  "), "{rows:?}");
+    // A click on the mark goes to the first character.
+    assert_eq!(view.position(&buffer, 0, 0), 0);
+    assert_eq!(view.position(&buffer, 2, 0), 0);
+    assert_eq!(view.position(&buffer, 3, 0), 1);
+
+    let text = self::buffer("123456789");
+    // The scroll bar has the last column, and a full row leaves no place for
+    // the cursor.
+    for (width, rows, left) in [(12, 1, 0), (13, 1, 2), (11, 1, 0), (10, 2, 0)] {
+        assert_eq!(view.rows_needed(&text, width, 9), rows, "{width}");
+        assert_eq!(view.gutter(&text, width), left, "{width}");
+    }
+    assert_eq!(view.rows_needed(&self::buffer("1234567890"), 13, 9), 2);
+}
