@@ -19,13 +19,30 @@ const AROUND: usize = 2;
 /// The text that a change was worked out for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seen {
-    Open { id: u64, version: u64 },
+    /// There is no file yet.
+    New,
+    Open {
+        id: u64,
+        version: u64,
+    },
     Disk(Fingerprint),
 }
 
-/// A replacement in a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A piece of a file. Also all of one that the same step creates.
+    Edit,
+    Create,
+    /// The whole text of a file.
+    Replace,
+}
+
+/// A replacement in a file, or a new one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
+    pub kind: Kind,
+    /// The highest of the folders that are created with it, for the user.
+    pub folder: Option<String>,
     /// The real one.
     pub path: PathBuf,
     /// The text before the first change of its step.
@@ -139,6 +156,8 @@ pub fn replace(
     let new = with_line_ends(new, Format::of(rope).crlf);
     text.insert(range.start, &new);
     Ok(Change {
+        kind: Kind::Edit,
+        folder: None,
         path,
         seen,
         place: range,
@@ -148,6 +167,130 @@ pub fn replace(
         shown,
         text,
     })
+}
+
+/// A new file. The text has LF alone at the end of each line.
+pub fn create((path, name): (PathBuf, &str), text: &str, folder: Option<String>) -> Change {
+    let mut shown: Vec<_> = text.lines().map(|l| format!("+ {}", visible(l))).collect();
+    if shown.is_empty() {
+        shown.push("(empty)".into());
+    }
+    Change {
+        kind: Kind::Create,
+        folder,
+        path,
+        seen: Seen::New,
+        name: name.to_owned(),
+        line: 1,
+        shown,
+        place: 0..0,
+        new: text.to_owned(),
+        text: Rope::from_str(text),
+    }
+}
+
+/// A new text for a file. It gets the line ends of the old one.
+pub fn replace_all(
+    (rope, seen): (&Rope, Seen),
+    (path, name): (PathBuf, &str),
+    new: &str,
+) -> Result<Change, String> {
+    if rope.len_bytes() > LARGEST {
+        return Err(format!("{name} is too large to be changed"));
+    }
+    let old = Flat::new(rope).text;
+    if old == new {
+        return Err(format!("{name} has this text already"));
+    }
+    let (line, mut shown) = differences(&old, new);
+    if !old.is_empty() && !new.is_empty() && old.ends_with('\n') != new.ends_with('\n') {
+        let now = if new.ends_with('\n') { "a" } else { "no" };
+        shown.push(format!("[the last line has {now} line end now]"));
+    }
+    let new = with_line_ends(new, Format::of(rope).crlf);
+    Ok(Change {
+        kind: Kind::Replace,
+        folder: None,
+        path,
+        seen,
+        name: name.to_owned(),
+        line,
+        shown,
+        place: 0..rope.len_chars(),
+        text: Rope::from_str(&new),
+        new,
+    })
+}
+
+/// Beyond this many pairs of lines, everything between the first and the last
+/// difference is shown as replaced.
+const PAIRS: usize = 4_000_000;
+
+/// The first line that differs, and every line that goes or comes, with some
+/// around them.
+fn differences(old: &str, new: &str) -> (usize, Vec<String>) {
+    let (old, new): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
+    let alike = |a: &[&str], b: &[&str]| a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    let head = alike(&old, &new);
+    let (a, b) = (&old[head..], &new[head..]);
+    let tail = a.iter().rev().zip(b.iter().rev());
+    let tail = tail.take_while(|(a, b)| a == b).count();
+    let (a, b) = (&a[..a.len() - tail], &b[..b.len() - tail]);
+
+    // All lines with their marks, and their numbers in the old text.
+    let mut all: Vec<(char, &str, usize)> = Vec::new();
+    all.extend((0..head).map(|i| (' ', old[i], i + 1)));
+    let (mut i, mut j) = (0, 0);
+    if a.len().saturating_mul(b.len()) <= PAIRS {
+        // How many lines the rests from i and j on have in common, at most.
+        let width = b.len() + 1;
+        let mut common = vec![0_u32; (a.len() + 1) * width];
+        for i in (0..a.len()).rev() {
+            for j in (0..b.len()).rev() {
+                common[i * width + j] = if a[i] == b[j] {
+                    common[(i + 1) * width + j + 1] + 1
+                } else {
+                    common[(i + 1) * width + j].max(common[i * width + j + 1])
+                };
+            }
+        }
+        while i < a.len() && j < b.len() {
+            if a[i] == b[j] {
+                all.push((' ', a[i], head + i + 1));
+                (i, j) = (i + 1, j + 1);
+            } else if common[(i + 1) * width + j] >= common[i * width + j + 1] {
+                all.push(('-', a[i], head + i + 1));
+                i += 1;
+            } else {
+                all.push(('+', b[j], head + i + 1));
+                j += 1;
+            }
+        }
+    }
+    all.extend((i..a.len()).map(|i| ('-', a[i], head + i + 1)));
+    all.extend(b[j..].iter().map(|line| ('+', *line, head + a.len() + 1)));
+    let below = old.len() - tail;
+    all.extend((below..old.len()).map(|i| (' ', old[i], i + 1)));
+
+    let mut near = vec![false; all.len()];
+    for at in (0..all.len()).filter(|at| all[*at].0 != ' ') {
+        let end = (at + AROUND + 1).min(all.len());
+        near[at.saturating_sub(AROUND)..end].fill(true);
+    }
+    let mut shown = Vec::new();
+    for (at, (mark, line, number)) in all.iter().enumerate().filter(|(at, _)| near[*at]) {
+        if at > 0 && !near[at - 1] && !shown.is_empty() {
+            shown.push(format!("[line {number}]"));
+        }
+        let changed = *mark != ' ';
+        let line = if changed {
+            visible(line)
+        } else {
+            (*line).to_owned()
+        };
+        shown.push(format!("{mark} {line}"));
+    }
+    (head + 1, shown)
 }
 
 /// The changes of a step to one file as replacements in the text before them,

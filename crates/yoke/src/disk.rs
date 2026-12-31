@@ -14,7 +14,8 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use yoke_core::{Format, Query, Rope};
 use yoke_workspace::tree::{self, Entry};
 use yoke_workspace::{
-    Copy, Details, Fingerprint, LoadError, Loaded, Replace, Report, SaveError, Store, replace_files,
+    Copy, Details, Fingerprint, LoadError, Loaded, Replace, Report, SaveError, Store,
+    remove_folders, replace_files, save_with_folders,
 };
 
 use crate::config::{self, Settings};
@@ -118,6 +119,8 @@ pub struct Save {
     pub others: Option<Vec<PathBuf>>,
     /// The document's own file, which Save As may choose again.
     pub own: Option<(PathBuf, Fingerprint)>,
+    /// A new file in this folder gets the folders that it needs.
+    pub workspace: Option<PathBuf>,
 }
 
 /// A change to an open file that a model has made.
@@ -134,19 +137,33 @@ pub struct SaveAll {
     pub number: u64,
     /// Everything that was changed, also what is not saved.
     pub made: Vec<Made>,
-    /// Each with its text on disk.
-    pub saves: Vec<(Save, Rope)>,
+    /// Files that are open.
+    pub saves: Vec<Save>,
+    /// New files, which have no document yet.
+    pub new: Vec<Save>,
 }
 
 /// Why nothing was saved.
 pub struct NotSaved {
+    /// The file that could not be written.
+    pub path: PathBuf,
+    /// Another program has changed or created it.
+    pub changed: bool,
     pub for_user: String,
     /// Without the folders of the user.
     pub for_model: String,
+    /// Files that could not get their old text back, for the model.
+    pub left: String,
 }
 
-/// The document, its contents, its file, and what that is now.
-pub type SavedFile = (Id, u64, PathBuf, Fingerprint);
+pub struct SavedFile {
+    /// None for a new file.
+    pub id: Option<Id>,
+    pub contents: u64,
+    pub path: PathBuf,
+    pub print: Fingerprint,
+    pub text: Rope,
+}
 
 pub enum Done {
     SavedAll {
@@ -413,42 +430,101 @@ fn open_file(
     }
 }
 
-/// If one file cannot be saved, those before it get their old text back.
+/// What a file is now, and the folders that were created for it.
+fn write(save: &Save, store: Option<&Store>) -> Result<(Fingerprint, Vec<PathBuf>), SaveError> {
+    let Save {
+        path,
+        text,
+        bom,
+        expected,
+        workspace,
+        ..
+    } = save;
+    let saved = save_with_folders(workspace.as_deref(), path, text, *bom, expected, store);
+    saved.map(|(saved, folders)| (saved.print, folders))
+}
+
+/// If one file cannot be saved, those before it get their old text back, or are
+/// removed if they are new.
 fn save_all(all: SaveAll, store: Option<&Store>) -> Done {
-    let mut saved: Vec<SavedFile> = Vec::new();
+    // With what is needed to take each back.
+    let mut saved = Vec::new();
     let mut failed = None;
-    for (save, _) in &all.saves {
-        match yoke_workspace::save(&save.path, &save.text, save.bom, &save.expected, store) {
-            Ok(done) => saved.push((save.id, save.contents, save.path.clone(), done.print)),
+    let open = all.saves.into_iter().map(|save| (Some(save.id), save));
+    for (id, save) in open.chain(all.new.into_iter().map(|save| (None, save))) {
+        // A tab can have unsaved text, so what is there now is on disk.
+        let before = match save.expected {
+            Fingerprint::Absent => Ok(None),
+            _ => yoke_workspace::load(&save.path).map(|loaded| Some(loaded.text)),
+        };
+        let before = before.map_err(|error| match error {
+            LoadError::Io(error) => SaveError::Io(error),
+            error @ LoadError::TooLarge => SaveError::Io(io::Error::other(error.to_string())),
+        });
+        match before.and_then(|before| Ok((before, write(&save, store)?))) {
+            Ok((before, (print, folders))) => saved.push((id, save, before, print, folders)),
             Err(error) => {
-                let name = save.path.file_name().unwrap_or_default();
-                let short = match &error {
-                    SaveError::Damaged { error, .. } => error.to_string(),
-                    error => error.to_string(),
-                };
                 failed = Some(NotSaved {
+                    changed: matches!(error, SaveError::Changed(_)),
                     for_user: format!("{}: {error}", save.path.display()),
-                    for_model: format!("{}: {short}", name.to_string_lossy()),
+                    for_model: without_path(&error),
+                    left: String::new(),
+                    path: save.path,
                 });
                 break;
             }
         }
     }
     if let Some(why) = &mut failed {
-        for ((save, before), (.., print)) in all.saves.iter().zip(&saved) {
-            if let Err(error) = yoke_workspace::save(&save.path, before, save.bom, print, store) {
-                let name = save.path.file_name().unwrap_or_default();
-                let name = name.to_string_lossy();
-                why.for_user += &format!(". {} stays changed: {error}", save.path.display());
-                why.for_model += &format!(". {name} stays changed");
+        for (_, save, before, print, folders) in saved.iter().rev() {
+            let path = &save.path;
+            let result = match before {
+                Some(text) => yoke_workspace::save(path, text, save.bom, print, store)
+                    .map(drop)
+                    .map_err(|error| error.to_string()),
+                None => remove(path, print).map_err(|error| error.to_string()),
+            };
+            remove_folders(folders);
+            if let Err(error) = result {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                why.for_user += &format!(". {} stays changed: {error}", path.display());
+                why.left += &format!(". {name} stays changed");
             }
         }
     }
+    let files = saved.into_iter().map(|(id, save, _, print, _)| SavedFile {
+        id,
+        contents: save.contents,
+        path: save.path,
+        print,
+        text: save.text,
+    });
     Done::SavedAll {
         dialog: all.dialog,
         number: all.number,
         made: all.made,
-        result: failed.map_or(Ok(saved), Err),
+        result: failed.map_or_else(|| Ok(files.collect()), Err),
+    }
+}
+
+/// Removes a file that was just created, if it is still the same.
+fn remove(path: &Path, print: &Fingerprint) -> io::Result<()> {
+    if !Fingerprint::of(path, print)?.same_text(print) {
+        return Err(io::Error::other("another program has changed it"));
+    }
+    fs::remove_file(path)
+}
+
+/// The message of the system can have a path in it, which is not for a model.
+fn without_path(error: &SaveError) -> String {
+    match error {
+        SaveError::Io(error) | SaveError::Damaged { error, .. }
+            if error.kind() != io::ErrorKind::Other =>
+        {
+            error.kind().to_string()
+        }
+        SaveError::Damaged { error, .. } => error.to_string(),
+        error => error.to_string(),
     }
 }
 
@@ -466,8 +542,7 @@ fn run_save(mut save: Save, store: Option<&Store>) -> Done {
                 save.expected = *print;
             }
         }
-        let saved = yoke_workspace::save(&save.path, &save.text, save.bom, &save.expected, store)?;
-        Ok(saved.print)
+        Ok(write(&save, store)?.0)
     })();
     Done::Saved {
         id: save.id,

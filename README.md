@@ -52,7 +52,7 @@ yoke FILE...        # edit one or more files
 yoke FOLDER         # open a workspace
 ```
 
-A file that does not exist is created when you save. Put `--` before a name that starts with a dash. `yoke --help` lists the other options.
+A file that does not exist is created when you save, with the folders that it needs if it is in the workspace. Put `--` before a name that starts with a dash. `yoke --help` lists the other options.
 
 yoke colours Rust, Python, JavaScript, TypeScript, JSON, TOML, YAML, HTML, CSS, shell and Markdown, going by the file's extension. It reads and writes UTF-8. Text in another encoding opens read-only, unless you run **Edit Read-Only File Anyway** from the palette, which loses the bytes that are not valid. A file that looks binary opens only after asking.
 
@@ -127,9 +127,15 @@ Drag the bar on the right of the messages to scroll them. At the end, they follo
 
 Each call is a row that shows, when you open it, exactly what the model got. Tools do not reach files that Git ignores, files outside the workspace, or yoke's own settings and dialogs. In a folder without Git nothing is ignored, and yoke says so. They do not know which files are secret: one that Git tracks can be sent. The model stops after 20 steps. In a dialog that used tools, a web link shows its address and asks before it opens.
 
-**Allow or Stop LLM Edits** lets the model also propose changes to those files, if tools are on. It does so for one dialog, and is off at first. You see each change in full, and nothing happens until you agree: `c` makes all changes of the step, `r` refuses them, and `Esc` lets you look first. To agree in advance, there is [yolo mode](#yolo-mode).
+**Allow or Stop LLM Edits** lets the model also propose to change, create and replace files, if tools are on. It does so for one dialog, and is off at first. You see each change in full, and nothing happens until you agree: `c` makes and saves everything of the step, `r` refuses it, and `Esc` lets you look first. To agree in advance, there is [yolo mode](#yolo-mode).
 
-Changes are made in tabs and are **not saved**. `Ctrl+Z` in the tab takes them back, one step for each file. If you stop a reply after a change was made and ask again, a small model may propose the same change once more: refuse it, or a line may be there twice. The path in a row opens the file at the change. Look closely at files that are run later, such as build scripts: a file that the model has read can mislead it. Files that tools cannot reach cannot be changed, and neither can `.gitignore`, which says what the model may see. Nothing can be created, moved, deleted or run.
+- **Changes** are made in tabs, and **saved at once**. `Ctrl+Z` in the tab takes them back, one step for each file, and you then save it again. A file with unsaved text of yours is changed but not saved, and the question says so.
+- **A new file** is written with the folders that it needs, and opens in front. `Ctrl+Z` does not delete it. The model cannot create a file where one exists.
+- **The whole text of a file** can be replaced only if the model has read all of it in that dialog. You see every line that goes or comes.
+
+If one file cannot be written, nothing of that step is made. yoke keeps no earlier versions of your files, so **a Git repository is recommended as the workspace**, with your work committed.
+
+If you stop a reply after a change was made and ask again, a small model may propose the same change once more: refuse it, or a line may be there twice. The path in a row opens the file at the change. Look closely at files that are run later, such as build scripts: a file that the model has read can mislead it. Files that tools cannot reach cannot be changed, and neither can `.gitignore`, which says what the model may see. A new file cannot be put where Git ignores it or outside the workspace. Look at the path of a new file too, as some programs run what is merely there, such as `build.rs` or `conftest.py`. Nothing can be moved, deleted or run.
 
 ### Yolo mode
 
@@ -137,7 +143,7 @@ Changes are made in tabs and are **not saved**. `Ctrl+Z` in the tab takes them b
 
 - All tools, changes and toolboxes can be used, also those that your settings have `off`. Your settings apply again when you turn it off.
 - What tools find is sent, and so are questions to brave.ai. **What was sent cannot be taken back.**
-- Changes are saved at once, each file as one step for `Ctrl+Z`. A file with unsaved text of yours is changed but not saved. If one file cannot be saved, nothing of that step is made.
+- Files are changed, created and replaced at once. New ones open behind the tab in front. A file with unsaved text of yours is changed or replaced in its tab, but not saved.
 - What tools cannot reach stays out of reach: files that Git ignores, files outside the workspace, `.git`, `.gitignore` and yoke's own files.
 
 Each row that yolo mode allowed says `[yolo]`. A file that the model reads can mislead it, and nobody looks before it acts. yoke keeps no earlier versions of your files, so **use a Git repository as the workspace, and commit first**. To have it always, put `approval = "yolo"` at the top of the settings for language models.

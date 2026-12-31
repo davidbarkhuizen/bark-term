@@ -8,6 +8,7 @@
 mod boxes;
 mod edit;
 pub mod external;
+mod known;
 mod time;
 
 use std::collections::{BTreeMap, HashMap};
@@ -18,18 +19,24 @@ use std::sync::atomic::AtomicBool;
 
 use crate::approval::By;
 use serde_json::{Map, Value, json};
-use yoke_core::{Query, Rope, explain};
+use yoke_core::{Query, Rope, explain, with_line_ends};
 use yoke_llm::{Call, Message, Tool, Usage};
-use yoke_workspace::{LoadError, OpenText, Search, SearchEvent, files, is_writable, load};
+use yoke_workspace::{
+    LoadError, OpenText, Rules, Search, SearchEvent, files, is_writable, load, place,
+};
 
 pub use self::boxes::{Allowed, Boxes, State, Toolbox, is_opening};
-pub use self::edit::{Change, Seen, together, visible};
+pub use self::edit::{Change, Kind, Seen, together, visible};
+pub use self::known::Known;
 
 /// How often a model may use tools for one question.
 pub const STEPS: usize = 20;
 
 /// The names of tools that are treated differently.
 const EDIT: &str = "edit_file";
+const CREATE: &str = "create_file";
+const REPLACE: &str = "replace_file";
+const READ: &str = "read_file";
 const SEARCH: &str = "search_files";
 
 /// The most characters of one result. The model is told this.
@@ -42,7 +49,11 @@ const FILES: usize = 300;
 const LINES: usize = 100;
 
 pub const NO_MORE: &str = "no more tools for this question: answer with what you have";
-const NOT_MADE: &str = "not made, as another change in this step failed";
+pub const NOT_MADE: &str = "not made, as another change in this step failed";
+/// What `read_file` says about odd files.
+const EMPTY: &str = "[the file is empty]\n";
+const CUT_OFF: &str = "[this line is cut off: it is too long]";
+
 pub const FULL: &str = "not sent: the context is nearly full. Answer with what you have";
 
 fn tool(name: &'static str, description: &str, properties: Value, required: &[&str]) -> Tool {
@@ -69,7 +80,7 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
             &[],
         ),
         tool(
-            "read_file",
+            READ,
             "Read lines of a text file in the user's workspace, with line numbers. Returns at \
              most 16000 characters, and says how to get the rest.",
             json!({
@@ -109,12 +120,39 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
             }),
             &["path", "old_text", "new_text"],
         ));
+        tools.push(tool(
+            CREATE,
+            "Create a text file in the user's workspace. The user sees it and may refuse it. \
+             Folders that are missing are created with it. To change a file that exists, use \
+             edit_file or replace_file.",
+            json!({
+                "path": text("Relative to the workspace folder, such as src/main.rs"),
+                "text": text("The whole text of the file. May be empty"),
+            }),
+            &["path", "text"],
+        ));
+        tools.push(tool(
+            REPLACE,
+            "Replace the whole text of a file in the user's workspace. Read all of the file \
+             first. The user sees the difference and may refuse it. For a small change, use \
+             edit_file. For a new file, use create_file.",
+            json!({
+                "path": text("Relative to the workspace folder, such as src/main.rs"),
+                "text": text("The whole new text of the file"),
+            }),
+            &["path", "text"],
+        ));
     }
     tools
 }
 
+/// Whether it changes, creates or replaces a file.
 pub fn is_edit(call: &Call) -> bool {
-    call.name == EDIT
+    [EDIT, CREATE, REPLACE].contains(&call.name.as_str())
+}
+
+pub fn is_creating(call: &Call) -> bool {
+    call.name == CREATE
 }
 
 pub fn is_search(call: &Call) -> bool {
@@ -250,6 +288,21 @@ pub struct Workspace {
     unsaved: Vec<PathBuf>,
     /// The model may propose changes.
     edits: bool,
+    /// Tabs whose file is not there, if the model could see it if it was. In
+    /// order.
+    tabs: Vec<PathBuf>,
+    known: Known,
+}
+
+/// What the earlier changes of a step have made of the files.
+type Texts = HashMap<PathBuf, Text>;
+
+#[derive(Clone)]
+struct Text {
+    text: Rope,
+    seen: Seen,
+    /// The model wrote all of it.
+    own: bool,
 }
 
 struct Failure {
@@ -300,7 +353,12 @@ pub fn run(
                 prepared.unwrap_or_else(|failure| outcome(call, Err(failure)))
             }
             (Ok(arguments), Some(workspace)) if is_edit(call) => {
-                changed(call, workspace.edit(&arguments, &mut texts, cancel))
+                let change = match call.name.as_str() {
+                    CREATE => workspace.create(&arguments, &mut texts, cancel),
+                    REPLACE => workspace.replace(&arguments, &mut texts, cancel),
+                    _ => workspace.edit(&arguments, &mut texts, cancel),
+                };
+                changed(call, change)
             }
             (arguments, _) => {
                 let found = arguments.and_then(|a| run_one(workspace, allowed, call, &a, cancel));
@@ -336,7 +394,7 @@ fn run_one(
     let workspace = workspace.ok_or_else(|| "there is no workspace open".to_owned())?;
     match name {
         "list_files" => workspace.list(arguments, cancel),
-        "read_file" => workspace.read(arguments, cancel),
+        READ => workspace.read(arguments, cancel),
         _ => workspace.search(arguments, cancel),
     }
 }
@@ -365,14 +423,30 @@ impl Workspace {
         private: &[PathBuf],
         open: HashMap<PathBuf, OpenText>,
     ) -> io::Result<Self> {
-        let private = private.iter().filter_map(|path| path.canonicalize().ok());
+        let private: Vec<_> = private.iter().filter_map(|path| place(path).ok()).collect();
+        let root = root.canonicalize()?;
+        let gone = |path: &&PathBuf| path.starts_with(&root) && path.symlink_metadata().is_err();
+        let mut tabs: Vec<PathBuf> = open.keys().filter(gone).cloned().collect();
+        if !tabs.is_empty() {
+            let mut rules = Rules::new(&root);
+            tabs.retain(|tab| !is_in(tab, &private) && rules.allow(tab));
+            tabs.sort();
+        }
         Ok(Self {
-            root: root.canonicalize()?,
-            private: private.collect(),
+            root,
+            private,
             open,
             unsaved: Vec::new(),
             edits: false,
+            tabs,
+            known: Known::default(),
         })
+    }
+
+    /// What the model has read, which decides what it may replace.
+    pub fn with_known(mut self, known: Known) -> Self {
+        self.known = known;
+        self
     }
 
     /// The model may propose changes, but not to files with unsaved text from
@@ -399,16 +473,22 @@ impl Workspace {
         path: &str,
         cancel: &AtomicBool,
     ) -> Result<(PathBuf, Vec<PathBuf>), &'static str> {
-        let real = self.root.join(path).canonicalize();
-        let real = real.map_err(|_| "not there")?;
+        let real = place(&self.root.join(path)).map_err(|_| "not there")?;
         if !real.starts_with(&self.root) {
             return Err("outside the workspace");
         }
-        if self.private.iter().any(|private| real.starts_with(private)) {
+        if is_in(&real, &self.private) {
             return Err("yoke's own files are private");
         }
-        let mut found = files(&self.root, &real, cancel);
-        found.retain(|file| !self.private.iter().any(|p| file.starts_with(p)));
+        let tabs = self.tabs.iter().filter(|tab| tab.starts_with(&real));
+        let mut found: Vec<_> = tabs.cloned().collect();
+        if real.exists() {
+            found.extend(files(&self.root, &real, cancel));
+            found.retain(|file| !is_in(file, &self.private));
+            found.sort();
+        } else if found.is_empty() {
+            return Err("not there");
+        }
         if found.is_empty() {
             return Err("ignored by Git, empty, or not a file");
         }
@@ -494,11 +574,152 @@ impl Workspace {
         }
     }
 
+    /// A file that is to be changed, and its text after the earlier changes of
+    /// the step.
+    fn target(
+        &self,
+        path: &str,
+        texts: &Texts,
+        cancel: &AtomicBool,
+    ) -> Result<(PathBuf, Text), Failure> {
+        // One that the step creates is not there yet.
+        if let Ok(real) = place(&self.root.join(path))
+            && let Some(text) = texts.get(&real)
+        {
+            return Ok((real, text.clone()));
+        }
+        let real = self.file(path, cancel)?;
+        let never = |why| Failure {
+            error: format!("{path} cannot be changed"),
+            why: Some(why),
+            tells: true,
+        };
+        // It says what a model may see.
+        if is_rules(&real) {
+            return Err(never("it says which files are private"));
+        }
+        if !self.tabs.contains(&real) && !is_writable(&real) {
+            return Err(never("it is read-only"));
+        }
+        if self.unsaved.contains(&real) {
+            return Err(never("it has unsaved text from earlier: open it first"));
+        }
+        match self.text(&real, path)? {
+            (_, true, _) => Err(never("it is not valid UTF-8")),
+            (text, false, seen) => {
+                let own = false;
+                Ok((real, Text { text, seen, own }))
+            }
+        }
+    }
+
+    /// Works out a new file.
+    fn create(
+        &self,
+        arguments: &Arguments,
+        texts: &mut Texts,
+        cancel: &AtomicBool,
+    ) -> Result<Change, Failure> {
+        let path = arguments.needed("path")?;
+        let text = arguments.whole_text()?;
+        let real = place(&self.root.join(path));
+        let earlier = real.as_ref().is_ok_and(|real| texts.contains_key(real));
+        if earlier || self.file(path, cancel).is_ok() {
+            return Err(telling(format!(
+                "{path} exists already. Use {EDIT} or {REPLACE} to change it"
+            )));
+        }
+        // The model is told the same for every reason, also if there is a
+        // hidden file.
+        let never = |why| Failure {
+            error: format!("{path} cannot be created"),
+            why: Some(why),
+            tells: true,
+        };
+        let real =
+            real.map_err(|_| never("the path leads nowhere, or a name in it is too long"))?;
+        if path.ends_with('/') {
+            return Err(never("it is the name of a folder"));
+        }
+        if !real.starts_with(&self.root) {
+            return Err(never("it is outside the workspace"));
+        }
+        if is_in(&real, &self.private) {
+            return Err(never("yoke's own files are private"));
+        }
+        if real
+            .to_str()
+            .is_none_or(|text| text.contains(char::is_control))
+        {
+            return Err(never("there are control characters in the path"));
+        }
+        if is_rules(&real) {
+            return Err(never("it says which files are private"));
+        }
+        if !Rules::new(&self.root).allow(&real) {
+            return Err(never("it is ignored by Git, or part of it"));
+        }
+        if real.symlink_metadata().is_ok() {
+            return Err(never("there is something at that place"));
+        }
+        if self.open.contains_key(&real) || self.unsaved.contains(&real) {
+            return Err(never(
+                "there is unsaved text for it: save or discard it first",
+            ));
+        }
+        let above: Vec<_> = real.ancestors().skip(1).collect();
+        let there = above.iter().position(|folder| folder.exists());
+        let there = there.unwrap_or_default();
+        if !above[there].is_dir() || !is_writable(above[there]) {
+            return Err(never("its folder is read-only"));
+        }
+        let folder = (there > 0).then(|| self.name(above[there - 1]) + "/");
+        let change = edit::create((real.clone(), &self.name(&real)), &text, folder);
+        let text = Text {
+            text: change.text.clone(),
+            seen: change.seen,
+            own: true,
+        };
+        texts.insert(real, text);
+        Ok(change)
+    }
+
+    /// Works out a new text for a file that the model has read in full.
+    fn replace(
+        &self,
+        arguments: &Arguments,
+        texts: &mut Texts,
+        cancel: &AtomicBool,
+    ) -> Result<Change, Failure> {
+        let path = arguments.needed("path")?;
+        let new = arguments.whole_text()?;
+        let changed = place(&self.root.join(path)).is_ok_and(|real| texts.contains_key(&real));
+        let (real, Text { text, seen, own }) = self.target(path, texts, cancel)?;
+        let known = own || !changed && self.known.has(&self.root, &real, &text);
+        if !known {
+            return Err(telling(format!("read all of {path} first")));
+        }
+        let name = self.name(&real);
+        let change = edit::replace_all((&text, seen), (real.clone(), &name), &new);
+        let mut change = change.map_err(telling)?;
+        if seen == Seen::New {
+            // It is still one new file.
+            change.kind = Kind::Edit;
+        }
+        let text = Text {
+            text: change.text.clone(),
+            seen,
+            own: true,
+        };
+        texts.insert(real, text);
+        Ok(change)
+    }
+
     /// Works out a change. `texts` has what the earlier ones of a step made.
     fn edit(
         &self,
         arguments: &Arguments,
-        texts: &mut HashMap<PathBuf, (Rope, Seen)>,
+        texts: &mut Texts,
         cancel: &AtomicBool,
     ) -> Result<Change, Failure> {
         let path = arguments.needed("path")?;
@@ -510,33 +731,16 @@ impl Workspace {
                 return Err(format!("{name} is longer than {LONGEST} characters").into());
             }
         }
-        let real = self.file(path, cancel)?;
-        let never = |why| Failure {
-            error: format!("{path} cannot be changed"),
-            why: Some(why),
-            tells: true,
-        };
-        // It says what a model may see.
-        if real.file_name().is_some_and(|name| name == ".gitignore") {
-            return Err(never("it says which files are private"));
-        }
-        if !is_writable(&real) {
-            return Err(never("it is read-only"));
-        }
-        if self.unsaved.contains(&real) {
-            return Err(never("it has unsaved text from earlier: open it first"));
-        }
-        let (text, seen) = match texts.get(&real) {
-            Some(found) => found.clone(),
-            None => match self.text(&real, path)? {
-                (_, true, _) => return Err(never("it is not valid UTF-8")),
-                (text, false, seen) => (text, seen),
-            },
-        };
+        let (real, Text { text, seen, .. }) = self.target(path, texts, cancel)?;
         let name = self.name(&real);
         let change =
             edit::replace((&text, seen), (real.clone(), &name), old, new).map_err(telling)?;
-        texts.insert(real, (change.text.clone(), seen));
+        let text = Text {
+            text: change.text.clone(),
+            seen,
+            own: false,
+        };
+        texts.insert(real, text);
         Ok(change)
     }
 
@@ -560,9 +764,10 @@ impl Workspace {
         let query = Query::new(pattern, regex, arguments.flag("match_case")?, false);
         let query = query.map_err(|error| explain(&error))?;
         let (_, seen) = self.folder(arguments, cancel)?;
-        // The search takes in a tab whose file is gone, and nothing then says
-        // whether Git ignores it.
-        let open = self.open.iter().filter(|(path, _)| path.exists());
+        // The search takes in every tab whose file is gone, also one that Git
+        // would ignore.
+        let shown = |path: &PathBuf| path.exists() || self.tabs.contains(path);
+        let open = self.open.iter().filter(|(path, _)| shown(path));
         let open = open.map(|(path, open)| {
             let open = OpenText {
                 text: open.text.clone(),
@@ -634,6 +839,15 @@ impl Workspace {
     }
 }
 
+fn is_in(path: &Path, folders: &[PathBuf]) -> bool {
+    folders.iter().any(|folder| path.starts_with(folder))
+}
+
+/// Whether a file says what a model may see.
+fn is_rules(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == ".gitignore")
+}
+
 /// The lines of a call that is an edit, as the model wrote them.
 pub fn asked(call: &Call) -> Option<(Vec<String>, Vec<String>)> {
     let arguments = Arguments::of(call, &Allowed::workspace(true)).ok()?;
@@ -641,7 +855,11 @@ pub fn asked(call: &Call) -> Option<(Vec<String>, Vec<String>)> {
         let text = arguments.text(name).ok()??;
         Some(text.lines().map(str::to_owned).collect())
     };
-    Some((lines("old_text")?, lines("new_text")?))
+    if call.name == EDIT {
+        Some((lines("old_text")?, lines("new_text")?))
+    } else {
+        Some((Vec::new(), lines("text")?))
+    }
 }
 
 fn missing(path: &str, why: &'static str) -> Failure {
@@ -659,7 +877,12 @@ pub fn made(change: &Change, saved: bool) -> String {
     } else {
         ", in the editor. It is not saved yet, and the user may still change it"
     };
-    format!("changed {} at line {}{then}", change.name, change.line)
+    let Change { name, line, .. } = change;
+    match change.kind {
+        Kind::Create => format!("created {name}"),
+        Kind::Edit => format!("changed {name} at line {line}{then}"),
+        Kind::Replace => format!("replaced the text of {name}{then}"),
+    }
 }
 
 /// What the model gets if the change is made.
@@ -668,8 +891,15 @@ fn changed(call: &Call, change: Result<Change, Failure>) -> Outcome {
     match change {
         Ok(change) => {
             outcome.failed = false;
-            outcome.label += &format!(", line {}", change.line);
-            outcome.result = made(&change, false);
+            outcome.label += &if call.name == EDIT {
+                format!(", line {}", change.line)
+            } else {
+                match line_count(&change.text) {
+                    1 => ", 1 line".to_owned(),
+                    count => format!(", {count} lines"),
+                }
+            };
+            outcome.result = made(&change, true);
             outcome.change = Some(change);
         }
         Err(Failure { error, why, tells }) => {
@@ -702,12 +932,18 @@ fn line_count(text: &Rope) -> usize {
     count - usize::from(text.line(count - 1).len_chars() == 0)
 }
 
+/// A line of a file as a model sees it, counting from 1.
+fn line(text: &Rope, number: usize) -> String {
+    let line = text.line(number - 1).to_string();
+    line.trim_end_matches(['\n', '\r']).to_owned()
+}
+
 /// Lines of a file with their numbers, from `first` on. None if there is no
 /// such line.
 fn numbered(text: &Rope, first: usize, count: usize) -> Option<String> {
     let total = line_count(text);
     if total == 0 && first == 1 {
-        return Some("[the file is empty]\n".into());
+        return Some(EMPTY.into());
     }
     if first > total {
         return None;
@@ -721,7 +957,7 @@ fn numbered(text: &Rope, first: usize, count: usize) -> Option<String> {
     let (mut result, mut shown) = lines((first..first + wanted).map(line));
     if shown == 0 {
         result = line(first).chars().take(LONGEST).collect();
-        result += "\n[this line is cut off: it is too long]\n";
+        result += &format!("\n{CUT_OFF}\n");
         shown = 1;
     }
     let last = first + shown - 1;
@@ -775,6 +1011,15 @@ impl Arguments {
         value
             .map(|value| value.as_str().ok_or_else(|| text(value)))
             .transpose()
+    }
+
+    /// All of a file, with LF at the end of each line.
+    fn whole_text(&self) -> Result<String, String> {
+        let text = self.text("text")?.ok_or("text is missing")?;
+        if text.chars().count() > LONGEST {
+            return Err(format!("text is longer than {LONGEST} characters"));
+        }
+        Ok(with_line_ends(text, false))
     }
 
     fn needed(&self, name: &str) -> Result<&str, String> {

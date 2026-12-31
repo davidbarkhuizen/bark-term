@@ -1162,6 +1162,7 @@ impl App {
 
     fn start_save(&mut self, index: usize, path: PathBuf, expected: Fingerprint, save_as: bool) {
         let others = save_as.then(|| self.other_paths(Some(self.documents[index].id)));
+        let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
         let document = &mut self.documents[index];
         // Undo can then come back to exactly what was saved.
         document.buffer.end_step();
@@ -1177,6 +1178,7 @@ impl App {
             expected,
             others,
             own,
+            workspace,
         });
         if self.disk.send(job).is_err() {
             document.saving = None;

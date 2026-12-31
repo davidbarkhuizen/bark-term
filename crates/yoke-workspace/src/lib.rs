@@ -7,10 +7,11 @@ mod search;
 pub mod tree;
 
 pub use file::{
-    Fingerprint, LARGEST, LoadError, Loaded, SaveError, Saved, is_writable, load, resolve, save,
+    Fingerprint, LARGEST, LoadError, Loaded, SaveError, Saved, is_free, is_writable, load, place,
+    remove_folders, resolve, save, save_with_folders,
 };
 pub use recovery::{Contents, Copy, Details, Store, absolute_var};
 pub use search::{
-    CHANGED, FileMatches, LineMatch, NOT_UTF8, OpenText, Replace, Report, Search, SearchEvent,
-    files, replace_files,
+    CHANGED, FileMatches, LineMatch, NOT_UTF8, OpenText, Replace, Report, Rules, Search,
+    SearchEvent, files, replace_files,
 };

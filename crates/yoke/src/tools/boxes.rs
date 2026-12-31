@@ -42,7 +42,9 @@ impl Toolbox {
     /// What it is for, as the model sees it.
     fn purpose(self) -> &'static str {
         match self {
-            Self::Workspace => "List, read, search and change the files of the user's workspace",
+            Self::Workspace => {
+                "List, read, search, change, create and replace files in the user's workspace"
+            }
             Self::Time => "The current date and time, and sums with dates",
             Self::ExternalLlm => {
                 "Ask another language model, online. It can search the web itself, and answers in \

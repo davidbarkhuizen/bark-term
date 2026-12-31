@@ -61,15 +61,19 @@ fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
         return;
     }
     let edits = has("change it") && !has("tool_name");
+    let creates = has("make one") && !has("tool_name");
     let opens = has("which day") && !has("tool_name");
     let outside = has("ask others") && !has("tool_name");
-    let calls = edits || opens || outside || has("for ever") || has("look") && !has("tool_name");
+    let calls =
+        edits || creates || opens || outside || has("for ever") || has("look") && !has("tool_name");
     asked(body);
     if calls {
         let function = if outside {
             r#"{"name":"query_external_llm","arguments":{"question":"Which\nversion?"}}"#
         } else if edits {
             r#"{"name":"edit_file","arguments":{"path":"a.txt","old_text":"from","new_text":"by"}}"#
+        } else if creates {
+            r#"{"name":"create_file","arguments":{"path":"new/b.txt","text":"by me\n"}}"#
         } else if opens {
             r#"{"name":"open_toolbox","arguments":{"name":"time"}}"#
         } else {
@@ -238,6 +242,11 @@ fn a_model_can_read_a_workspace() {
     let shown = "[change in a.txt:1]\n- from the file\n+ by the file\n";
     assert!(errors.contains(shown), "{errors}");
     assert!(sent[0].contains("edit_file") && sent[1].contains("changed a.txt at line 1"));
+
+    let (_, errors, sent) = ask_with("make one\n", &["--edits"]);
+    let shown = "[new file new/b.txt]\n+ by me\n[create_file new/b.txt, 1 line: ";
+    assert!(errors.contains(shown), "{errors}");
+    assert!(sent[1].contains("created new/b.txt") && !workspace.join("new").exists());
 
     // A toolbox that the model opened stays open.
     let (_, errors, sent) = ask_with("which day\nnext\n", &["--offer", "time"]);

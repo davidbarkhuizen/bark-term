@@ -4,7 +4,7 @@ use std::fs::{self, File, Metadata, OpenOptions, Permissions};
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use rustix::fs::{Access, AtFlags, CWD, XattrFlags};
 use tempfile::NamedTempFile;
@@ -117,8 +117,8 @@ pub fn resolve(path: &Path) -> io::Result<PathBuf> {
         };
         let folder = match fs::canonicalize(folder) {
             Ok(folder) => folder,
-            // Saving will explain that the folder is missing.
-            Err(_) => return Ok(path),
+            // Saving creates the folder, or explains that it is missing.
+            Err(_) => return Ok(place(&path).unwrap_or(path)),
         };
         match fs::read_link(folder.join(name)) {
             Ok(target) => path = folder.join(target),
@@ -126,6 +126,79 @@ pub fn resolve(path: &Path) -> io::Result<PathBuf> {
         }
     }
     Err(io::Error::other("too many symbolic links"))
+}
+
+/// Where a new file would be: the nearest folder that exists is resolved, and
+/// the rest is as it was given. Nothing needs to be there yet.
+pub fn place(path: &Path) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    for folder in path.ancestors() {
+        let real = match fs::canonicalize(folder) {
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            real => real?,
+        };
+        let rest = path.strip_prefix(folder).unwrap_or(Path::new(""));
+        let mut place = real.clone();
+        for part in rest.components() {
+            // `..` cannot be resolved in a folder that is not there.
+            if !matches!(part, Component::Normal(_)) {
+                return Err(io::Error::other("the path makes no sense"));
+            }
+            place.push(part);
+            if part.as_os_str().len() > LONGEST_NAME {
+                return Err(ErrorKind::InvalidFilename.into());
+            }
+        }
+        let first = rest.components().next();
+        if first.is_some_and(|first| real.join(first).symlink_metadata().is_ok()) {
+            return Err(io::Error::other("a link there leads nowhere"));
+        }
+        return Ok(place);
+    }
+    Err(ErrorKind::NotFound.into())
+}
+
+/// The most that Linux allows, in bytes.
+const LONGEST_NAME: usize = 255;
+
+/// Whether a new file can still be created at a place that was found before.
+pub fn is_free(file: &Path) -> bool {
+    file.symlink_metadata().is_err() && place(file).is_ok_and(|now| now == file)
+}
+
+/// Creates a folder with those above it, and returns the new ones. Fails if
+/// links lead elsewhere by now.
+fn create_folders(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    let elsewhere = || io::Error::other("a folder on the way leads elsewhere now");
+    let missing = folder.ancestors().take_while(|f| !f.exists());
+    let missing: Vec<_> = missing.collect();
+    let mut made = Vec::new();
+    let result = (|| {
+        for folder in missing.into_iter().rev() {
+            match fs::create_dir(folder) {
+                Ok(()) => made.push(folder.to_owned()),
+                // Another program was faster, or it is a link.
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if folder.canonicalize()? != folder {
+            return Err(elsewhere());
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        remove_folders(&made);
+        return Err(error);
+    }
+    Ok(made)
+}
+
+/// Removes folders that were created, unless something is in them by now.
+pub fn remove_folders(made: &[PathBuf]) {
+    for folder in made.iter().rev() {
+        let _ = fs::remove_dir(folder);
+    }
 }
 
 pub struct Loaded {
@@ -282,6 +355,31 @@ pub fn save(
     store: Option<&Store>,
 ) -> Result<Saved, SaveError> {
     save_with(path, text, bom, expected, store, &mut |_| Ok(()))
+}
+
+/// Like `save`. A new file below `root` gets the folders that it needs, and
+/// those are returned. If it cannot be saved, they are removed again.
+pub fn save_with_folders(
+    root: Option<&Path>,
+    path: &Path,
+    text: &Rope,
+    bom: bool,
+    expected: &Fingerprint,
+    store: Option<&Store>,
+) -> Result<(Saved, Vec<PathBuf>), SaveError> {
+    let root = root.and_then(|root| root.canonicalize().ok());
+    let inside = root.is_some_and(|root| path.starts_with(root));
+    let made = match path.parent() {
+        Some(folder) if inside && *expected == Fingerprint::Absent => create_folders(folder)?,
+        _ => Vec::new(),
+    };
+    match save(path, text, bom, expected, store) {
+        Ok(saved) => Ok((saved, made)),
+        Err(error) => {
+            remove_folders(&made);
+            Err(error)
+        }
+    }
 }
 
 /// A point at which tests can make saving fail.

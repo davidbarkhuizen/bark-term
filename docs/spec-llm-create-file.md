@@ -1,6 +1,6 @@
 # Creating and replacing files from LLM dialogs
 
-Decided by the owner on 30 December 2026, for v0.2. Not built yet. "Today" means the code at `0caf12b`. It says *workspace* for what was called a project then: see [the change](spec-workspace.md).
+Decided by the owner on 30 December 2026, for v0.2. Built on 31 December 2026. "Today" means the code at `0caf12b`. It says *workspace* for what was called a project then: see [the change](spec-workspace.md).
 
 **[V]** was read in the code. **[T]** was tried.
 
@@ -28,14 +28,14 @@ A second new tool, `replace_file`, replaces the whole text of a file that exists
 | ID | Requirement |
 |---|---|
 | TOOL-45 | A model can propose a new text file in the workspace, if the user has allowed changes in that dialog |
-| TOOL-46 | Nothing is created before the user agrees, whatever the setting for tools is. The path and all of the text are shown first |
-| TOOL-47 | Once the user agrees, the file is written to disk with the folders that it needs, and its tab comes to the front |
+| TOOL-46 | Nothing is created before the user agrees, whatever the setting for tools is, unless yolo mode is on. The path and all of the text are shown first |
+| TOOL-47 | Once the user agrees, the file is written to disk with the folders that it needs, and its tab comes to the front, unless yolo mode is on |
 | TOOL-48 | `create_file` never replaces anything that exists, neither on disk nor in a tab |
 | TOOL-49 | A file that the tools could not read if it existed cannot be created, above all one that Git ignores. Neither can one that says what they may read |
 | TOOL-50 | The tools see a file that is only in a tab as they would if it were saved |
 | TOOL-51 | Saving a new file in the workspace creates the folders that it needs |
 | TOOL-52 | A model can propose to replace the whole text of a file that exists, if the user has allowed changes in that dialog and `edit_file` could change that file |
-| TOOL-53 | Nothing is replaced before the user agrees, whatever the setting for tools is. The difference between the old and the new text is shown first |
+| TOOL-53 | Nothing is replaced before the user agrees, whatever the setting for tools is, unless yolo mode is on. The difference between the old and the new text is shown first |
 | TOOL-54 | Only a file that the model has read in full in that dialog can be replaced, and only if its text is still the same |
 | TOOL-55 | Once the user agrees, the text is replaced in the tab as one undo step, and saved |
 | TOOL-56 | Once the user agrees, a change from `edit_file` is saved too. Only a file with unsaved text of the user is changed and not saved |
@@ -75,7 +75,7 @@ TOOL-12 and TOOL-14 to TOOL-17 hold for new files too. TOOL-13 holds only for `e
 | It may not be created: section 4 | `error: config/.env cannot be created` |
 | `text` is missing | `error: text is missing` |
 | Too long | `error: text is longer than 16000 characters` |
-| Something appeared there while the user was asked | `error: there is a file now. Read it first` |
+| Something appeared there while the user was asked | `error: there is a file now. Read it first`. If a folder has become a link, the place is judged again: the user sees where it leads, or it cannot be created |
 | Writing failed | `error: tests/disk.rs could not be written: permission denied` |
 | Another change of the step failed | `error: not made, as another change in this step failed` |
 
@@ -109,7 +109,7 @@ What yoke has to add:
 
 - **`.git`** is not covered by the check, as Git does not call it ignored [T]. yoke leaves it out by a filter of its own, which holds only when going through a folder [V]. So the rule in section 4 is checked separately.
 - **`..` and absolute paths** count as not ignored [V]. They must be refused or resolved before.
-- **If a file with rules cannot be read,** the check returns an error beside its answer [V]. The path then counts as ignored. For creating, refusing is the safe side.
+- **If a file with rules cannot be read,** the path counts as ignored. For creating, refusing is the safe side. The library does not report such a file, and takes it for one without rules [T], so yoke looks for itself. Going through a folder still does as the library does.
 - **A new check for each step,** as it keeps the rules that it has read [V].
 
 Outside a repository nothing is ignored, as today [T], and yoke says so. A `.gitignore` with unsaved changes in a tab counts as it is on disk, as today.
@@ -198,7 +198,7 @@ If the exchange is stopped or fails afterwards, the file stays and the exchange 
 
 **In the tab,** the row shows the difference, line by line, with every line that goes and every line that comes. The question is `Replace src/disk.rs?`, with `[c] Replace  [r] Refuse  [Esc] Look first`. If the file has unsaved text of the user, the question says so, as that is replaced too.
 
-**When the user agrees,** it goes as in section 7, together with everything else in the step. The text is replaced in the file's tab as one undo step, and saved. The tab opens behind, as for a change. `Ctrl+Z` brings the old text back while the tab is open, and the user has to save it again. After that, only Git can, if the file was committed.
+**When the user agrees,** it goes as in section 7, together with everything else in the step. The text is replaced in the file's tab as one undo step, and saved, also if there was unsaved text of the user, as they have agreed to that. The tab opens behind, as for a change. `Ctrl+Z` brings the old text back while the tab is open, and the user has to save it again. After that, only Git can, if the file was committed.
 
 **yoke keeps no versions of its own.** Whoever wants to go back to an earlier text should use a Git repository as the workspace, and commit before letting a model work. yoke recommends that, and the README says so. It is not required.
 

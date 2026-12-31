@@ -314,9 +314,9 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | TOOL-8 | A question ends by itself after a fixed number of steps, and before the context overflows |
 | TOOL-9 | Tools work the same with Ollama and DeepSeek, and a dialog can still change server or model |
 | TOOL-10 | Calls and results are kept in the dialog's file, and a dialog that is opened again goes on with them |
-| TOOL-11 | A model can propose to replace a piece of a file in the workspace, if the user has allowed changes in that dialog. They are not allowed unless `llm.toml` says so |
+| TOOL-11 | A model can propose to replace a piece of a file in the workspace, if the user has allowed changes in that dialog. They are not allowed unless `llm.toml` says so. The same holds for [creating files and replacing all of one](spec-llm-create-file.md), which has TOOL-45 to TOOL-56 |
 | TOOL-12 | Nothing changes before the user agrees, whatever the setting for tools is, unless yolo mode is on. All of the change is shown first |
-| TOOL-13 | A change is made in a tab, as one undo step for each file, and is left unsaved, unless yolo mode is on, which saves it. The tab in front, the cursor and what is being typed stay as they are |
+| TOOL-13 | A change is made in a tab, as one undo step for each file, and [saved](spec-llm-create-file.md#2-requirements), unless the file has unsaved text of the user. The tab in front, the cursor and what is being typed stay as they are |
 | TOOL-14 | A change is made only to the text that it was shown for. If that has changed, the change is worked out and shown again, or fails |
 | TOOL-15 | All changes of a step are made, or none |
 | TOOL-16 | What the tools for reading cannot reach cannot be changed, and neither can the rules that say what that is |

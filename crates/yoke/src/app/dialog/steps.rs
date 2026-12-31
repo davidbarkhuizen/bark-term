@@ -307,7 +307,7 @@ impl App {
 
     /// The model wants tools to be run.
     pub(super) fn run_tools(&mut self, id: Id) {
-        let workspace = self.workspace_for_edits();
+        let workspace = self.workspace_for_edits(id);
         let sender = self.sender.clone();
         let Some(dialog) = self.dialog(id) else {
             return;

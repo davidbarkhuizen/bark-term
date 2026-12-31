@@ -1,13 +1,14 @@
 //! Searching and replacing in all files of a workspace.
 
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
 use std::io::ErrorKind;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use ignore::{WalkBuilder, WalkState};
+use ignore::{IncrementalIgnore, WalkBuilder, WalkState};
 use yoke_core::{Query, Replacement, Rope, find_all, replace_all};
 
 use crate::file::{BOM, Fingerprint, LoadError, SaveError, is_binary, load, read, save};
@@ -106,6 +107,55 @@ pub fn files(folder: &Path, inside: &Path, cancel: &AtomicBool) -> Vec<PathBuf> 
     let mut files: Vec<_> = files.filter(|file| file.starts_with(inside)).collect();
     files.sort();
     files
+}
+
+/// Git's rules for a path, whether or not there is a file. They are those of
+/// `files`, and are read once, so this is only for a short time.
+pub struct Rules {
+    folder: PathBuf,
+    matcher: Option<IncrementalIgnore>,
+}
+
+impl Rules {
+    /// The path must be resolved.
+    pub fn new(folder: &Path) -> Self {
+        Self {
+            folder: folder.to_owned(),
+            matcher: walk(folder, None).build_matchers().pop(),
+        }
+    }
+
+    /// Whether Git would track a file at this path, which must be resolved.
+    pub fn allow(&mut self, file: &Path) -> bool {
+        let (Ok(inside), Some(matcher)) = (file.strip_prefix(&self.folder), &mut self.matcher)
+        else {
+            return false;
+        };
+        let plain = |part: Component| matches!(part, Component::Normal(name) if name != ".git");
+        if inside.as_os_str().is_empty() || !inside.components().all(plain) {
+            return false;
+        }
+        !matcher.matched(inside, false).is_ignore() && !has_unread_rules(file)
+    }
+}
+
+/// Whether there are rules for a path that cannot be read. The matcher does not
+/// say so, and would take them for none.
+fn has_unread_rules(file: &Path) -> bool {
+    let unread = |path: PathBuf| {
+        let missing = [ErrorKind::NotFound, ErrorKind::NotADirectory];
+        File::open(path).is_err_and(|error| !missing.contains(&error.kind()))
+    };
+    for folder in file.ancestors().skip(1) {
+        if unread(folder.join(".gitignore")) || unread(folder.join(".git/info/exclude")) {
+            return true;
+        }
+        // The top of the repository.
+        if folder.join(".git").exists() {
+            break;
+        }
+    }
+    false
 }
 
 impl Search<'_> {
