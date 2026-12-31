@@ -208,7 +208,11 @@ fn no_longer_there(path: &Path) -> String {
 
 impl App {
     pub(super) fn open_folder(&mut self, root: PathBuf) {
-        self.notice = format!("opened {}", shown(&root));
+        // At the start, it could hide that there is unsaved text to recover.
+        if !self.starting || self.notice.is_empty() {
+            self.notice = format!("opened {}", shown(&root));
+        }
+        self.remember(root.clone());
         self.stop_search();
         self.tree = Some(Tree::new(root.clone()));
         self.focus = Focus::Tree;

@@ -208,7 +208,9 @@ fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
 
 fn copies(folder: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(folder.join("state/yoke"));
-    entries.map_or(Vec::new(), |e| e.map(|e| e.unwrap().path()).collect())
+    let paths = entries.into_iter().flatten().map(|e| e.unwrap().path());
+    let paths = paths.filter(|path| !path.ends_with("last-location"));
+    paths.collect()
 }
 
 /// Longer than the wait before an unexpected question can be answered.
@@ -251,6 +253,26 @@ fn edits_saves_resizes_and_quits() {
     assert!(editor.ends().success());
     editor.restored();
     assert!(copies(folder.path()).is_empty());
+}
+
+#[test]
+fn the_last_location_opens_again_also_from_the_launcher() {
+    // Not in the folder of temporary files, as those are not opened again.
+    let folder = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    fs::write(folder.path().join("a.txt"), "some text\n").unwrap();
+    fs::create_dir(folder.path().join("work")).unwrap();
+    fs::write(folder.path().join("work/inside.txt"), "").unwrap();
+    for (given, seen) in [("a.txt", "1 some text"), ("work", "inside.txt")] {
+        let mut editor = Editor::start(folder.path(), &[given]);
+        editor.send(b"\x11");
+        assert!(editor.ends().success());
+        for arguments in [&[][..], &["--"]] {
+            let mut editor = Editor::start(folder.path(), arguments);
+            editor.shows(seen);
+            editor.send(b"\x11");
+            assert!(editor.ends().success());
+        }
+    }
 }
 
 #[test]

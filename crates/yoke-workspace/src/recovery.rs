@@ -19,6 +19,9 @@ use crate::Fingerprint;
 
 const HEADING: &str = "yoke recovery copy 1";
 
+/// Without a dot, so that it is never taken for a copy.
+const LAST_LOCATION: &str = "last-location";
+
 /// What a copy holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Contents {
@@ -82,6 +85,24 @@ impl Store {
 
     pub fn folder(&self) -> &Path {
         &self.folder
+    }
+
+    /// The file or workspace that was opened last, by any process.
+    pub fn last_location(&self) -> Option<PathBuf> {
+        let bytes = fs::read(self.folder.join(LAST_LOCATION)).ok()?;
+        let path = PathBuf::from(OsString::from_vec(bytes));
+        path.is_absolute().then_some(path)
+    }
+
+    /// Not flushed to disk, as losing it does no harm.
+    pub fn set_last_location(&self, path: &Path) -> io::Result<()> {
+        let mut file = tempfile::Builder::new()
+            .prefix(".new-")
+            .tempfile_in(&self.folder)?;
+        file.write_all(path.as_os_str().as_bytes())?;
+        let place = self.folder.join(LAST_LOCATION);
+        file.persist(place).map_err(|e| e.error)?;
+        Ok(())
     }
 
     /// Writes a copy of a text and returns its file. The same `name` replaces
@@ -393,6 +414,26 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(store.abandoned().len(), 2);
+    }
+
+    #[test]
+    fn the_last_location_comes_back_whole() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::at(folder.path()).unwrap();
+        assert_eq!(store.last_location(), None);
+        for bytes in [&b"/a b/\xff\n"[..], b"/"] {
+            let path = PathBuf::from(OsString::from_vec(bytes.to_vec()));
+            store.set_last_location(&path).unwrap();
+            assert_eq!(store.last_location(), Some(path));
+        }
+        let file = folder.path().join(LAST_LOCATION);
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(store.abandoned().is_empty());
+        for wrong in ["", "a/b"] {
+            fs::write(&file, wrong).unwrap();
+            assert_eq!(store.last_location(), None);
+        }
     }
 
     #[test]

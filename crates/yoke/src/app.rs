@@ -41,6 +41,7 @@ use crate::dialogs;
 use crate::disk::{self, Done, Id, Job, Keep, Opened, Save, Trash, Watched};
 use crate::document::Document;
 use crate::draw::{Places, Scene, draw};
+use crate::last::is_passing;
 use crate::prompt::{Action, FindBar, Item, List, PathField, Prompt, parse_line};
 use crate::tools::Limit;
 use crate::words::count;
@@ -66,7 +67,8 @@ const UNEXPECTED: Duration = Duration::from_millis(500);
 /// How long to wait for the last recovery copies when the program must end.
 const LAST_COPIES: Duration = Duration::from_secs(10);
 
-/// How long quitting waits for a change to the settings file.
+/// How long quitting waits for a change to the settings file, and for the
+/// last location.
 const LAST_SETTING: Duration = Duration::from_secs(2);
 
 pub enum Message {
@@ -205,6 +207,14 @@ pub struct App {
     last_dialog: Option<Id>,
     /// Paths still to be opened.
     to_open: VecDeque<PathBuf>,
+    /// The user has not done anything yet.
+    starting: bool,
+    /// What is being opened is from an earlier start.
+    reopening: bool,
+    /// The last location may still be on its way to its file.
+    remembering: bool,
+    /// Where other programs have their temporary files.
+    temporary: Vec<PathBuf>,
     wait: Option<Wait>,
     held: VecDeque<Event>,
     flow: Option<Flow>,
@@ -254,6 +264,8 @@ pub struct Setup {
     pub settings_text: Result<Option<String>, String>,
     pub keys_text: Result<Option<String>, String>,
     pub store: io::Result<Store>,
+    /// Files in these folders are not opened again at the next start.
+    pub temporary: Vec<PathBuf>,
 }
 
 impl App {
@@ -288,6 +300,8 @@ impl App {
                 None
             }
         };
+        let last = store.as_ref().filter(|_| setup.paths.is_empty());
+        let last = last.and_then(Store::last_location);
         let done = sender.clone();
         let failed = sender.clone();
         let disk = disk::start_disk(store.clone(), move |d| {
@@ -334,6 +348,10 @@ impl App {
             last_file: None,
             last_dialog: None,
             to_open: setup.paths.into(),
+            starting: true,
+            reopening: false,
+            remembering: false,
+            temporary: setup.temporary,
             wait: None,
             held: VecDeque::new(),
             flow: None,
@@ -366,7 +384,10 @@ impl App {
         app.add_untitled(Rope::new());
         app.send(Job::FindCopies);
         app.watch();
-        app.open_next();
+        match last {
+            Some(path) => app.open_as(path, false, true),
+            None => app.open_next(),
+        }
         app
     }
 
@@ -571,7 +592,7 @@ impl App {
             }
         }
         self.finish_keeping();
-        if self.settings_changing > 0 && !self.stopped {
+        if (self.settings_changing > 0 || self.remembering) && !self.stopped {
             let (done, finished) = channel();
             self.send(Job::Finish(done));
             let _ = finished.recv_timeout(LAST_SETTING);
@@ -898,6 +919,12 @@ impl App {
     }
 
     fn open(&mut self, path: PathBuf, accept_binary: bool) {
+        self.open_as(path, accept_binary, false);
+    }
+
+    /// `again` is for what was open at an earlier start, and must still exist.
+    fn open_as(&mut self, path: PathBuf, accept_binary: bool, again: bool) {
+        self.reopening = again;
         self.last_id += 1;
         let request = self.last_id;
         let template = self.config_file(&path).map(|file| match file {
@@ -911,9 +938,26 @@ impl App {
             path,
             open: self.other_paths(None),
             accept_binary,
+            must_exist: again,
             template,
         });
         self.wait = Some(Wait::Open(request));
+    }
+
+    /// Opens this again at the next start, if no file or folder is given then.
+    fn remember(&mut self, path: PathBuf) {
+        self.remembering = true;
+        self.send(Job::Remember(path));
+    }
+
+    /// The same for a file, unless a workspace is open: that is worth more.
+    fn remember_file(&mut self, path: &Path) {
+        if self.tree.is_none()
+            && !is_passing(path, &self.temporary)
+            && self.config_file(path).is_none()
+        {
+            self.remember(path.to_owned());
+        }
     }
 
     fn other_paths(&self, except: Option<Id>) -> Vec<PathBuf> {
@@ -929,6 +973,9 @@ impl App {
                     self.show(index);
                     self.focus = Focus::Editor;
                     self.arrive();
+                    if self.documents[index].print != Fingerprint::Absent {
+                        self.remember_file(&path);
+                    }
                 }
             }
             Opened::Binary => {
@@ -937,6 +984,8 @@ impl App {
                     vec![('o', "Open anyway", Action::OpenBinary(path))],
                 );
             }
+            // The user did not ask for this, so other messages matter more.
+            Opened::Failed(_) if self.reopening && !self.notice.is_empty() => {}
             Opened::Failed(error) => {
                 self.notice = format!("cannot open {}: {error}", shown(&path));
             }
@@ -955,6 +1004,9 @@ impl App {
                 let id = self.last_id;
                 if loaded.print == Fingerprint::Absent && !template && self.notice.is_empty() {
                     self.notice = "new file".into();
+                }
+                if loaded.print != Fingerprint::Absent {
+                    self.remember_file(&path);
                 }
                 let document = self.loaded(id, path, *loaded, format);
                 self.add(document);
@@ -1268,6 +1320,7 @@ impl App {
         match result {
             Ok(print) => {
                 let moved = document.path.as_ref() != Some(&path);
+                let new = document.print == Fingerprint::Absent;
                 document.print = print;
                 document.saved = Some(contents);
                 document.gone = false;
@@ -1280,6 +1333,10 @@ impl App {
                 if moved {
                     self.start_painter(index);
                     self.watch();
+                }
+                // Not at each save: another yoke may have opened something since.
+                if moved || new {
+                    self.remember_file(&path);
                 }
                 self.apply_config(index, &path);
                 if again && self.documents[index].modified() {
@@ -1467,6 +1524,7 @@ impl App {
     }
 
     fn event(&mut self, event: Event) {
+        self.starting = false;
         match event {
             Event::Key(key) => {
                 // It is only on screen when nothing else is.
