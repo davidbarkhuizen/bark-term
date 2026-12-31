@@ -176,7 +176,7 @@ impl Dialog {
             let last = self.exchanges.last();
             let done = last.map_or(0, |e| stopped_after(e).unwrap_or(e.steps.len()));
             if done > 0 {
-                header += &match running.limit.most {
+                header += &match running.round.limit.most {
                     Some(most) => format!("  {done} of {}", count(most, "step", "steps")),
                     None => format!("  {}", count(done, "step", "steps")),
                 };
@@ -509,8 +509,8 @@ impl Dialog {
             Event::Done(usage, ending) => {
                 running.tries = Tries::default();
                 let offered = exchange.tools != Tools::Off;
-                if ending == Ending::Calls && offered && running.may_go_on() {
-                    running.usage = usage;
+                if ending == Ending::Calls && offered && !running.round.last {
+                    running.round.usage = usage;
                     return Next::Tools;
                 }
                 exchange.usage = Some(usage);

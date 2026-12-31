@@ -5,7 +5,8 @@ use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 use super::*;
-use crate::tools::{Allowed, State, Toolbox, run};
+use crate::tools::external::Proxy;
+use crate::tools::{Allowed, State, Toolbox, run, send};
 
 const WAIT: Duration = Duration::from_secs(10);
 const SECRET: &str = "0123456789abcdef0123456789abcdef";
@@ -572,17 +573,25 @@ fn all_that_is_sent_is_shown_first() {
         "Let fetch_url send this to any site? url: https://a.example/b?q=1"
     );
     let two = json!({ "url": "a\", count: 9", "count": "2", "first_character": 1 });
-    let asks = place.run(&allowed, "fetch_url", &two).asks.unwrap();
+    let mut outcome = place.run(&allowed, "fetch_url", &two);
+    let asks = outcome.asks.clone().unwrap();
     assert_eq!(asks.text, r#"count: 2, url: "a\", count: 9""#);
 
     let mut servers = place.servers.clone();
-    let tool = allowed.served.tool("fetch_url").unwrap();
-    // Nothing goes that is not what the user saw.
-    assert!(
-        servers
-            .send(&tool, &call("fetch_url", &hidden), &asks, |_| ())
-            .is_none()
+    // Nothing goes that is not what the user saw, and the model hears that.
+    let (served, external) = (&allowed.served, Proxy::default());
+    let other = call("fetch_url", &hidden);
+    let asking = send(
+        &other,
+        &mut outcome,
+        &asks,
+        served,
+        &servers,
+        &external,
+        drop,
     );
+    assert!(asking.is_none() && outcome.asks.is_none());
+    assert_eq!(outcome.result, "error: not sent");
     assert!(fake.calls.try_recv().is_err());
 
     let url = json!({ "url": hidden["url"], "first_character": 1 });

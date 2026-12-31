@@ -481,3 +481,32 @@ fn a_question_for_the_external_model_is_agreed_to_in_the_terminal() {
         assert!(sent[1].contains(result), "{}", sent[1]);
     }
 }
+
+#[test]
+fn a_model_in_the_terminal_hears_of_a_question_that_was_stopped() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("questions"), "ask others\nnext\n").unwrap();
+    fs::write(folder.path().join("first"), "max-steps = 2").unwrap();
+    let (address, sent) = ollama();
+    // It takes the question, and never answers.
+    let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy = format!("http://{}", proxy.local_addr().unwrap());
+    let external = format!("[external-llm]\naddress = \"{proxy}\"\n");
+    write_settings(folder.path(), &address, &external);
+    let (mut child, terminal) = in_session(folder.path(), true);
+    let [mut terminal, _inside] = terminal.unwrap();
+    asked_in(&mut terminal);
+    terminal.write_all(b"w\n").unwrap();
+    let said = BufReader::new(child.stderr.take().unwrap());
+    let mut said = said.lines().map(Result::unwrap);
+    assert!(said.any(|line| line == "[asking brave.ai]"));
+    // Ctrl+C.
+    terminal.write_all(b"\x03").unwrap();
+    assert!(said.any(|line| line == "[stopped]"));
+    assert!(child.wait().unwrap().success());
+    let next = sent.try_iter().last().unwrap();
+    assert!(next.contains("sent, but there is no answer"), "{next}");
+    // Also that few steps are left, as in the editor.
+    let note = "[yoke: you can use tools in 1 more step";
+    assert!(next.contains(note) && next.contains("next"), "{next}");
+}

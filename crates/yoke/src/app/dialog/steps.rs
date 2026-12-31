@@ -5,11 +5,11 @@ use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use yoke_llm::{Call, Details, Server, Stop, Usage, ask};
+use yoke_llm::{Call, Details, Server, Stop, ask};
 use yoke_tui::printable;
 
 use super::{App, AppMessage, Dialog, ONLY_IN_DIALOG, Update, like_a_key};
@@ -19,11 +19,11 @@ use crate::approval::{
 use crate::dialogs::{End, Exchange, Step};
 use crate::disk::Id;
 use crate::llm::{Common, Start, Tools};
-use crate::notes;
 use crate::prompt::{Action, Item, List, Prompt, ToolAnswer};
+use crate::round::Round;
 use crate::tools::external::{self, Asking};
 use crate::tools::{self, Asks, Boxes, Limit, Outcome, Served, Servers, State, Toolbox, servers};
-use crate::tries::Tries;
+use crate::tries::{self, Tries};
 use crate::words::{count, size};
 
 pub(super) const REFUSED: &str = "the user refused";
@@ -33,11 +33,9 @@ pub(super) struct Running {
     /// What it began with. A change to the dialog's own applies to the next
     /// question, except that of tools.
     start: Start,
-    /// The size of the context, if it is known.
-    context: Option<u64>,
+    /// A change to the limit applies to the next question.
+    pub round: Round,
     approval: Approval,
-    /// A change to the setting applies to the next question.
-    pub limit: Limit,
     /// Of the present request.
     pub tries: Tries,
     /// The server was asked again about the model.
@@ -50,9 +48,6 @@ pub(super) struct Running {
     pub since: Instant,
     /// Of the last reply.
     pub calls: Vec<Call>,
-    pub usage: Usage,
-    /// This request is the last one, and the model cannot use tools any more.
-    last: bool,
     /// Something of the last step has gone to a third party.
     went_outside: bool,
     /// The user has stopped it, but the server has not confirmed that.
@@ -104,9 +99,8 @@ impl Running {
     pub fn new(start: Start, context: Option<u64>, approval: Approval, limit: Limit) -> Self {
         Self {
             start,
-            context,
+            round: Round::new(limit, context),
             approval,
-            limit,
             tries: Tries::default(),
             asked_details: false,
             number: 0,
@@ -114,8 +108,6 @@ impl Running {
             what: "waiting".into(),
             since: Instant::now(),
             calls: Vec::new(),
-            usage: Usage::default(),
-            last: false,
             went_outside: false,
             stopping: false,
         }
@@ -157,12 +149,8 @@ impl Running {
             && start.server.kind() == self.start.server.kind()
             && start.model == self.start.model
         {
-            self.context = self.context.or(details.context);
+            self.round.context = self.round.context.or(details.context);
         }
-    }
-
-    pub fn may_go_on(&self) -> bool {
-        !self.last
     }
 
     /// Whether something may be done, as it is set now.
@@ -458,9 +446,9 @@ impl Dialog {
         last.usage = None;
         last.end = None;
         if let Some(step) = last.steps.last() {
-            running.usage = step.usage;
+            running.round.usage = step.usage;
             // It was already told to answer.
-            running.last = step.calls.iter().any(|(_, outcome)| outcome.is_last());
+            running.round.last = step.calls.iter().any(|(_, outcome)| outcome.is_last());
         }
         self.running = Some(running);
         self.version += 1;
@@ -475,11 +463,9 @@ impl Dialog {
             return;
         };
         let told = exchange.steps.iter().any(|step| step.note.is_some());
-        let left = running.limit.left(exchange.steps.len());
-        // Those that end anyway say why.
-        let left = left.filter(|_| !told && !running.last);
+        let note = running.round.note(exchange.steps.len(), told);
         if let Some(step) = exchange.steps.last_mut().filter(|step| step.sent) {
-            step.note = left.map(notes::left);
+            step.note = note;
         }
     }
 
@@ -505,13 +491,8 @@ impl Dialog {
         let outside = self.running.as_ref().is_some_and(|r| r.went_outside);
         let step = self.exchanges.last_mut().and_then(|e| e.steps.last_mut());
         let step = step.filter(|step| !step.sent)?;
-        // What was not made must not look as if it was.
         for (call, outcome) in &mut step.calls {
-            if outcome.change.is_some() {
-                *outcome = Outcome::refused(call, "stopped before it was made");
-            } else if outcome.asks.is_some() {
-                *outcome = Outcome::refused(call, "stopped before it was sent");
-            }
+            outcome.stop(call);
         }
         step.sent = outside;
         self.tell_the_limit();
@@ -583,20 +564,15 @@ impl App {
         dialog.runs += 1;
         let number = dialog.runs;
         let messages = dialog.messages();
-        let offered = dialog.exchanges.last();
-        let offered = offered.map(|e| (e.tools, e.allowed()));
+        let offered = dialog.exchanges.last().filter(|e| e.tools != Tools::Off);
+        let offered = offered.map(Exchange::allowed);
         let system = dialog.system_sent().map(|(system, _)| system.to_owned());
         let Some(running) = &mut dialog.running else {
             return;
         };
-        let mut request = running.start.request(messages);
-        request.system = system.unwrap_or_default();
-        if let Some((tools, allowed)) = offered
-            && tools != Tools::Off
-        {
-            request.tools = allowed.tools();
-            request.last = running.last;
-        }
+        let (system, last) = (system.unwrap_or_default(), running.round.last);
+        let start = &running.start;
+        let request = start.request(system, messages, offered.as_ref(), last);
         running.number = number;
         let stop = ask(request, move |event| {
             let update = Update::Reply(number, event);
@@ -611,7 +587,10 @@ impl App {
         let Some(number) = self.does(id, "waiting for the server: again in") else {
             return;
         };
-        let (_wake, woken) = channel();
+        let sender = self.sender.clone();
+        let _wake = tries::later(pause, move || {
+            let _ = sender.send(AppMessage::Dialog(id, Update::Again(number)));
+        });
         if let Some(running) = self.dialog(id).and_then(|dialog| dialog.running.as_mut()) {
             running.doing = Doing::Paused {
                 until: Instant::now() + pause,
@@ -619,12 +598,6 @@ impl App {
                 _wake,
             };
         }
-        self.ask_server(id, move |send| {
-            // Otherwise nobody waits for it any more.
-            if woken.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
-                send(Update::Again(number));
-            }
-        });
     }
 
     /// Of a half reply, nothing is kept.
@@ -660,7 +633,7 @@ impl App {
             return;
         }
         running.number = number;
-        let why = if !running.limit.may_go_on(steps) {
+        let why = if !running.round.may_run(steps) {
             Some(tools::NO_MORE)
         } else if running.decides(About::Results) == Ruling::Refuse {
             Some(REFUSED)
@@ -670,7 +643,7 @@ impl App {
         allowed.edits &= running.decides(About::Changes) != Ruling::Refuse;
         let calls = running.calls.clone();
         if let Some(why) = why {
-            running.last = true;
+            running.round.last = true;
             self.tools_ran(id, tools::refuse_all(&calls, why));
             return;
         }
@@ -693,7 +666,7 @@ impl App {
         });
     }
 
-    pub(super) fn tools_ran(&mut self, id: Id, mut outcomes: Vec<Outcome>) {
+    pub(super) fn tools_ran(&mut self, id: Id, outcomes: Vec<Outcome>) {
         let Some(dialog) = self.dialog(id) else {
             return;
         };
@@ -703,15 +676,12 @@ impl App {
         };
         let calls = std::mem::take(&mut running.calls);
         running.went_outside = false;
-        if !running.last && !tools::fits(running.context, running.usage, &outcomes) {
-            running.last = true;
-            outcomes = tools::refuse_found(&calls, outcomes, tools::FULL);
-        }
+        let outcomes = running.round.take(&calls, outcomes);
         exchange.steps.push(Step {
             thinking: std::mem::take(&mut exchange.thinking),
             text: std::mem::take(&mut exchange.reply),
             calls: calls.into_iter().zip(outcomes).collect(),
-            usage: running.usage,
+            usage: running.round.usage,
             sent: false,
             note: None,
         });
@@ -823,10 +793,6 @@ impl App {
             self.ask_outside(id);
             return;
         }
-        let verdict = outcome.verdict.take();
-        *outcome = external::on_its_way(call);
-        outcome.by = by;
-        outcome.verdict = verdict;
         dialog.runs += 1;
         let number = dialog.runs;
         running.number = number;
@@ -834,18 +800,13 @@ impl App {
             let update = Update::Answered(number, place, Box::new(outcome));
             let _ = sender.send(AppMessage::Dialog(id, update));
         };
-        let asking = match served.tool(&call.name) {
-            Some(tool) => servers.send(&tool, call, asks, report),
-            None => {
-                let external = &running.start.external;
-                Some(external.ask(call, asks.text.clone(), report))
-            }
-        };
+        let external = &running.start.external;
+        let asking = tools::send(call, outcome, asks, &served, &servers, external, report);
         let Some(_asking) = asking else {
-            outcome.refuse(call, "not sent");
             self.ask_outside(id);
             return;
         };
+        outcome.by = by;
         running.went_outside = true;
         running.does(Doing::Outside { _asking }, asks.doing());
         // Whatever happens now, it was sent.
@@ -874,8 +835,7 @@ impl App {
             ..answer
         };
         let all: Vec<_> = step.calls.iter().map(|(_, o)| o.clone()).collect();
-        if !tools::fits(running.context, running.usage, &all) {
-            running.last = true;
+        if !running.round.takes(&all) {
             step.calls[place].1 = full;
         }
         dialog.version += 1;
@@ -1019,9 +979,9 @@ impl App {
             return;
         };
         if let Some(running) = &mut dialog.running {
-            running.last |= running.start.tools == Tools::Off;
+            running.round.last |= running.start.tools == Tools::Off;
         }
-        let all = dialog.running.as_ref().is_some_and(|running| running.last);
+        let all = dialog.running.as_ref().is_some_and(|r| r.round.last);
         let step = dialog.exchanges.last_mut().and_then(|e| e.steps.last_mut());
         for (call, outcome) in step.into_iter().flat_map(|step| &mut step.calls) {
             // About changes, and about questions for others, there is another

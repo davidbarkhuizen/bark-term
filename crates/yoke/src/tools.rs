@@ -31,6 +31,7 @@ use yoke_workspace::{
 
 pub use self::boxes::{Allowed, Boxes, State, Toolbox, is_opening};
 pub use self::edit::{Change, Kind, Seen, together, visible};
+use self::external::{Asking, Proxy};
 pub use self::known::Known;
 pub use self::servers::{Served, Servers};
 
@@ -376,12 +377,47 @@ impl Outcome {
         self.verdict = verdict;
     }
 
+    /// The question was stopped. What was not made or sent must not look as if
+    /// it was.
+    pub fn stop(&mut self, call: &Call) {
+        if self.change.is_some() {
+            self.refuse(call, "stopped before it was made");
+        } else if self.asks.is_some() {
+            self.refuse(call, "stopped before it was sent");
+        }
+    }
+
     /// Whether it says something about the user's files, which the model gets
     /// only if that is allowed. Most errors have nothing in them that the model
     /// did not say itself.
     pub fn is_found(&self) -> bool {
         self.change.is_none() && (!self.failed || self.tells) && !self.harmless
     }
+}
+
+/// Sends what was agreed to, and says so in the outcome of the call. Nothing is
+/// sent if the call is not what was agreed to, and then the outcome says that.
+pub fn send(
+    call: &Call,
+    outcome: &mut Outcome,
+    asks: &Asks,
+    served: &Served,
+    servers: &Servers,
+    external: &Proxy,
+    report: impl FnOnce(Outcome) + Send + 'static,
+) -> Option<Asking> {
+    let asking = match served.tool(&call.name) {
+        Some(tool) => servers.send(&tool, call, asks, report),
+        None => Some(external.ask(call, asks.text.clone(), report)),
+    };
+    if asking.is_some() {
+        let verdict = outcome.verdict.take();
+        *outcome = external::on_its_way(call);
+        outcome.verdict = verdict;
+    } else {
+        outcome.refuse(call, "not sent");
+    }
+    asking
 }
 
 /// For results that are not sent. What was said about a toolbox stays, as the

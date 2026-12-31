@@ -167,6 +167,28 @@ fn a_stand_in_that_asks_leaves_it_to_the_user() {
 }
 
 #[test]
+fn what_a_stand_in_said_is_kept_if_the_user_stops() {
+    let (mut run, asked, put) = with_others(ALL);
+    run.app.set_approval(stand_in(Decision::Ask));
+    run.send("fix");
+    run.next(&asked).call(&[QUERY, EDIT]);
+    run.until("question", |app| app.prompt.is_some());
+    run.answer("w");
+    run.header("asking brave.ai");
+    put.recv_timeout(WAIT).unwrap().answer("7");
+    run.until("question", |app| app.prompt.is_some());
+    run.press("esc");
+    run.app.run_command(Command::StopReply);
+    run.until("stopped", |app| !front(app).is_replying());
+    let kept = run.kept();
+    let step = kept.iter().rfind(|line| line["from"] == "step").unwrap();
+    let change = &step["calls"][1];
+    assert_eq!(change["result"], "error: stopped before it was made");
+    let decided = [("user".into(), "ask".into()), (Value::Null, "ask".into())];
+    assert_eq!(run.decided(), decided);
+}
+
+#[test]
 fn a_classifier_gets_all_of_an_action_and_only_what_the_user_would_be_asked() {
     // What tools find is allowed by the settings.
     let (mut run, asked, put) = with_others("tools = 'on'\nedits = 'ask'");
