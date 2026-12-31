@@ -107,6 +107,14 @@ fn unusual_files_are_recognised() {
     assert!(loaded.lossy);
     assert_eq!(loaded.text.to_string(), "a\u{fffd}b");
     assert!(load(&place.file("a", b"a\0b")).unwrap().binary);
+    // A PDF can begin with a lot of text.
+    let pdf = place.file("pdf", [b"%PDF-1.1\n".as_slice(), &[b'x'; 9_000]].concat());
+    assert!(load(&pdf).unwrap().binary);
+    assert_eq!(glance(&pdf).unwrap(), (9_009, true));
+    assert_eq!(
+        glance(&place.file("text", b"100%PDF-")).unwrap(),
+        (8, false)
+    );
     assert_eq!(
         load(&place.path("none")).unwrap().print,
         Fingerprint::Absent

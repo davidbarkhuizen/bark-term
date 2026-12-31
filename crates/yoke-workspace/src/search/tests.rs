@@ -28,6 +28,7 @@ impl Workspace {
 struct Found {
     files: Vec<FileMatches>,
     incomplete: Vec<(PathBuf, String)>,
+    binary: Vec<PathBuf>,
 }
 
 fn search(
@@ -49,11 +50,17 @@ fn search(
     let mut found = Found {
         files: Vec::new(),
         incomplete: Vec::new(),
+        binary: Vec::new(),
     };
     for event in events.into_inner().unwrap() {
         match event {
             SearchEvent::File(file) => found.files.push(file),
-            SearchEvent::Finished { incomplete, .. } => found.incomplete = incomplete,
+            SearchEvent::Finished {
+                incomplete, binary, ..
+            } => {
+                found.incomplete = incomplete;
+                found.binary = binary;
+            }
         }
     }
     found.files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -101,6 +108,7 @@ fn searches_what_git_would_track() {
     );
     assert_eq!(found.incomplete.len(), 1);
     assert!(found.incomplete[0].0.ends_with("latin"));
+    assert_eq!(found.binary, [workspace.path("binary")]);
     let lines: Vec<_> = found.files[3]
         .matches
         .iter()

@@ -82,6 +82,8 @@ fn part(call: &Call, result: &str) -> Option<(String, Part)> {
     }
     let part = match call.name.as_str() {
         CREATE | REPLACE => Part::Whole(with_line_ends(&text("text")?, false)),
+        // It may have only the end of a line.
+        READ if !arguments["first_character"].is_null() => return None,
         READ if result == EMPTY => Part::Lines(BTreeMap::new(), 0),
         READ => lines(result)?,
         _ => return None,
@@ -96,7 +98,7 @@ fn lines(result: &str) -> Option<Part> {
     for line in result.lines() {
         // Every line of the file has its number first.
         if line.starts_with('[') {
-            if line == CUT_OFF {
+            if line.starts_with(CUT_OFF) {
                 return None;
             }
             // [lines 1-20 of 300...

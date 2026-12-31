@@ -232,9 +232,22 @@ impl From<io::Error> for LoadError {
     }
 }
 
-/// Whether there are zero bytes near the start.
+/// How much of a file says whether it is binary, in bytes.
+const HEAD: usize = 8192;
+
+/// Whether there are zero bytes near the start, or it is a PDF. Those can begin
+/// with a lot of text, but what they say is not in it.
 pub(crate) fn is_binary(bytes: &[u8]) -> bool {
-    bytes[..bytes.len().min(8192)].contains(&0)
+    bytes.starts_with(b"%PDF-") || bytes[..bytes.len().min(HEAD)].contains(&0)
+}
+
+/// The size of a file in bytes, and whether it is binary. Reads only its start.
+pub fn glance(path: &Path) -> Result<(u64, bool), LoadError> {
+    let file = open_regular(path)?;
+    let size = file.metadata()?.len();
+    let mut head = Vec::with_capacity(HEAD);
+    file.take(HEAD as u64).read_to_end(&mut head)?;
+    Ok((size, is_binary(&head)))
 }
 
 /// Reads a file, unless it is too large.
