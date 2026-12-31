@@ -388,7 +388,7 @@ The header says `tools: ask, edits, [assembler]`. Rows are as for other tools. M
 | What | State |
 |---|---|
 | Finding a server, its tools and boxes, files in place of paths, long results | Built |
-| `context`: a state for each dialog, repeating and stopping | Ordered on 31 December 2026 |
+| `context`: a state for each dialog, repeating and stopping | Built, against a stand-in |
 | `runs`: the question, its answer in the `Dialog`, the command to take it back, and `machine` | On hold |
 | Many steps of a session in a row as one row | Open. The rows of other tools gain from it too |
 
@@ -446,7 +446,7 @@ At least 20 small tasks for each server: write a program with known output, repa
 
 | | What | Where | Done when |
 |---|---|---|---|
-| 1 | `context` | yoke | [Tool servers](spec-tool-servers.md) has it as built |
+| 1 | `context` | yoke | **Done** with 0.7.0 |
 | 2 | The service, up to its step 6 | Its own repository | [Its section 14](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#14-order-of-work) |
 | 3 | `runs`: the question, the command and the rows | yoke | TOOL-18 to TOOL-28, with both model servers |
 | 4 | The trial of section 13, with the tools for building and running, then with those for debugging | yoke | Section 13 is done |
