@@ -141,8 +141,8 @@ If you stop a reply after a change was made and ask again, a small model may pro
 
 **Turn Yolo Mode On or Off** in the palette lets models do everything without asking you, in every dialog, until you turn it off or close yoke. The top row of each dialog then begins with `YOLO`.
 
-- All tools, changes and toolboxes can be used, also those that your settings have `off`. Your settings apply again when you turn it off.
-- What tools find is sent, and so are questions to brave.ai. **What was sent cannot be taken back.**
+- All tools, changes and toolboxes can be used, also those that your settings have `off`, except the boxes of [tool servers](#toolboxes). Your settings apply again when you turn it off.
+- What tools find is sent, and so are questions to brave.ai, searches and addresses of pages. **What was sent cannot be taken back.**
 - Files are changed, created and replaced at once. New ones open behind the tab in front. A file with unsaved text of yours is changed or replaced in its tab, but not saved.
 - What tools cannot reach stays out of reach: files that Git ignores, files outside the workspace, `.git`, `.gitignore` and yoke's own files.
 
@@ -179,6 +179,28 @@ external-llm = "offer"
 [external-llm]
 address = "http://127.0.0.1:8081"   # this is the default
 ```
+
+**Tool servers have boxes too.** They are programs of their own, which you install and start. [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service) has two:
+
+| | |
+|---|---|
+| `web` | Search the web, and fetch pages and PDF files |
+| `pdf` | Read PDF files in the workspace, also scanned ones |
+
+```toml
+[toolboxes]
+web = "offer"
+pdf = "offer"
+```
+
+They are `off` until you write that, also in yolo mode. yoke finds a server that runs by itself. The top row says `web: no server` if there is none, or if the name is wrong.
+
+- **Each search and each address is shown whole, and sent only if you agree,** as for `external-llm`. In yolo mode nobody asks. What a model puts there can have something private in it, and so can the address of a page that seems harmless. Leave `web` off in workspaces with secrets
+- **What a page says is by a stranger.** It can be wrong, or mislead the model
+- **A PDF goes to the server on your own machine** without a question. Its text goes to the model by the same rules as other files
+- **Search engines and sites see your network address**
+
+**`email = "me@example.com"`,** at the top of the settings, is for sites that refuse programs without an address to write to. yoke gives it to every tool server that you use. web-tool-service passes it on only to Wikipedia and its sister sites and to the SEC, only by `https`. The model never sees it. It is not set unless you do.
 
 ### What the model is told
 
@@ -248,7 +270,7 @@ The key for DeepSeek comes from the variable `DEEPSEEK_API_KEY`, or from the fil
 
 `yoke --ask ollama` or `--ask deepseek` asks each line that you type, without the interface. With a folder after it, the model may list, read and search the files there, except those that Git ignores. What it finds is sent to the server without asking.
 
-`--boxes NAME,...` opens [toolboxes](#toolboxes), and `--offer NAME,...` lets the model open them. With `external-llm`, yoke asks in the terminal before each question is sent: `w` or `r`, and `Enter`. Without a terminal, it refuses. `--prompt FILE` replaces the system prompt by the text of a file.
+`--boxes NAME,...` opens [toolboxes](#toolboxes), and `--offer NAME,...` lets the model open them. With `external-llm` or `web`, yoke asks in the terminal before anything is sent: `w` or `r`, and `Enter`. Without a terminal, it refuses. `--prompt FILE` replaces the system prompt by the text of a file.
 
 ## Settings
 

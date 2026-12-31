@@ -26,6 +26,19 @@ impl Toolbox {
         ALL.into_iter().find(|toolbox| toolbox.name() == name)
     }
 
+    /// What a name that is not there was probably meant to be.
+    pub fn meant(name: &str) -> Option<Self> {
+        if name == "project" {
+            return Some(Self::Workspace);
+        }
+        let near = |toolbox: &Self| {
+            let known = toolbox.name();
+            let slips = if known.len() > 5 { 2 } else { 1 };
+            known != name && distance(known, name) <= slips
+        };
+        ALL.into_iter().find(near)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Workspace => "workspace",
@@ -63,6 +76,21 @@ impl Toolbox {
             Self::ExternalLlm => external::tools(),
         }
     }
+}
+
+/// How many letters have to be added, left out or changed.
+fn distance(a: &str, b: &str) -> usize {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.bytes().enumerate() {
+        let mut before = i;
+        row[0] = i + 1;
+        for (j, y) in b.bytes().enumerate() {
+            let changed = before + usize::from(x != y);
+            before = row[j + 1];
+            row[j + 1] = changed.min(before + 1).min(row[j] + 1);
+        }
+    }
+    row[b.len()]
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

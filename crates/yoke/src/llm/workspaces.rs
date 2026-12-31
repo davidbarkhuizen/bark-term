@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use toml::{Table, Value};
 
 use crate::tools::servers::is_name;
-use crate::tools::{Boxes, State};
+use crate::tools::{Boxes, State, Toolbox};
 
 /// The most characters of instructions, general ones and those of a workspace
 /// together.
@@ -104,6 +104,11 @@ impl Toolboxes {
                 if !is_name(&name) {
                     return Err(format!("\"{name}\" cannot be the name of a toolbox"));
                 }
+                // Otherwise a slip in `workspace = "off"` would leave it open.
+                if let Some(meant) = Toolbox::meant(&name) {
+                    let meant = meant.name();
+                    return Err(format!("there is no toolbox \"{name}\": write {meant}"));
+                }
                 let state = state.as_str().and_then(State::parse);
                 let state = state.ok_or_else(|| format!("{name} must be off, offer or open"))?;
                 Ok((name, state))
@@ -164,7 +169,6 @@ impl Instructions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::Toolbox;
     use std::fs;
     use std::os::unix::fs::symlink;
 
@@ -246,6 +250,20 @@ mod tests {
             boxes("\"my box\" = \"open\""),
             "\"my box\" cannot be the name of a toolbox"
         );
+        for (wrong, right) in [
+            ("workspce", "workspace"),
+            ("worskpace", "workspace"),
+            ("workspace2", "workspace"),
+            // The name up to 0.1.
+            ("project", "workspace"),
+            ("tme", "time"),
+            ("times", "time"),
+            ("external_llm", "external-llm"),
+        ] {
+            let error = format!("there is no toolbox \"{wrong}\": write {right}");
+            let text = format!("{wrong} = \"off\"");
+            assert_eq!(Toolboxes::read(table(&text)).unwrap_err(), error);
+        }
         assert_eq!(boxes("time = true"), "time must be off, offer or open");
         assert_eq!(
             boxes("[[workspaces]]\ntime = \"open\""),

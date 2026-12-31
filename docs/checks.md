@@ -157,6 +157,23 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | TOOL-57, TOOL-58, TOOL-59 | `a_search_says_what_it_left_out`, `searches_what_git_would_track` | |
 | TOOL-60 | `all_of_a_very_long_line_can_be_read`, `long_results_are_cut_and_say_how_to_go_on`, `only_a_file_that_was_read_in_full_is_replaced` | |
 | TOOL-61 | `files_are_listed_read_and_searched`, `a_search_says_what_it_left_out`, and `unusual_files_are_recognised` | |
+| TOOL-62, TOOL-66, TOOL-68 | `what_is_in_a_file_goes_to_the_model_only_if_the_user_agrees`, `a_file_goes_to_the_server_by_the_rules_of_the_workspace` | [Tried](#tool-servers-on-31-december-2026) |
+| TOOL-63, TOOL-64, TOOL-65, TOOL-67 | Those of [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service/tree/main/tests), and `a_long_result_is_read_on_without_the_server` | [Tried](#tool-servers-on-31-december-2026) |
+| TOOL-70, TOOL-71 | `a_page_is_fetched_after_the_user_has_agreed`, `all_that_is_sent_is_shown_first`, `a_classifier_sees_what_goes_to_whom` | [Tried](#tool-servers-on-31-december-2026) |
+| TOOL-72 | Those of [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service/tree/main/tests) | |
+| TOOL-73 | `all_that_is_sent_is_shown_first` | |
+| TOOL-74, TOOL-75, TOOL-77 | `a_result_begins_with_what_yoke_says`, `a_long_result_is_read_on_without_the_server` | |
+| TOOL-76 | `errors_are_explained_to_the_model_and_the_user`, `a_dialog_keeps_the_tools_that_it_had` | |
+| TOOL-78 | `yolo_mode_does_not_turn_on_a_server` | |
+| SRV-1 | `a_box_of_a_server_is_like_one_of_yokes` | |
+| SRV-2 | `what_is_not_clear_is_not_offered`, `what_a_dialog_keeps_is_checked_again` | |
+| SRV-3 | `a_box_can_be_of_a_server`, `mistakes_are_explained`, `yolo_mode_does_not_turn_on_a_server` | |
+| SRV-4 | `two_servers_with_the_same_names_are_not_used`, `what_is_not_clear_is_not_offered` | |
+| SRV-5 | `a_file_goes_to_the_server_by_the_rules_of_the_workspace`, `a_long_result_is_read_on_without_the_server` | |
+| SRV-6 | `a_server_is_found_only_if_nobody_else_could_be_it`, `a_port_belongs_to_one_user`, and those of [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service/tree/main/tests) | |
+| SRV-7, SRV-8, SRV-11 | `errors_are_explained_to_the_model_and_the_user`, `stopping_ends_a_call_and_the_search_for_servers`, `stopping_closes_the_connection` | |
+| SRV-10 | `a_dialog_keeps_the_tools_that_it_had`, `a_box_without_a_server_is_left_out_until_there_is_one` | |
+| SRV-13 | `all_that_is_sent_is_shown_first`, `the_settings_for_models_are_read_and_mistakes_explained`, and those of [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service/tree/main/tests) | |
 | WORK-1 | `nothing_that_a_model_or_user_reads_says_project` | |
 | WORK-2 | `mistakes_are_explained` | |
 | WORK-3 | `files_that_are_no_dialog_are_refused` | |

@@ -360,10 +360,47 @@ Tools let the model read the workspace, and propose changes to it.
 | TOOL-59 | If a search finds nothing because a pattern with a `\|` was taken literally, the model is told how to search for alternatives |
 | TOOL-60 | A model can read all of a line, however long it is |
 | TOOL-61 | A list of files says how large each is, and which are binary. A PDF counts as binary, for the user too |
+| TOOL-62 | A model can read the text of a PDF in the workspace, page by page, if the box `pdf` is open. The box is off unless the user changes that |
+| TOOL-63 | A page without text of its own is read by OCR |
+| TOOL-64 | The result says for each page where its text came from, and that text from OCR may be wrong |
+| TOOL-65 | A result that is cut says how to get the rest. All text of a page can be reached |
+| TOOL-66 | yoke itself does not read the PDF. It sends the file only to the user's own web-tool-service, which reads it in a sandbox and keeps nothing |
+| TOOL-67 | If the service, a program or a language for OCR is missing, the model and the user are told, and what works without it goes on working |
+| TOOL-68 | `read_pdf` reaches only what `read_file` could reach, and writes nothing to the workspace |
+| TOOL-70 | A model can search the public web, and fetch a page by its address and get its text |
+| TOOL-71 | Each search and each address is shown whole, and sent only after the user has agreed. What is sent is exactly what was shown. This holds whatever the setting for tools is, unless [yolo mode](archive/spec-llm-approval.md#4-yolo-mode) is on |
+| TOOL-72 | Only public addresses are reached. The service sees to that, in yolo mode too |
+| TOOL-73 | yoke sends the service nothing but the search or the address, and the email address if the user has set one (SRV-13): no name, no path, nothing of the dialog |
+| TOOL-74 | What comes back is treated as text from a stranger |
+| TOOL-75 | If something was cut off, left out, or not searched, the result says so, and how to get the rest |
+| TOOL-76 | If the service does not run or fails, the model and the user are told why, and the dialog goes on |
+| TOOL-77 | Each page names the address that it came from, so that the model can cite it |
+| TOOL-78 | If the box `web` is off, it stays off in yolo mode |
 
-Some are only proposed, and are not built: TOOL-18 to TOOL-28 in [tools for assembler](spec-llm-assembler-tools.md), TOOL-62 to TOOL-68 in [reading PDF files](spec-llm-pdf.md), and TOOL-70 to TOOL-78 in [searching the web and fetching pages](spec-llm-fetch.md). The last two use [tool servers](spec-tool-servers.md), which have SRV-1 to SRV-13.
+### Tool servers
 
-The details and reasons are in the specifications of [tools](archive/spec-llm-tools.md), [toolboxes](archive/spec-llm-toolboxes.md), [the first boxes](archive/spec-llm-first-boxes.md), [changes](archive/spec-llm-edits.md) and [new files](archive/spec-llm-create-file.md).
+A tool server is a program of its own that has tools for a model, such as [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service) for the web and PDF files. yoke needs no code for a new one. [Their interface](spec-tool-servers.md) says how the two talk.
+
+| ID | Requirement |
+|---|---|
+| SRV-1 | A server describes its tools, and yoke offers them without code for that server |
+| SRV-2 | A server says of each tool what it does with the user's data. If something is missing or unknown there, yoke does not offer the tool |
+| SRV-3 | yoke uses a server's tools only if the user has turned on their box. A server cannot turn on anything itself |
+| SRV-4 | A server can neither replace nor imitate a tool or box that yoke has, or that another server has |
+| SRV-5 | yoke alone asks the user, reads the workspace, and cuts results. A server gets only the arguments of a call and the files named in it |
+| SRV-6 | Only a client with the secret can use a server, and no web page can. yoke sends the secret only to a program of the user's |
+| SRV-7 | Each error has a code, and a text that the model may see |
+| SRV-8 | A call that changes something, or sends something to a third party, is never carried out twice because an answer was lost |
+| SRV-10 | The tools of a dialog do not change while it is open, also if the server is replaced. A box whose server did not run is added once it does |
+| SRV-11 | A server that does not run, or fails, stops neither yoke nor the dialog |
+| SRV-12 | A server works in the same way on this machine and, by SSH, on another |
+| SRV-13 | The user can set an email address once, in yoke, for all servers. They pass it on only to a third party whose rules ask programs for one, and only encrypted |
+
+SRV-9, a state that a server keeps for a dialog, is not built. SRV-12 is by design, and was not tried with SSH.
+
+Some are only proposed, and are not built: TOOL-18 to TOOL-28 in [tools for assembler](spec-llm-assembler-tools.md).
+
+The details and reasons are in the specifications of [tools](archive/spec-llm-tools.md), [toolboxes](archive/spec-llm-toolboxes.md), [the first boxes](archive/spec-llm-first-boxes.md), [changes](archive/spec-llm-edits.md), [new files](archive/spec-llm-create-file.md), [the web](archive/spec-llm-fetch.md) and [PDF files](archive/spec-llm-pdf.md).
 
 ## Approval
 
