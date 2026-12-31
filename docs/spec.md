@@ -302,7 +302,7 @@ LLM-35 to LLM-40 are kept free for a proposal about the size of the context.
 
 | ID | Requirement |
 |---|---|
-| LLM-35 | `> ` stands before the user's text in a dialog, in the message box and in the messages |
+| LLM-35 | `> ` stands before the user's text in the message box of a dialog, and not in the messages |
 | LLM-36 | It is not part of the text: it is not selected, copied, exported, kept or sent, and the cursor cannot go there |
 | LLM-37 | The header says right after the server which share of the context the last request and its reply used, in per cent, also while the next reply arrives |
 | LLM-38 | Nothing is guessed. Without a count or a known size there is no percentage |

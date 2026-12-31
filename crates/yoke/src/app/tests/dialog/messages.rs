@@ -45,10 +45,10 @@ fn the_mouse_selects_in_the_messages() {
         format!("ask\n\nsmall\n{}", "word ".repeat(14)) + "word"
     );
     // Backwards, and with the menu.
-    run.mouse(LEFT, 5, 2);
-    run.mouse(DRAG, 3, 2);
-    run.mouse(UP, 3, 2);
-    run.mouse(RIGHT, 4, 2);
+    run.mouse(LEFT, 3, 2);
+    run.mouse(DRAG, 1, 2);
+    run.mouse(UP, 1, 2);
+    run.mouse(RIGHT, 2, 2);
     assert_eq!(run.menu(), ["Copy", "Copy All", "Export"]);
     run.pick("Copy");
     assert_eq!(run.copied(), "sk");
@@ -75,6 +75,47 @@ fn the_mouse_selects_in_the_messages() {
 }
 
 #[test]
+fn the_messages_have_no_mark() {
+    let (mut run, asked) = replied("fine");
+    run.typed(&("word ".repeat(20) + "end"));
+    run.press("alt+enter");
+    run.press("alt+enter");
+    run.typed("日本");
+    run.press("enter");
+    let asks = next(&asked);
+    let look = |run: &mut Run| {
+        run.shows("日");
+        let screen = run.screen_of(30);
+        let rows: Vec<_> = screen.iter().map(|row| without_bar(row)).collect();
+        let you = rows.iter().rposition(|row| *row == "You").unwrap();
+        // Every row begins in the first column, also one that is wrapped.
+        assert!(rows[you + 1].starts_with("word word"), "{screen:#?}");
+        assert!(rows[you + 2].starts_with("word word"), "{screen:#?}");
+        assert_eq!(rows[you + 3], "", "{screen:#?}");
+        assert!(rows[you + 4].starts_with('日'), "{screen:#?}");
+        // The only mark is in the box.
+        let marks = rows.iter().filter(|row| row.starts_with('>'));
+        assert_eq!(marks.collect::<Vec<_>>(), [&">"], "{screen:#?}");
+    };
+    look(&mut run);
+    asks.end();
+    run.header("7 tokens");
+    look(&mut run);
+
+    // One that is stopped comes back to the box, and has its mark only there.
+    run.typed("two");
+    run.press("enter");
+    let _asks = next(&asked);
+    run.press("esc");
+    run.shows("[stopped");
+    assert_eq!(run.text(), "two");
+    let screen = run.screen_of(30);
+    let rows: Vec<_> = screen.iter().map(|row| without_bar(row)).collect();
+    let count = |text| rows.iter().filter(|row| **row == text).count();
+    assert_eq!((count("two"), count("> two")), (1, 1), "{screen:#?}");
+}
+
+#[test]
 fn the_mark_is_never_copied() {
     let long = "word ".repeat(20);
     let (mut run, asked) = replied("fine");
@@ -92,8 +133,7 @@ fn the_mark_is_never_copied() {
     assert_eq!(body["messages"][2]["content"], question);
     asks.end();
     run.header("7 tokens");
-    // Laid out anew, below its mark.
-    run.shows("  more");
+    run.shows("more");
     run.press("f9");
     run.press("ctrl+a");
     run.press("ctrl+c");

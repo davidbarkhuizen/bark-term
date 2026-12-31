@@ -623,7 +623,7 @@ fn a_size_that_is_known_late_counts_from_then_on() {
 
 #[test]
 fn the_users_text_has_a_mark() {
-    let (mut run, asked) = dialog();
+    let (mut run, _asked) = dialog();
     let rows = |run: &mut Run| -> Vec<String> {
         let screen = run.screen();
         screen.iter().map(|row| without_bar(row).into()).collect()
@@ -638,18 +638,6 @@ fn the_users_text_has_a_mark() {
     let first = screen.iter().position(|row| row == "> one").unwrap();
     assert_eq!(screen[first + 1], "", "{screen:#?}");
     assert!(screen[first + 2].starts_with("  日"), "{screen:#?}");
-    run.press("enter");
-    next(&asked).end();
-    run.header("7 tokens");
-    // The export says that too.
-    run.shows("[the model gave no answer]");
-    // The first row of the messages is out of sight.
-    run.press("f9");
-    run.press("up");
-    run.shows("> one");
-    let screen = rows(&mut run);
-    assert_eq!(screen[2..4], ["> one", ""], "{screen:#?}");
-    assert!(screen[4].starts_with("  日"), "{screen:#?}");
 }
 
 #[test]
@@ -874,7 +862,7 @@ fn steps_are_shown_folded_and_sent_again() {
     let screen = run.screen_of(30);
     let rows = [
         "You",
-        "> one",
+        "one",
         "",
         "small",
         "▸ thinking: 6 characters",
