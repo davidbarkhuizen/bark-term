@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use yoke_core::Motion;
 use yoke_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use yoke_tui::{Field, printable};
-use yoke_workspace::tree::{Entry, Kind, real};
+use yoke_workspace::tree::{Entry, INTO_ITSELF, Kind, real};
 
 use super::{App, Focus, SAVING, WHEEL, shown, shown_folder};
 use crate::command::{Command, Movement};
@@ -654,7 +654,7 @@ impl App {
             return Err(format!("{} is already in {place}", name(from)));
         }
         if real_folder.starts_with(&real_from) {
-            return Err("a folder cannot be moved into itself".into());
+            return Err(INTO_ITSELF.into());
         }
         if self.saves_below(&real_from) {
             return Err(SAVING.into());

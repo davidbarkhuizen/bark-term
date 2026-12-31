@@ -78,12 +78,13 @@ pub fn real(path: &Path) -> PathBuf {
     }
 }
 
+/// Why a folder does not move below itself.
+pub const INTO_ITSELF: &str = "a folder cannot be moved into itself";
+
 /// Renames or moves. Never replaces anything.
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(|error| match error {
-        Errno::INVAL if real(to).starts_with(real(from)) => {
-            io::Error::other("a folder cannot be moved into itself")
-        }
+        Errno::INVAL if real(to).starts_with(real(from)) => io::Error::other(INTO_ITSELF),
         Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP => {
             io::Error::other("this disk cannot rename without the risk of replacing a file")
         }

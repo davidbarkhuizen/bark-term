@@ -443,11 +443,8 @@ pub fn kind_name(kind: Kind) -> &'static str {
 }
 
 pub fn kind(name: &str) -> Option<Kind> {
-    match name {
-        "ollama" => Some(Kind::Ollama),
-        "deepseek" => Some(Kind::DeepSeek),
-        _ => None,
-    }
+    let mut kinds = [Kind::Ollama, Kind::DeepSeek].into_iter();
+    kinds.find(|kind| kind_name(*kind) == name)
 }
 
 /// A number of steps, or a word for no limit.
