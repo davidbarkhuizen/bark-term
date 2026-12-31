@@ -1,6 +1,6 @@
 # Checks
 
-How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md), in [that of line ends and copying](archive/spec-clipboard.md), in [that of toolboxes](spec-llm-toolboxes.md), in [that of the first boxes](spec-llm-first-boxes.md) in [that of the system prompt](spec-llm-system-prompt.md), in [that of workspaces](spec-workspace.md) and in [that of approval](spec-llm-approval.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
+How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM dialogs](archive/spec-llm-dialog.md), in [that of their tools](archive/spec-llm-tools.md), in [that of line ends and copying](archive/spec-clipboard.md), in [that of toolboxes](spec-llm-toolboxes.md), in [that of the first boxes](spec-llm-first-boxes.md) in [that of the system prompt](spec-llm-system-prompt.md), in [that of workspaces](spec-workspace.md), in [that of approval](spec-llm-approval.md) and in [that of new files](spec-llm-create-file.md) is checked. `cargo test --workspace` runs the tests. "By hand" refers to the numbers under [Checks by hand](#checks-by-hand), or, for dialogs, to those for the tab under [Checks of language models](#checks-of-language-models).
 
 ## Requirements
 
@@ -130,6 +130,18 @@ How each requirement in the [v0.1 specification](spec-v0.1.md), in [that of LLM 
 | TOOL-42 | `a_question_is_sent_only_after_the_user_has_agreed`, `the_box_is_unknown_unless_the_user_allows_it` | |
 | TOOL-43 | `an_answer_is_text_from_a_stranger`, `a_web_link_asks_if_tools_were_used` | |
 | TOOL-44 | `what_goes_wrong_is_explained`, `several_questions_are_answered_one_by_one`, `there_is_one_question_at_a_time` | |
+| TOOL-45 | `a_new_file_is_worked_out_but_not_made`, `edits_are_only_offered_if_they_are_allowed`, `a_model_can_read_a_workspace` | Tab 17 |
+| TOOL-46 | `a_new_file_is_written_once_the_user_agrees`, `a_new_file_never_replaces_what_came_meanwhile` | Tab 17 |
+| TOOL-47 | `a_new_file_is_written_once_the_user_agrees`, `nothing_of_a_step_is_left_if_a_file_cannot_be_written`, `a_new_file_gets_its_folders` | Tab 17 |
+| TOOL-48 | `a_new_file_never_replaces_what_came_meanwhile`, `a_new_file_is_worked_out_but_not_made`, `a_new_file_and_changes_to_it_are_one_step` | |
+| TOOL-49 | `a_file_is_not_created_where_it_could_not_be_seen`, `a_path_is_judged_as_when_going_through_the_folder`, `a_new_file_has_a_place_before_its_folders_exist`, `in_yolo_mode_files_are_created_and_replaced_without_a_question` | |
+| TOOL-50 | `a_file_that_is_only_in_a_tab_is_seen_like_any_other`, `nothing_private_is_reached` | |
+| TOOL-51 | `saving_creates_the_folders_of_a_new_file_in_the_workspace`, `a_new_file_gets_its_folders` | |
+| TOOL-52 | `a_replacement_reaches_no_further_than_a_change`, `a_file_is_replaced_after_it_was_read` | Tab 17 |
+| TOOL-53 | `a_file_is_replaced_after_it_was_read`, `a_replacement_shows_every_line_that_goes_or_comes` | Tab 17 |
+| TOOL-54 | `only_a_file_that_was_read_in_full_is_replaced`, `a_file_is_replaced_after_it_was_read` | |
+| TOOL-55 | `a_file_is_replaced_after_it_was_read` | Tab 17 |
+| TOOL-56 | `a_change_is_made_in_a_tab_if_the_user_agrees`, `unsaved_text_of_the_user_is_not_saved_with_a_change`, `if_one_file_cannot_be_saved_nothing_of_the_step_is_made` | |
 | WORK-1 | `nothing_that_a_model_or_user_reads_says_project` | |
 | WORK-2 | `mistakes_are_explained` | |
 | WORK-3 | `files_that_are_no_dialog_are_refused` | |

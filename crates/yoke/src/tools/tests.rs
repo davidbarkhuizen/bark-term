@@ -820,3 +820,370 @@ fn nothing_that_a_model_or_user_reads_says_project() {
         assert!(!text.to_lowercase().contains("project"), "{text}");
     }
 }
+
+fn whole(path: &str, text: &str) -> String {
+    json!({ "path": path, "text": text }).to_string()
+}
+
+const EXISTS: &str = "exists already. Use edit_file or replace_file to change it";
+
+#[test]
+fn a_new_file_is_worked_out_but_not_made() {
+    let place = Place::new(&[("src/a.rs", b"a\n")]);
+    let outcome = place.call(
+        "create_file",
+        &whole("src/new/deep/b.rs", "one\r\n\ttwo \n"),
+    );
+    assert_eq!(outcome.result, "created src/new/deep/b.rs");
+    assert_eq!(outcome.label, "create_file src/new/deep/b.rs, 2 lines");
+    let change = outcome.change.unwrap();
+    assert_eq!(change.shown, ["+ one", "+ →two·"]);
+    assert_eq!(change.text.to_string(), "one\n\ttwo \n");
+    assert_eq!(change.folder.as_deref(), Some("src/new/"));
+    assert_eq!((change.kind, change.seen), (Kind::Create, Seen::New));
+    assert!(!place.path("src/new").exists());
+
+    let change = place.call("create_file", &whole("src/./empty", ""));
+    let change = change.change.unwrap();
+    assert_eq!(
+        (change.shown, change.folder),
+        (vec!["(empty)".into()], None)
+    );
+    assert_eq!(change.name, "src/empty");
+
+    let long = "é".repeat(16_000);
+    place.good("create_file", &whole("long", &long));
+    for (arguments, expected) in [
+        (
+            whole("long", &(long + "x")),
+            "text is longer than 16000 characters",
+        ),
+        (r#"{"path":"a"}"#.into(), "text is missing"),
+        (r#"{"text":"a"}"#.into(), "path is missing"),
+        (whole("src/a.rs", "x"), &format!("src/a.rs {EXISTS}")),
+    ] {
+        assert_eq!(
+            place.bad("create_file", &arguments),
+            format!("error: {expected}")
+        );
+    }
+}
+
+#[test]
+fn a_file_is_not_created_where_it_could_not_be_seen() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut place = Place::new(&[
+        (".gitignore", b"*.env\ntarget/\n"),
+        ("there.env", b"secret"),
+        ("target/out", b"secret"),
+        ("private/key", b"secret"),
+        ("folder/a", b"a"),
+        ("unsaved", b"a"),
+        ("fixed/a", b"a"),
+        ("../outside/a", b"a"),
+    ]);
+    symlink("../outside", place.path("out")).unwrap();
+    symlink("nowhere", place.path("dangling")).unwrap();
+    fs::set_permissions(place.path("fixed"), fs::Permissions::from_mode(0o555)).unwrap();
+    place.open = vec![("tab.env", "secret")];
+    let long = "x".repeat(300);
+    let mut wrong = vec![
+        // Nothing tells the model whether there is a file.
+        "there.env",
+        "new.env",
+        "sub/new.env",
+        "target/out",
+        "target/new",
+        "tab.env",
+        ".git/config",
+        ".git/new",
+        "sub/.git/config",
+        "private/key",
+        "private/new",
+        "sub/.gitignore",
+        "../new",
+        "../outside/a",
+        "/etc/new",
+        "out/new",
+        "new/../b",
+        "dangling",
+        "dangling/a",
+        "folder",
+        "folder/",
+        "new/",
+        "folder/a/b",
+        "a\nb",
+        &long,
+    ];
+    // Everything is writable for root.
+    if !rustix::process::geteuid().is_root() {
+        wrong.extend(["fixed/new", "fixed/new/deep"]);
+    }
+    for path in wrong {
+        let outcome = place.call("create_file", &whole(path, "x"));
+        assert_eq!(outcome.result, format!("error: {path} cannot be created"));
+        assert!(outcome.why.is_some() && outcome.tells, "{path}");
+    }
+    let error = place.bad("create_file", &whole(".gitignore", "x"));
+    assert_eq!(error, format!("error: .gitignore {EXISTS}"));
+    // The rules that hold without a repository.
+    fs::remove_dir_all(place.path(".git")).unwrap();
+    place.good("create_file", &whole("new.env", "x"));
+    place.bad("create_file", &whole(".git/config", "x"));
+}
+
+#[test]
+fn a_file_that_is_only_in_a_tab_is_seen_like_any_other() {
+    let mut place = Place::new(&[("a.txt", b"one\n"), (".gitignore", b"hidden\n")]);
+    place.open = vec![
+        ("new/b.txt", "one two\n"),
+        ("hidden", "one\n"),
+        ("c", "one\n"),
+    ];
+    let listed = place.good("list_files", "{}");
+    assert_eq!(listed, ".gitignore\na.txt\nc\nnew/b.txt\n");
+    assert_eq!(
+        place.good("list_files", r#"{"folder":"new"}"#),
+        "new/b.txt\n"
+    );
+    assert_eq!(
+        place.good("read_file", r#"{"path":"new/b.txt"}"#),
+        "1: one two\n"
+    );
+    assert_eq!(
+        place.good("search_files", r#"{"pattern":"one"}"#),
+        "a.txt:1: one\nc:1: one\nnew/b.txt:1: one two\n"
+    );
+    let search = place.good("search_files", r#"{"pattern":"one","folder":"new"}"#);
+    assert_eq!(search, "new/b.txt:1: one two\n");
+    place.good("edit_file", &edit("new/b.txt", "two", "three"));
+    let error = place.bad("create_file", &whole("new/b.txt", "x"));
+    assert_eq!(error, format!("error: new/b.txt {EXISTS}"));
+    // The same as if it was not there.
+    for name in ["read_file", "edit_file"] {
+        let arguments = match name {
+            "read_file" => r#"{"path":"hidden"}"#.to_owned(),
+            _ => edit("hidden", "one", "x"),
+        };
+        let error = place.bad(name, &arguments);
+        assert_eq!(error, "error: there is no file hidden in the workspace");
+    }
+    // After closing it.
+    place.open.clear();
+    let error = place.bad("read_file", r#"{"path":"new/b.txt"}"#);
+    assert_eq!(error, "error: there is no file new/b.txt in the workspace");
+}
+
+#[test]
+fn a_new_file_and_changes_to_it_are_one_step() {
+    let place = Place::new(&[("a", b"one\n")]);
+    let create = whole("b", "one\n");
+    let change = edit("b", "one", "one\ntwo");
+    let step = place.step(&[
+        ("create_file", &create),
+        ("read_file", r#"{"path":"b"}"#),
+        ("edit_file", &change),
+        ("replace_file", &whole("./b", "three\n")),
+    ]);
+    // Only the changes build on each other.
+    assert_eq!(step[1].result, "error: there is no file b in the workspace");
+    assert_eq!(step[3].result, "error: read all of ./b first");
+    assert!([0, 2].iter().all(|i| step[*i].change.is_none()));
+
+    let step = place.step(&[("create_file", &create), ("edit_file", &change)]);
+    let last = step[1].change.as_ref().unwrap();
+    assert_eq!(
+        (last.seen, last.text.to_string()),
+        (Seen::New, "one\ntwo\n".into())
+    );
+
+    // The model knows what it has just written.
+    let whole = whole("b", "three\n");
+    let step = place.step(&[("create_file", &create), ("replace_file", &whole)]);
+    let last = step[1].change.as_ref().unwrap();
+    assert_eq!(
+        (last.seen, last.text.to_string()),
+        (Seen::New, "three\n".into())
+    );
+
+    let step = place.step(&[("create_file", &create), ("create_file", &create)]);
+    assert!(step[0].result.ends_with(NOT_MADE));
+    assert_eq!(step[1].result, format!("error: b {EXISTS}"));
+    let step = place.step(&[
+        ("create_file", &create),
+        ("edit_file", &edit("a", "x", "y")),
+    ]);
+    assert!(step[0].result.ends_with(NOT_MADE) && step[0].change.is_none());
+}
+
+impl Place {
+    /// Replaces a file after these calls, whose results the model got.
+    fn replace_after(&self, before: &[(&str, &str)], path: &str, text: &str) -> Outcome {
+        let mut messages = vec![Message::User("go".into())];
+        for (name, arguments) in before {
+            let call = call(name, arguments);
+            let outcome = self.call(name, arguments);
+            messages.push(Message::Model {
+                text: String::new(),
+                thinking: String::new(),
+                calls: vec![call.clone()],
+            });
+            messages.push(outcome.message(&call));
+        }
+        let workspace = Workspace::new(&self.path(""), &[], HashMap::new()).unwrap();
+        let workspace = workspace.with_known(Known::of(&messages));
+        let calls = [call("replace_file", &whole(path, text))];
+        let mut outcomes = workspace
+            .with_edits(Vec::new())
+            .run(&calls, &AtomicBool::new(false));
+        outcomes.remove(0)
+    }
+}
+
+#[test]
+fn only_a_file_that_was_read_in_full_is_replaced() {
+    let text: String = (1..=2000).map(|i| format!("this is line {i}\n")).collect();
+    let place = Place::new(&[
+        ("a.txt", b"one\r\ntwo \r\nthree"),
+        ("empty", b""),
+        ("long", text.as_bytes()),
+        ("wide", "x".repeat(20_000).as_bytes()),
+    ]);
+    let read = |path: &str, first: usize, count: usize| {
+        json!({ "path": path, "first_line": first, "line_count": count }).to_string()
+    };
+    let all = ("read_file", r#"{"path":"a.txt"}"#);
+    let refused = |outcome: Outcome| {
+        assert!(
+            outcome.result.starts_with("error: read all of "),
+            "{outcome:?}"
+        );
+        assert!(outcome.tells && outcome.change.is_none());
+    };
+    refused(place.replace_after(&[], "a.txt", "x"));
+    refused(place.replace_after(&[("read_file", &read("a.txt", 1, 2))], "a.txt", "x"));
+    refused(place.replace_after(&[("search_files", r#"{"pattern":"o"}"#)], "a.txt", "x"));
+    refused(place.replace_after(&[("read_file", r#"{"path":"wide"}"#)], "wide", "x"));
+
+    let outcome = place.replace_after(&[all], "./a.txt", "one\n2\nthree\n");
+    assert_eq!(outcome.result, "replaced the text of a.txt, and saved it");
+    assert_eq!(outcome.label, "replace_file ./a.txt, 3 lines");
+    let change = outcome.change.unwrap();
+    assert_eq!(change.text.to_string(), "one\r\n2\r\nthree\r\n");
+    let shown = [
+        "  one",
+        "- two·",
+        "+ 2",
+        "  three",
+        "[the last line has a line end now]",
+    ];
+    assert_eq!(
+        (change.line, change.shown),
+        (2, shown.map(str::to_owned).to_vec())
+    );
+    place.replace_after(&[all], "a.txt", "").change.unwrap();
+    let same = place.replace_after(&[all], "a.txt", "one\r\ntwo \nthree");
+    assert_eq!(same.result, "error: a.txt has this text already");
+    let empty = place.replace_after(&[("read_file", r#"{"path":"empty"}"#)], "empty", "x");
+    empty.change.unwrap();
+
+    // In several calls, in any order.
+    let parts = [read("long", 700, 2000), read("long", 1, 700)];
+    let parts = parts.each_ref().map(|part| ("read_file", &**part));
+    refused(place.replace_after(&parts, "long", "x"));
+    let rest = read("long", 1350, 651);
+    let rest = [parts[0], parts[1], ("read_file", &rest)];
+    place.replace_after(&rest, "long", "x").change.unwrap();
+
+    // It is not what the model read.
+    let known = |changed: &str| {
+        let call = call(all.0, all.1);
+        let outcome = place.call(all.0, all.1);
+        let calls = vec![call.clone()];
+        let (text, thinking) = (String::new(), String::new());
+        let model = Message::Model {
+            text,
+            thinking,
+            calls,
+        };
+        let known = Known::of(&[model, outcome.message(&call)]);
+        let root = place.path("").canonicalize().unwrap();
+        known.has(&root, &root.join("a.txt"), &Rope::from_str(changed))
+    };
+    assert!(known("one\ntwo \nthree\n"));
+    for changed in [
+        "one\ntwo \n",
+        "one\ntwo \nthree\nfour",
+        "one\ntwo\nthree",
+        "",
+    ] {
+        assert!(!known(changed), "{changed:?}");
+    }
+
+    // What it wrote itself counts, but not what came of a change.
+    let written = json!({ "path": "b", "text": "one\n" }).to_string();
+    fs::write(place.path("c"), "one\n").unwrap();
+    let place_with = |name: &str, result: &str| {
+        let call = call(name, &written.replace("\"b\"", "\"c\""));
+        let calls = vec![call.clone()];
+        let (text, thinking) = (String::new(), String::new());
+        let result = Outcome::again(&call, result.into(), false, None);
+        let model = Message::Model {
+            text,
+            thinking,
+            calls,
+        };
+        let known = Known::of(&[model, result.message(&call)]);
+        let root = place.path("").canonicalize().unwrap();
+        known.has(&root, &root.join("c"), &Rope::from_str("one\n"))
+    };
+    assert!(place_with("create_file", "created c") && place_with("replace_file", "replaced c"));
+    assert!(!place_with("create_file", "error: the user refused"));
+}
+
+#[test]
+fn a_replacement_reaches_no_further_than_a_change() {
+    let place = Place::new(&[
+        (".gitignore", b"hidden\n"),
+        ("hidden", b"secret\n"),
+        ("bytes", b"a\xff\n"),
+        ("private/key", b"secret\n"),
+    ]);
+    for path in ["hidden", "private/key", ".git/config", "../a", "nowhere"] {
+        let error = place.bad("replace_file", &whole(path, "x"));
+        assert_eq!(
+            error,
+            format!("error: there is no file {path} in the workspace")
+        );
+    }
+    for path in [".gitignore", "bytes"] {
+        let error = place.bad("replace_file", &whole(path, "x"));
+        assert_eq!(error, format!("error: {path} cannot be changed"));
+    }
+}
+
+#[test]
+fn a_replacement_shows_every_line_that_goes_or_comes() {
+    let old: Vec<String> = (1..=30).map(|i| format!("line {i}")).collect();
+    let mut new = old.clone();
+    new[2] = "new\t".into();
+    new.remove(19);
+    new.push("end ".into());
+    let (old, new) = (old.join("\n") + "\n", new.join("\n") + "\n");
+    let seen = Seen::Open { id: 1, version: 1 };
+    let change = |old: &str, new: &str| {
+        let rope = Rope::from_str(old);
+        edit::replace_all((&rope, seen), ("/a".into(), "a"), new).unwrap()
+    };
+    let shown = change(&old, &new).shown.join("|");
+    let expected = "  line 1|  line 2|- line 3|+ new→|  line 4|  line 5|[line 18]|  line 18|  line 19\
+                    |- line 20|  line 21|  line 22|[line 29]|  line 29|  line 30|+ end·";
+    assert_eq!(shown, expected);
+    // Too much to compare is shown as replaced.
+    let many = |word: &str| {
+        (0..3_000)
+            .map(|i| format!("{word}{i}\n"))
+            .collect::<String>()
+    };
+    assert_eq!(change(&many("a"), &many("b")).shown.len(), 6_000);
+}

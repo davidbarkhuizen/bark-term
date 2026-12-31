@@ -417,16 +417,19 @@ impl App {
             // Nothing about the new text.
             let mut taken = Vec::new();
             for ((call, _), outcome) in self.edits(id).zip(&outcomes) {
-                taken.push(is_creating(call) && outcome.failed && outcome.result != not_made());
+                let own = is_creating(call) && outcome.failed && outcome.result != not_made();
+                // One that could not be created anywhere has a reason of its own.
+                let there = own && outcome.why.is_none();
+                taken.push(own.then(|| (!there).then(|| outcome.clone())));
             }
-            let any = taken.contains(&true);
+            let any = taken.iter().any(Option::is_some);
             for ((call, outcome), taken) in self.edits(id).zip(taken) {
-                let why = match (taken, any) {
-                    (true, _) => THERE_IS_ONE,
-                    (false, true) => tools::NOT_MADE,
-                    (false, false) => MEANWHILE,
+                *outcome = match taken {
+                    Some(Some(failed)) => failed,
+                    Some(None) => Outcome::refused(call, THERE_IS_ONE),
+                    None if any => Outcome::refused(call, tools::NOT_MADE),
+                    None => Outcome::refused(call, MEANWHILE),
                 };
-                *outcome = Outcome::refused(call, why);
             }
             self.send_step(id);
             return;

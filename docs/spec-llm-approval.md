@@ -1,6 +1,6 @@
 # Who approves what a model does
 
-Decided by the owner on 30 December 2026, for v0.2. Built, except for the classifier and what is said here about creating and replacing files. "Today" means the code at `0caf12b`.
+Decided by the owner on 30 December 2026, for v0.2. Built, except for the classifier. "Today" means the code at `0caf12b`.
 
 ## 1. Summary
 
@@ -37,7 +37,7 @@ APPR-3 changes TOOL-3, TOOL-12, TOOL-41, TOOL-46 and TOOL-53, which say that the
 | Send what a tool found to the model's server | `tools`: `ask` asks, `on` allows |
 | Send a question to a third party | Always asks |
 | Change files | Always asks, if `edits` allows changes at all |
-| Create and replace files, [when that is built](spec-llm-create-file.md) | As for changing |
+| [Create and replace files](spec-llm-create-file.md) | As for changing |
 | Run programs, [if that is built](spec-llm-assembler-tools.md) | Not part of this. Whether yolo mode covers it is decided then, and until then it does not |
 
 What has nothing of the user's in it, such as the time, is not decided, as today.
