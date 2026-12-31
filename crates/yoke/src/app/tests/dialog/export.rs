@@ -3,6 +3,15 @@
 use super::*;
 use crate::export::{Export, Version, zone};
 
+impl App {
+    /// Waits until the thread for files has done everything.
+    fn finish_disk(&self) {
+        let (done, finished) = channel();
+        self.send(Job::Finish(done));
+        finished.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+}
+
 impl Run {
     /// Chooses a form that begins with this.
     fn export(&mut self, form: &str) {
@@ -20,7 +29,7 @@ impl Run {
     /// The path in the prompt.
     fn suggested(&self) -> String {
         match &self.app.prompt {
-            Some(Prompt::SaveAs(_, path)) => path.field.text(),
+            Some(Prompt::SaveAs(_, path) | Prompt::ExportTo(_, path)) => path.field.text(),
             _ => panic!("no prompt for a path"),
         }
     }
@@ -126,4 +135,93 @@ fn folding_changes_neither_a_copy_nor_an_export() {
     run.app.document().dialog.as_mut().unwrap().fold(0);
     assert_eq!(copy(&mut run), folded);
     assert!(run.exported(Version::Detail).markdown().contains("hm"));
+}
+
+#[test]
+fn html_is_saved_without_a_tab() {
+    let (mut run, asked) = dialog();
+    run.app.open(run.place.clone(), false);
+    run.until("workspace", |app| app.tree.is_some());
+    run.app.toggle_tree();
+    run.app.focus = Focus::Editor;
+    run.exchange(&asked, "Why, then?", "because");
+    let summary = run.exported(Version::Summary);
+    let name = summary.name("html");
+    run.export("html, s");
+    assert_eq!(run.suggested(), shown(&run.path(&name)));
+    run.press("esc");
+    run.app.finish_disk();
+    assert!(run.app.prompt.is_none() && !run.path(&name).exists());
+
+    run.export("html, s");
+    run.press("enter");
+    run.until("export", |app| app.notice.starts_with("exported to"));
+    assert!(run.app.notice.ends_with(&name));
+    assert_eq!(run.file(&name), summary.html());
+    assert_eq!(run.app.documents.len(), 1);
+
+    // What is there is only overwritten if the user wants that.
+    fs::write(run.path(&name), "mine").unwrap();
+    run.export("html, s");
+    run.press("enter");
+    run.until("question", asks);
+    assert!(run.question().contains("already exists"));
+    run.press("esc");
+    run.app.finish_disk();
+    assert_eq!(run.file(&name), "mine");
+    run.export("html, s");
+    run.press("enter");
+    run.until("question", asks);
+    run.app.notice.clear();
+    run.answer("o");
+    run.until("export", |app| app.notice.starts_with("exported to"));
+    assert_eq!(run.file(&name), summary.html());
+
+    // Nor is a file that is open, nor a folder without a name.
+    run.app.open(run.path(&name), false);
+    run.until("file", |app| app.documents.len() == 2);
+    run.app.show(0);
+    run.export("html, s");
+    run.press("enter");
+    run.until("refusal", |app| app.notice.contains("already open"));
+    run.export("html, d");
+    assert!(run.suggested().ends_with("-why-then-detail.html"));
+    for _ in 0..80 {
+        run.press("backspace");
+    }
+    run.typed("/");
+    run.press("enter");
+    assert!(run.app.notice.contains("needs a name"));
+}
+
+#[test]
+fn quitting_waits_for_an_export() {
+    let (mut run, asked) = dialog();
+    run.exchange(&asked, "ask", "so");
+    let export = run.exported(Version::Detail);
+    let name = export.name("html");
+    fs::write(run.path(&name), "mine").unwrap();
+    let export_and_quit = |run: &mut Run| {
+        run.export("html, d");
+        let path = run.path(&name).to_str().unwrap().to_owned();
+        let Some(Prompt::ExportTo(_, field)) = &mut run.app.prompt else {
+            panic!();
+        };
+        field.field.set(&path);
+        run.press("enter");
+        run.press("ctrl+q");
+        assert!(!run.app.quit);
+    };
+    export_and_quit(&mut run);
+    run.until("question", asks);
+    run.answer("o");
+    run.until("end", |app| app.quit);
+    assert_eq!(run.file(&name), export.html());
+    // If it fails, the user can see that.
+    run.app.quit = false;
+    fs::remove_file(run.path(&name)).unwrap();
+    fs::create_dir(run.path(&name)).unwrap();
+    export_and_quit(&mut run);
+    run.until("failure", |app| app.notice.starts_with("NOT saved"));
+    assert!(!run.app.quit && run.app.flow.is_none());
 }

@@ -1,6 +1,8 @@
 //! A dialog as one document, to read or to pass on. All that a model or a file
 //! brought in is from outside: here it is made safe for each format.
 
+mod html;
+
 use std::fmt::Write;
 
 use jiff::Timestamp;
@@ -23,6 +25,12 @@ pub enum Version {
     Summary,
     /// With all that the models were sent and thought.
     Detail,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Markdown,
+    Html,
 }
 
 /// What a dialog is made of, in order. Both formats are written from this, so

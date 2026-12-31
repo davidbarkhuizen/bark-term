@@ -41,6 +41,7 @@ pub enum Job {
         contents: u64,
     },
     Save(Save),
+    Export(Export),
     SaveAll(SaveAll),
     Check {
         id: Id,
@@ -123,6 +124,18 @@ pub struct Save {
     pub workspace: Option<PathBuf>,
 }
 
+/// A text without a tab.
+pub struct Export {
+    /// As it was typed.
+    pub path: PathBuf,
+    pub text: Rope,
+    pub expected: Fingerprint,
+    /// Files that are open, which it may not replace.
+    pub open: Vec<PathBuf>,
+    /// A new file in this folder gets the folders that it needs.
+    pub workspace: Option<PathBuf>,
+}
+
 /// A change to an open file that a model has made.
 pub struct Made {
     pub id: Id,
@@ -189,6 +202,11 @@ pub enum Done {
         path: PathBuf,
         result: Result<Fingerprint, SaveError>,
         save_as: bool,
+    },
+    Exported {
+        path: PathBuf,
+        text: Rope,
+        result: Result<(), SaveError>,
     },
     Checked {
         id: Id,
@@ -307,6 +325,7 @@ fn work(job: Job, store: Option<&Store>) -> Option<Done> {
             path,
         },
         Job::Save(save) => run_save(save, store),
+        Job::Export(export) => run_export(export, store),
         Job::SaveAll(all) => save_all(all, store),
         Job::Check { id, path, known } => Done::Checked {
             id,
@@ -550,6 +569,24 @@ fn run_save(mut save: Save, store: Option<&Store>) -> Done {
         path: save.path,
         result,
         save_as,
+    }
+}
+
+fn run_export(mut export: Export, store: Option<&Store>) -> Done {
+    let result = (|| {
+        export.path = yoke_workspace::resolve(&export.path)?;
+        if export.open.contains(&export.path) {
+            return Err(io::Error::other("already open in another tab").into());
+        }
+        let folder = export.workspace.as_deref();
+        let (path, text) = (&export.path, &export.text);
+        save_with_folders(folder, path, text, false, &export.expected, store)?;
+        Ok(())
+    })();
+    Done::Exported {
+        path: export.path,
+        text: export.text,
+        result,
     }
 }
 

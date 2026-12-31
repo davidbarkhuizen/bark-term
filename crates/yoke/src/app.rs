@@ -172,6 +172,8 @@ pub struct App {
     settings_due: Option<Instant>,
     /// Changes on their way to the settings file.
     settings_changing: usize,
+    /// Exports on their way to their files.
+    exporting: usize,
     theme: Theme,
     /// The file of the theme that the settings name, even if it is not valid.
     theme_file: Option<PathBuf>,
@@ -308,6 +310,7 @@ impl App {
             theme_asked: None,
             theme_due: None,
             settings_changing: 0,
+            exporting: 0,
             keys,
             files: setup.files,
             clipboard,
@@ -778,6 +781,7 @@ impl App {
                 result,
                 save_as,
             } => self.saved(id, contents, path, result, save_as),
+            Done::Exported { path, text, result } => self.exported(&path, text, result),
             Done::SavedAll {
                 dialog,
                 number,
@@ -791,8 +795,12 @@ impl App {
                 found,
             } => self.checked(id, &path, known, found),
             Done::Completed { typed, names } => {
-                if let Some(Prompt::Open(path) | Prompt::SaveAs(_, path) | Prompt::Move(_, path)) =
-                    &mut self.prompt
+                if let Some(
+                    Prompt::Open(path)
+                    | Prompt::SaveAs(_, path)
+                    | Prompt::ExportTo(_, path)
+                    | Prompt::Move(_, path),
+                ) = &mut self.prompt
                 {
                     if names.is_empty() {
                         self.notice = "nothing to complete".into();
@@ -1371,7 +1379,8 @@ impl App {
             // Ending now could cut a write short.
             return;
         }
-        if self.flow.as_ref().is_some_and(|f| f.then == Then::Quit) && self.is_replacing() {
+        let quits = self.flow.as_ref().is_some_and(|f| f.then == Then::Quit);
+        if quits && (self.is_replacing() || self.exporting > 0) {
             return;
         }
         let Some(flow) = self.flow.take() else { return };
@@ -2163,7 +2172,10 @@ impl App {
                 menu.step(code == KeyCode::Down);
                 return;
             }
-            (KeyCode::Tab, Prompt::Open(path) | Prompt::SaveAs(_, path)) => {
+            (
+                KeyCode::Tab,
+                Prompt::Open(path) | Prompt::SaveAs(_, path) | Prompt::ExportTo(_, path),
+            ) => {
                 let typed = path.field.text();
                 let path = expand(&typed);
                 self.send(Job::Complete {
@@ -2260,7 +2272,12 @@ impl App {
     fn field_changed(&mut self) {
         match &mut self.prompt {
             Some(Prompt::List(list)) => list.typed(),
-            Some(Prompt::Open(path) | Prompt::SaveAs(_, path) | Prompt::Move(_, path)) => {
+            Some(
+                Prompt::Open(path)
+                | Prompt::SaveAs(_, path)
+                | Prompt::ExportTo(_, path)
+                | Prompt::Move(_, path),
+            ) => {
                 path.names.clear();
             }
             Some(Prompt::Find(bar)) => {
@@ -2303,6 +2320,14 @@ impl App {
                         self.notice = "not saved: the file needs a name".into();
                         self.flow = None;
                     }
+                }
+            }
+            Some(Prompt::ExportTo(text, path)) => {
+                let path = path.field.text();
+                if path.is_empty() || path.ends_with('/') {
+                    self.notice = "not saved: the file needs a name".into();
+                } else {
+                    self.save_export(expand(&path), Fingerprint::Absent, text);
                 }
             }
             Some(Prompt::Line(field)) => match parse_line(&field.text()) {
@@ -2384,7 +2409,8 @@ impl App {
                 self.answer_about_question(id, &question, agreed);
             }
             Action::Browse(address) => self.browse(address),
-            Action::Export(version) => self.export(version),
+            Action::Export(format, version) => self.export(format, version),
+            Action::OverwriteExport(path, found, text) => self.save_export(path, found, text),
             Action::ClearDialogs => {
                 self.keep_dialogs(dialogs::Job::Clear);
             }
@@ -2410,7 +2436,10 @@ impl App {
 
 fn field(prompt: &mut Prompt) -> Option<&mut Field> {
     Some(match prompt {
-        Prompt::Open(path) | Prompt::SaveAs(_, path) | Prompt::Move(_, path) => &mut path.field,
+        Prompt::Open(path)
+        | Prompt::SaveAs(_, path)
+        | Prompt::ExportTo(_, path)
+        | Prompt::Move(_, path) => &mut path.field,
         Prompt::Line(field) | Prompt::Name(_, field) => field,
         Prompt::Find(FindBar {
             replacement: Some(field),

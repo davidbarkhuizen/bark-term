@@ -2,6 +2,7 @@
 //! cannot show.
 
 mod apart;
+mod html;
 
 use std::iter::Peekable;
 use std::ops::Range;
@@ -25,6 +26,7 @@ const DIAGRAMS: [&str; 7] = [
 ];
 
 pub use apart::{apart, quoted};
+pub use html::{escaped, html};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Page {

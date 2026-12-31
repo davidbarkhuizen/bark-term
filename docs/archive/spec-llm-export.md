@@ -1,6 +1,6 @@
 # Exporting LLM dialogs
 
-Proposed on 31 December 2026, and revised on the same day after [the owner's decisions](#11-decisions). Not built. "Today" means the code at `0531788`.
+Proposed on 31 December 2026, and revised on the same day after [the owner's decisions](#11-decisions). Built on the same day: what came out differently is in [section 12](#12-as-built). "Today" means the code at `0531788`.
 
 **[V]** was read in the code of yoke. **[T]** was tried on 31 December 2026, with yoke's own Markdown parser or by counting in the owner's 18 kept dialogs. Everything else is a proposal.
 
@@ -353,3 +353,18 @@ By the owner, on 31 December 2026:
 | 7 | When is it built? | In a session of its own, after this specification |
 
 Not proposed: PDF, colours for code in the HTML, opening the HTML in a browser, exporting several dialogs at once or straight from the list, exporting a selection (Copy does that), a setting for the folder, and importing.
+
+## 12. As built
+
+| Section | Difference | Why |
+|---|---|---|
+| 4 | The Markdown in the tab counts as unsaved text, and has a recovery copy. A text that yoke opens in a tab of its own did not until now | Otherwise, closing the tab would not ask |
+| 5 | Three dashes that text follows directly become four | Some programs, and yoke's preview, take everything from there to the next three dashes for metadata, and leave it out |
+| 6 | The parser runs with formulas, and writes their source | Without them, `$a_1*b*c$` would lose its marks |
+| 6 | `\(` and `\[` keep their backslash | Models write formulas that way, and Markdown would drop it |
+| 6 | The definition of a footnote, or of a link that nothing uses, is shown as text | Markdown leaves it out |
+| 6 | The whole line after the marks of a code block stands above it, not only the language | Nothing is lost |
+| 7 | An address in the reason for a failure is replaced by `(address left out)` | It can be that of the user's own server (LLM-29) |
+| 4 | Quitting waits for the HTML to be saved | A question before overwriting, or a failure, would not be seen |
+
+By hand, with a made-up dialog: the Markdown was rendered by GitHub, and the HTML by WebKit: narrow and wide, light and dark, folded and open. WebKit loaded nothing but the file, and ran no script. **Not looked at in Firefox or Chromium:** Firefox is not installed on the computer that was used, and Chromium did not start there.
