@@ -67,7 +67,7 @@ const WRITTEN: usize = 64_000;
 /// The most lines that a search returns. The model is told this.
 const LINES: usize = 100;
 
-/// The most files that a search names in one note.
+/// The most files or lines that a search names in one note.
 const NAMED: usize = 10;
 
 /// Also in the files of dialogs, where it tells how a question ended: see
@@ -838,12 +838,8 @@ impl Workspace {
     /// Some of these files, for a note.
     fn some(&self, mut files: Vec<PathBuf>) -> String {
         files.sort();
-        let names: Vec<_> = files.iter().take(NAMED).map(|f| self.name(f)).collect();
-        let more = match files.len() - names.len() {
-            0 => String::new(),
-            more => format!(" and {more} more"),
-        };
-        names.join(", ") + &more
+        let names: Vec<_> = files.iter().map(|f| self.name(f)).collect();
+        named(&names)
     }
 
     fn list(&self, arguments: &Arguments, cancel: &AtomicBool) -> Found {
@@ -1353,16 +1349,21 @@ impl Workspace {
         }
         // They come in any order.
         found.sort_by(|a, b| a.path.cmp(&b.path));
-        let mut all = Vec::new();
+        let (mut all, mut more) = (Vec::new(), Vec::new());
         for file in found {
             let name = self.name(&file.path);
-            let mut matches = file.matches;
-            matches.dedup_by_key(|m| m.line);
-            all.extend(
-                matches
-                    .into_iter()
-                    .map(|m| format!("{name}:{}: {}", m.line + 1, m.excerpt)),
-            );
+            let matches = file.matches;
+            for of_line in matches.chunk_by(|a, b| a.line == b.line) {
+                let first = &of_line[0];
+                let place = format!("{name}:{}", first.line + 1);
+                all.push(format!("{place}: {}", first.excerpt));
+                // Where the excerpt ends in the line.
+                let end = first.range.start.saturating_sub(first.shown.start) + first.excerpt.len();
+                let hidden = of_line.iter().filter(|m| m.range.end > end).count();
+                // The first one can be longer than its excerpt.
+                let hidden = hidden - usize::from(first.range.end > end);
+                more.push((hidden > 0).then(|| format!("{place} ({hidden} more)")));
+            }
         }
         let total = all.len();
         let (mut result, shown) = lines(all.into_iter().take(LINES));
@@ -1375,6 +1376,15 @@ impl Workspace {
         } else if shown < total {
             result += &format!(
                 "[the first {shown} of {total} lines. Use a longer pattern, or a folder]\n"
+            );
+        }
+        more.truncate(shown);
+        let more: Vec<_> = more.into_iter().flatten().collect();
+        if !more.is_empty() {
+            result += &format!(
+                "[only the first match in a long line is shown: {}. Call {READ} with first_line \
+                 and first_character to see more of it]\n",
+                named(&more)
             );
         }
         if cut {
@@ -1580,6 +1590,15 @@ fn numbered(text: &Rope, first: usize, count: usize, from: usize) -> Result<Stri
         result += &format!("[lines {first}-{last} of {total}]\n");
     }
     Ok(result)
+}
+
+/// The first of these, for a note, and how many others there are.
+fn named(all: &[String]) -> String {
+    let names = all[..all.len().min(NAMED)].join(", ");
+    match all.len().saturating_sub(NAMED) {
+        0 => names,
+        more => format!("{names} and {more} more"),
+    }
 }
 
 fn not_too_long(name: &str, text: &str) -> Result<(), String> {
