@@ -41,8 +41,9 @@ use crate::disk::{self, Done, Id, Job, Keep, Opened, Save, Watched};
 use crate::document::Document;
 use crate::draw::{Places, Scene, draw};
 use crate::prompt::{Action, FindBar, Item, List, PathField, Prompt, parse_line};
+use crate::tools::Limit;
 use crate::words::count;
-use crate::{llm, themes};
+use crate::{llm, themes, tries};
 pub use dialog::Dialog;
 pub use edges::{Edges, Side, tree_moves};
 use find::{Edits, Find, Key as FindKey};
@@ -211,12 +212,14 @@ pub struct App {
     /// What the settings said about that when they were last read.
     approval_set: Approval,
     /// How many steps a question may have, in every dialog. None for no limit.
-    max_steps: Option<usize>,
+    limit: Limit,
     /// What yolo mode took the place of.
     before_yolo: Approval,
     judge: Judge,
     /// How long that may take.
     patience: Duration,
+    /// The first pause before a server is asked again.
+    pause: Duration,
     places: Places,
     pub focus: Focus,
     find: Find,
@@ -332,10 +335,11 @@ impl App {
             copies: Vec::new(),
             approval: Approval::Settings,
             approval_set: Approval::Settings,
-            max_steps: Some(crate::tools::STEPS),
+            limit: Limit::default(),
             before_yolo: Approval::Settings,
             judge: approval::judge(),
             patience: approval::PATIENCE,
+            pause: tries::PAUSE,
             places: Places::default(),
             focus: Focus::Editor,
             find: Find::default(),

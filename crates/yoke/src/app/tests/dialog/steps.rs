@@ -292,7 +292,11 @@ fn set(run: &mut Run, from: &str, to: &str) {
 #[test]
 fn the_user_sets_how_many_steps_there_are() {
     let (mut run, asked) = workspace("tools = 'on'");
-    set(&mut run, "server =", "max-steps = 2\nserver =");
+    set(
+        &mut run,
+        "server =",
+        "max-steps = 2\nwarn-steps = 'off'\nserver =",
+    );
     run.header("small");
     run.send("one");
     // Several calls are one step, and all of them are run.
@@ -588,7 +592,7 @@ fn a_model_opens_a_toolbox_without_a_workspace() {
 
     // It stays open, also after a question that failed.
     run.send("and now?");
-    drop(run.next(&asked));
+    run.next(&asked).fails();
     run.until("failed", |app| !front(app).is_replying());
     run.app.run_command(Command::SelectAll);
     run.send("again");
@@ -697,7 +701,7 @@ fn without_any_toolbox_there_are_no_tools() {
     run.send("why?");
     let first = run.next(&asked);
     assert!(names(&first).is_empty());
-    drop(first);
+    first.fails();
     run.until("failed", |app| !front(app).is_replying());
     run.app.use_tools(Tools::On);
     assert_eq!(

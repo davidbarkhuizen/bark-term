@@ -33,6 +33,11 @@ impl Asked {
         self.send(&format!("{{\"done\":true,{last}}}"));
     }
 
+    /// Ends in a way that waiting does not heal.
+    fn fails(mut self) {
+        self.send(r#"{"done":true,"done_reason":"content_filter"}"#);
+    }
+
     /// Waits until the editor closes the connection.
     fn closed(mut self) {
         let wait = Some(Duration::from_secs(10));
@@ -231,13 +236,13 @@ fn a_stopped_question_comes_back_and_is_not_sent_again() {
     assert_eq!(run.app.focus, Focus::Editor);
     run.typed("!");
     run.press("enter");
-    let mut second = next(&asked);
+    let second = next(&asked);
     assert!(second.body.contains("[{\"content\":\"one!\""));
     assert!(!second.body.contains("part"));
     // What is being written is not replaced.
     run.typed("other");
-    second.send(r#"{"error":"out of memory"}"#);
-    run.shows("out of memory: not part");
+    second.fails();
+    run.shows("content_filter: not part");
     assert_eq!(run.text(), "other");
     // Closing stops it too, and asks only about the new message.
     run.press("enter");
@@ -353,6 +358,7 @@ fn mistakes_in_the_settings_can_be_corrected() {
     assert_eq!(run.text(), "a");
     run.press("enter");
     run.shows("cannot reach Ollama at http://127.0.0.1:1");
+    run.press("esc");
     assert_eq!(run.text(), "a");
 }
 

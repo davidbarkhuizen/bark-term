@@ -407,7 +407,7 @@ impl App {
                 Some(workspace) => workspace.run(&calls, &AtomicBool::new(false)),
                 None => Vec::new(),
             };
-            let update = Update::Again(number, outcomes);
+            let update = Update::WorkedOut(number, outcomes);
             let _ = sender.send(AppMessage::Dialog(id, update));
         });
     }

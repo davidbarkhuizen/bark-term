@@ -14,11 +14,11 @@ fn edit(path: &str, old: &str, new: &str) -> String {
 }
 
 impl Run {
-    fn yolo(&mut self) {
+    pub(super) fn yolo(&mut self) {
         self.app.run_command(Command::ToggleYolo);
     }
 
-    fn on_disk(&self, name: &str) -> String {
+    pub(super) fn on_disk(&self, name: &str) -> String {
         fs::read_to_string(self.path(name)).unwrap()
     }
 

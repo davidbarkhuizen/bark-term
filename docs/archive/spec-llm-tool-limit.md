@@ -1,6 +1,6 @@
 # The limit on tool steps: configurable, or none
 
-Proposed on 31 December 2026, for v0.1. Not built. "Today" means the code at `3f190ea`.
+Built on 31 December 2026, as proposed: steps are counted, the default stays 20, and nothing guards against repetition. "Today" means the code at `3f190ea`, from before that.
 
 **[V]** was read in the code, or tried with a throwaway test. **[O]** was decided by the owner. **[A]** is assumed. Everything else is a proposal.
 
@@ -19,7 +19,7 @@ max-steps = 50            # or "unlimited". 20 if left out
 - **`"unlimited"` means that nothing counts.** What still ends a question is `Esc`, a nearly full context, or an error.
 - **Going on after the limit works already:** the user sends another message.
 
-**Not included:** a warning to the model before the limit, other ways to go on after it, and what happens when the connection to a server breaks. The owner has asked for these too, and they are in `spec-llm-recovery.md`, a proposal that is being written.
+**Not included:** a warning to the model before the limit, other ways to go on after it, and what happens when the connection to a server breaks. They are in [a specification of their own](spec-llm-recovery.md).
 
 ## 2. What there is today
 
@@ -166,7 +166,7 @@ It counts steps that are done. Calls that were refused at the limit are not one,
 
 **The context is the other limit that ends long runs.** It is not a hidden cap on the count: it depends on what the steps bring in. A run with full results of 16,000 characters ends after about 10 to 13 steps with 65,536 tokens, and after about 150 to 200 with a million [calculated]. There, `max-steps` changes nothing. With small results it is hundreds or thousands of steps.
 
-**If the size of the context is not known, this limit does not exist** (`fits`, `tools.rs:373`). That is so for Ollama when neither `num-ctx` is set nor the server gives a size, as on the server in [llm-optimizations.md](llm-optimizations.md). The run then goes on until Ollama refuses the request, and the question has failed. So the README tells users to set `num-ctx` with `"unlimited"`.
+**If the size of the context is not known, this limit does not exist** (`fits`, `tools.rs:373`). That is so for Ollama when neither `num-ctx` is set nor the server gives a size, as on the server in [llm-optimizations.md](../llm-optimizations.md). The run then goes on until Ollama refuses the request, and the question has failed. So the README tells users to set `num-ctx` with `"unlimited"`.
 
 ### Loops
 
@@ -194,7 +194,7 @@ Measured with a throwaway test, in a release build, with steps of one call and 1
 
 - **Memory and file:** no problem. The file only grows at its end. A request holds a few more copies of the text for a moment.
 - **Nothing assumes a small number of steps,** apart from the two comparisons with the constant in section 2. Exports, files and the rows have no highest number.
-- **Drawing becomes slow.** The rows are worked out on the thread of the interface, again for each change that is drawn, also while a reply arrives. The aim for a key press is 16 ms ([spec.md](spec.md)), and about 300 steps in a dialog use that up. This can happen today, with 15 questions of 20 steps.
+- **Drawing becomes slow.** The rows are worked out on the thread of the interface, again for each change that is drawn, also while a reply arrives. The aim for a key press is 16 ms ([spec.md](../spec.md)), and about 300 steps in a dialog use that up. This can happen today, with 15 questions of 20 steps.
 - **The cause is small.** About 80% of that time is `asked_outside` (`tools.rs:241`): for each call, it builds the descriptions of all tools anew to look up one name. And `parts` (`dialog.rs:322`) works out what is inside a row even if that is folded. Doing this only for open rows avoids it, and is part of this work. 1,000 steps should then take about 10 ms [calculated].
 
 ## 9. How it is built
@@ -223,7 +223,7 @@ If the user turns off tools just at the limit, the calls say `the user refused` 
 | `tools = "ask"` | As today. The limit does not count questions |
 | Changing server or model in the middle | Counts from the next question, as today. The limit stays |
 | Opening a dialog again | The present setting, for new questions |
-| [Assembler tools](spec-llm-assembler-tools.md) | It plans 100 steps while a debugger runs, and calls that number a setting. With `max-steps` it needs none of its own: the user sets one. Its sections 7, 10, 11, 13 and 15 are to be adjusted |
+| [Assembler tools](../spec-llm-assembler-tools.md) | It plans 100 steps while a debugger runs, and calls that number a setting. With `max-steps` it needs none of its own: the user sets one. Its sections 7, 10, 11, 13 and 15 are to be adjusted |
 | A bar for the context above the message box | Another proposal. It shows how full the context is, the header how many steps. If both are built, they do not overlap |
 
 ## 10. Risks

@@ -5,7 +5,7 @@ use crate::document::Document;
 
 const DONE: &str = "changed a.txt at line 1, and saved it";
 
-fn edit(path: &str, old: &str, new: &str) -> String {
+pub(super) fn edit(path: &str, old: &str, new: &str) -> String {
     json!({ "path": path, "old_text": old, "new_text": new }).to_string()
 }
 

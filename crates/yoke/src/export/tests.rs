@@ -56,6 +56,7 @@ fn step(thinking: &str, text: &str, calls: Vec<(Call, Outcome)>) -> Step {
             written: 10,
         },
         sent: true,
+        note: None,
     }
 }
 

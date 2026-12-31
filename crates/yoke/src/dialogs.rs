@@ -84,6 +84,8 @@ pub struct Step {
     pub usage: Usage,
     /// The model knows what came of the calls.
     pub sent: bool,
+    /// What yoke told the model below the results.
+    pub note: Option<String>,
 }
 
 fn call_to_json((call, outcome): &(Call, Outcome)) -> Value {
@@ -104,6 +106,13 @@ fn call_to_json((call, outcome): &(Call, Outcome)) -> Value {
 }
 
 impl Step {
+    /// The note below the result of the call with this place, if it is there.
+    pub fn note_at(&self, place: usize) -> Option<&str> {
+        let note = self.note.as_deref()?;
+        let outcomes = self.calls.iter().map(|(_, outcome)| outcome);
+        (notes::place(outcomes) == place).then_some(note)
+    }
+
     pub fn line(&self) -> String {
         let calls = self.calls.iter().map(call_to_json);
         let line = json!({
@@ -112,6 +121,7 @@ impl Step {
             "thinking": self.thinking,
             "text": self.text,
             "calls": calls.collect::<Vec<_>>(),
+            "note": self.note,
             "tokens_read": self.usage.read,
             "tokens_written": self.usage.written,
         });
@@ -173,6 +183,7 @@ impl Step {
                 written: line["tokens_written"].as_u64()?,
             },
             sent: true,
+            note: text(&line["note"]),
         })
     }
 }
@@ -866,6 +877,7 @@ mod tests {
                 written: 4,
             },
             sent: true,
+            note: Some("[yoke: soon]".into()),
         };
         let mut one = exchange("a", "b", End::Whole);
         one.tools = Tools::Ask;
@@ -914,6 +926,7 @@ mod tests {
                 written: 4,
             },
             sent: false,
+            note: None,
         };
         let mut asked = exchange("a", "b", End::Whole);
         asked.tools = Tools::Ask;
@@ -1044,6 +1057,7 @@ mod tests {
             calls: Vec::new(),
             usage: Usage::default(),
             sent: true,
+            note: Some("[yoke: soon]".into()),
         };
         let head = "{\"yoke_dialog\":3,\"workspace\":\"/p\"}\n".to_owned();
         let begun = head + &one.question_line() + &step.line() + &one.reply_line() + &step.line();

@@ -446,8 +446,22 @@ fn the_model_is_told_the_real_limits() {
     };
     assert!(told("read_file").contains(&format!("most {LONGEST} characters")));
     assert!(told(SEARCH).contains(&format!("most {LINES} lines")));
-    assert!(may_go_on(4, Some(5)) && !may_go_on(5, Some(5)));
-    assert!(may_go_on(usize::MAX, None));
+    let limit = |most, warn| Limit { most, warn };
+    let five = limit(Some(5), None);
+    assert!(five.may_go_on(4) && !five.may_go_on(5));
+    assert!(limit(None, Some(5)).may_go_on(usize::MAX));
+    // The model is told when these are left.
+    let told = |limit: Limit| {
+        (1..=9)
+            .filter_map(|steps| limit.left(steps))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(told(limit(Some(8), Some(3))), [3, 2, 1]);
+    // Too many: after the first step.
+    assert_eq!(told(limit(Some(3), Some(5))), [2, 1]);
+    for never in [(Some(1), Some(5)), (Some(5), None), (None, Some(5))] {
+        assert!(told(limit(never.0, never.1)).is_empty());
+    }
 }
 
 #[test]
@@ -1141,7 +1155,7 @@ impl Place {
                 thinking: String::new(),
                 calls: vec![call.clone()],
             });
-            messages.push(outcome.message(&call));
+            messages.push(outcome.message(&call, None));
         }
         let workspace = Workspace::new(&self.path(""), &[], HashMap::new()).unwrap();
         let workspace = workspace.with_known(Known::of(&messages));
@@ -1225,7 +1239,7 @@ fn only_a_file_that_was_read_in_full_is_replaced() {
             thinking,
             calls,
         };
-        let known = Known::of(&[model, outcome.message(&call)]);
+        let known = Known::of(&[model, outcome.message(&call, None)]);
         let root = place.path("").canonicalize().unwrap();
         known.has(&root, &root.join("a.txt"), &Rope::from_str(changed))
     };
@@ -1252,7 +1266,7 @@ fn only_a_file_that_was_read_in_full_is_replaced() {
             thinking,
             calls,
         };
-        let known = Known::of(&[model, result.message(&call)]);
+        let known = Known::of(&[model, result.message(&call, None)]);
         let root = place.path("").canonicalize().unwrap();
         known.has(&root, &root.join("c"), &Rope::from_str("one\n"))
     };

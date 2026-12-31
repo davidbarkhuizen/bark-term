@@ -13,6 +13,7 @@ use yoke_syntax::markdown::{apart, quoted};
 use yoke_tui::{copyable, printable};
 
 use crate::dialogs::{End, Exchange};
+use crate::notes;
 use crate::tools::{self, Outcome};
 use crate::words::{first_words, row, size, stopped_after, told, total};
 
@@ -200,8 +201,8 @@ fn add(pieces: &mut Vec<Piece>, exchange: &Exchange, detail: bool) {
     for step in &exchange.steps {
         pieces.extend(thinking(&step.thinking));
         pieces.extend(reply(&step.text));
-        for (call, outcome) in &step.calls {
-            let inside = detail.then(|| inside(call, outcome));
+        for (i, (call, outcome)) in step.calls.iter().enumerate() {
+            let inside = detail.then(|| inside(call, outcome, step.note_at(i)));
             pieces.push(Piece::Tool(row(call, outcome), inside));
         }
     }
@@ -213,7 +214,7 @@ fn add(pieces: &mut Vec<Piece>, exchange: &Exchange, detail: bool) {
     }
 }
 
-fn inside(call: &Call, outcome: &Outcome) -> Inside {
+fn inside(call: &Call, outcome: &Outcome, note: Option<&str>) -> Inside {
     // From the call, as a dialog that was opened again has nothing else.
     let change = Some(call).filter(|call| tools::is_edit(call));
     let asked = match change.and_then(tools::asked) {
@@ -226,7 +227,7 @@ fn inside(call: &Call, outcome: &Outcome) -> Inside {
     };
     Inside {
         asked,
-        found: copyable(&outcome.result),
+        found: copyable(&notes::below(&outcome.result, note)),
     }
 }
 

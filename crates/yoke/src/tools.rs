@@ -20,6 +20,7 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
 use crate::approval::{By, Decision, Verdict};
+use crate::notes;
 use serde_json::{Map, Value, json};
 use yoke_core::{Query, Rope, explain, with_line_ends};
 use yoke_llm::{Call, Message, Tool, Usage};
@@ -35,6 +36,8 @@ pub use self::servers::{Served, Servers};
 /// How often a model may use tools for one question, unless the user has set
 /// something else.
 pub const STEPS: usize = 20;
+/// So many steps before the limit, a model is told, unless the user has set it.
+pub const WARN: usize = 5;
 
 /// The names of tools that are treated differently.
 const EDIT: &str = "edit_file";
@@ -188,10 +191,35 @@ pub fn is_harmless(call: &Call) -> bool {
     is_opening(call) || time::has(&call.name) || external::has(&call.name)
 }
 
-/// Whether a model may use tools again, after this many steps. There may be no
-/// limit.
-pub fn may_go_on(steps: usize, most: Option<usize>) -> bool {
-    most.is_none_or(|most| steps < most)
+/// How many steps a question may have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limit {
+    /// None for no limit.
+    pub most: Option<usize>,
+    /// The model is told when so many are left. None for never.
+    pub warn: Option<usize>,
+}
+
+impl Default for Limit {
+    fn default() -> Self {
+        Self {
+            most: Some(STEPS),
+            warn: Some(WARN),
+        }
+    }
+}
+
+impl Limit {
+    /// Whether a model may use tools again, after this many steps.
+    pub fn may_go_on(self, steps: usize) -> bool {
+        self.most.is_none_or(|most| steps < most)
+    }
+
+    /// How many steps are left after this many, if the model is to know that.
+    pub fn left(self, steps: usize) -> Option<usize> {
+        let left = self.most?.checked_sub(steps)?;
+        (left > 0 && left <= self.warn?).then_some(left)
+    }
 }
 
 /// Something for a third party.
@@ -301,12 +329,17 @@ impl Outcome {
         self.failed && matches!(error, Some(NO_MORE | FULL))
     }
 
-    /// What the model gets for its call.
-    pub fn message(&self, call: &Call) -> Message {
+    /// It has text from outside, which could imitate yoke.
+    pub fn is_by_stranger(&self) -> bool {
+        self.result.contains(servers::STRANGER) || self.result.starts_with(external::HEADING)
+    }
+
+    /// What the model gets for its call, perhaps with a note from yoke.
+    pub fn message(&self, call: &Call, note: Option<&str>) -> Message {
         Message::Result {
             id: call.id.clone(),
             name: call.name.clone(),
-            text: self.result.clone(),
+            text: notes::below(&self.result, note),
         }
     }
 

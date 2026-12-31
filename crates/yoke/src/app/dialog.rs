@@ -13,8 +13,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use yoke_core::{Buffer, Motion, Rope, Selection};
-use yoke_llm::{Call, Details, Kind, Model, models};
-use yoke_llm::{Ending, Event, Message, Usage};
+use yoke_llm::{Again, Ending, Event, Message, Usage};
+use yoke_llm::{Call, Details, Kind, Model, Server, models};
 use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, start_dialog};
 
@@ -32,6 +32,7 @@ use crate::prompt::{Action, Item, List, Prompt};
 use crate::system;
 use crate::tools::servers::{self, Kept};
 use crate::tools::{self, Outcome, Seen, external, visible};
+use crate::tries::Tries;
 use crate::words::{
     count, first_words, label, row, size, stopped_after, thought, tokens, told, total,
 };
@@ -62,13 +63,28 @@ pub enum Update {
     /// What a third party answered to the call with this place in the step.
     Answered(u64, usize, Box<Outcome>),
     /// Changes that were worked out again.
-    Again(u64, Vec<Outcome>),
+    WorkedOut(u64, Vec<Outcome>),
     /// What a classifier says about the last step.
     Decided(u64, Verdict),
     /// What tool servers have.
     Servers(u64, servers::Found),
+    /// The pause is over.
+    Again(u64),
+    /// The server with the key that is there now.
+    Server(u64, Option<Server>),
     Notice(&'static str),
     Sheet(Sheet),
+}
+
+/// What a part of a reply leads to.
+enum Next {
+    /// More of the reply.
+    Arrives,
+    /// The model wants to use tools.
+    Tools,
+    Ended,
+    /// The server is away for this reason, and is asked again after a pause.
+    Waits(String, Duration),
 }
 
 pub struct Dialog {
@@ -83,6 +99,8 @@ pub struct Dialog {
     question: u64,
     /// The model was changed, and may not have the same levels of thinking.
     new_model: bool,
+    /// The server refused the key, so it is read again for the next request.
+    wrong_key: bool,
     exchanges: Vec<Exchange>,
     /// Goes with the next message.
     attached: Vec<Attachment>,
@@ -143,7 +161,11 @@ impl Dialog {
         let server = start.server.to_string().replace("http://", "");
         let mut header = format!(" {server}{marks}{kept}");
         if let Some(running) = &self.running {
-            let seconds = running.since.elapsed().as_secs();
+            let seconds = match running.pause() {
+                // It ends at 0:00.
+                Some(rest) => rest.as_secs_f64().ceil() as u64,
+                None => running.since.elapsed().as_secs(),
+            };
             let (minutes, seconds) = (seconds / 60, seconds % 60);
             header += &format!("  {} {minutes}:{seconds:02}", running.what);
             // The clock begins again with each request, so only this says how
@@ -151,7 +173,7 @@ impl Dialog {
             let last = self.exchanges.last();
             let done = last.map_or(0, |e| stopped_after(e).unwrap_or(e.steps.len()));
             if done > 0 {
-                header += &match running.max_steps {
+                header += &match running.limit.most {
                     Some(most) => format!("  {done} of {}", count(most, "step", "steps")),
                     None => format!("  {}", count(done, "step", "steps")),
                 };
@@ -193,8 +215,15 @@ impl Dialog {
 
     /// When the time in the header changes.
     pub fn due(&self) -> Option<Instant> {
-        let since = self.running.as_ref()?.since;
-        Some(since + Duration::from_secs(since.elapsed().as_secs() + 1))
+        let running = self.running.as_ref()?;
+        let to_next = match running.pause() {
+            Some(rest) => Duration::from_nanos((rest.subsec_nanos() + 1).into()),
+            None => {
+                Duration::from_secs(1)
+                    - Duration::from_nanos(running.since.elapsed().subsec_nanos().into())
+            }
+        };
+        Some(Instant::now() + to_next)
     }
 
     /// The header, the messages, the line below them and the message box.
@@ -332,14 +361,14 @@ impl Dialog {
                     });
                 }
                 parts.push(part(Show::Markdown, &step.text));
-                for (call, outcome) in &step.calls {
+                for (i, (call, outcome)) in step.calls.iter().enumerate() {
                     let opened = is_open(outcome, step.sent);
                     let inside = || {
                         let mut inside = change(call, outcome, opened);
                         inside.extend(asked(call, outcome));
                         // Before it is made, that is not true yet.
                         if !opened {
-                            inside.extend(dim(&outcome.result));
+                            inside.extend(dim(&notes::below(&outcome.result, step.note_at(i))));
                         }
                         inside
                     };
@@ -360,7 +389,20 @@ impl Dialog {
             let limited = stopped_after(exchange).is_some();
             let ended = |why: &str| self.ended(exchange, why, i == newest);
             let end = match &exchange.end {
-                None => continue,
+                None => match self.running.as_ref().and_then(|r| r.waits_because()) {
+                    Some((why, tries)) => {
+                        let tries = count(tries, "try", "tries");
+                        let why = printable(why);
+                        let kept = match exchange.completed() {
+                            0 => tries,
+                            done => {
+                                format!("{tries}, {} kept", count(done, "step is", "steps are"))
+                            }
+                        };
+                        format!("[{why}. {kept}. Enter in the empty box tries now, Esc stops]")
+                    }
+                    None => continue,
+                },
                 Some(End::Whole) if limited && i == newest => {
                     format!("[stopped after {done}. Enter goes on, or write what to do next]")
                 }
@@ -441,11 +483,11 @@ impl Dialog {
         format!("─ attached: {} ", labels.join("; "))
     }
 
-    /// Takes in an event. Returns true if the model wants to use tools.
-    fn reply(&mut self, event: Event) -> bool {
+    /// Takes in an event. `pause` is the first one before asking again.
+    fn reply(&mut self, event: Event, pause: Duration) -> Next {
         self.version += 1;
         let (Some(exchange), Some(running)) = (self.exchanges.last_mut(), &mut self.running) else {
-            return false;
+            return Next::Arrives;
         };
         let doing = match event {
             Event::Waiting(phase) => llm::phase_text(phase),
@@ -459,13 +501,14 @@ impl Dialog {
             }
             Event::Call(call) => {
                 running.calls.push(call);
-                return false;
+                return Next::Arrives;
             }
             Event::Done(usage, ending) => {
+                running.tries = Tries::default();
                 let offered = exchange.tools != Tools::Off;
                 if ending == Ending::Calls && offered && running.may_go_on() {
                     running.usage = usage;
-                    return true;
+                    return Next::Tools;
                 }
                 exchange.usage = Some(usage);
                 self.end(match ending {
@@ -473,19 +516,29 @@ impl Dialog {
                     Ending::Whole | Ending::Calls => End::Whole,
                     Ending::CutOff => End::CutOff,
                 });
-                return false;
+                return Next::Ended;
             }
             Event::Stopped => {
                 self.end(End::Stopped);
-                return false;
+                return Next::Ended;
             }
-            Event::Failed(why) => {
-                self.end(End::Failed(why));
-                return false;
+            Event::Failed(failure) => {
+                if running.stopping {
+                    self.end(End::Stopped);
+                    return Next::Ended;
+                }
+                match running.tries.after(&failure, pause) {
+                    Ok(pause) => return Next::Waits(failure.why, pause),
+                    Err(why) => {
+                        self.wrong_key = failure.again == Again::WithAnotherKey;
+                        self.end(End::Failed(why));
+                        return Next::Ended;
+                    }
+                }
             }
         };
         running.is_now(doing);
-        false
+        Next::Arrives
     }
 
     fn end(&mut self, end: End) {
@@ -508,8 +561,8 @@ fn step_messages(step: &Step) -> impl Iterator<Item = Message> {
         thinking: step.thinking.clone(),
         calls: calls.collect(),
     };
-    let results = step.calls.iter();
-    let results = results.map(|(call, outcome)| outcome.message(call));
+    let results = step.calls.iter().enumerate();
+    let results = results.map(|(i, (call, outcome))| outcome.message(call, step.note_at(i)));
     [model].into_iter().chain(results)
 }
 
@@ -619,6 +672,7 @@ impl App {
             details: None,
             question: 0,
             new_model: false,
+            wrong_key: false,
             exchanges,
             attached: Vec::new(),
             not_kept: self.dialogs.is_none(),
@@ -822,6 +876,7 @@ impl App {
     }
 
     pub(super) fn dialog_update(&mut self, id: Id, update: Update) {
+        let pause = self.pause;
         let Some(index) = self.index(id) else { return };
         let document = &mut self.documents[index];
         let Some(dialog) = &mut document.dialog else {
@@ -848,6 +903,9 @@ impl App {
                     start.think = None;
                 }
                 dialog.new_model = false;
+                if let Some(running) = &mut dialog.running {
+                    running.now_known(&details, &dialog.start);
+                }
                 dialog.details = Some(details);
                 dialog.version += 1;
             }
@@ -873,21 +931,34 @@ impl App {
             | Update::Results(number, _)
             | Update::Loaded(number, _)
             | Update::Answered(number, ..)
-            | Update::Again(number, _)
+            | Update::WorkedOut(number, _)
+            | Update::Again(number)
+            | Update::Server(number, _)
             | Update::Decided(number, _)
             | Update::Servers(number, _)
                 if dialog.is_late(number) => {}
             Update::Reply(_, event) => {
-                if dialog.reply(event) {
-                    self.run_tools(id);
-                } else if dialog.running.is_none() {
-                    self.exchange_ended(id);
+                let whole = matches!(event, Event::Done(..));
+                let next = dialog.reply(event, pause);
+                if whole && dialog.details.is_none() {
+                    self.ask_for_details(id);
                 }
+                match next {
+                    Next::Arrives => {}
+                    Next::Tools => self.run_tools(id),
+                    Next::Ended => self.exchange_ended(id),
+                    Next::Waits(why, pause) => self.wait_for_server(id, why, pause),
+                }
+            }
+            Update::Again(_) => self.ask_again(id),
+            Update::Server(_, server) => {
+                dialog.use_server(server);
+                self.find_servers(id);
             }
             Update::Results(_, outcomes) => self.tools_ran(id, outcomes),
             Update::Answered(_, place, outcome) => self.answered(id, place, *outcome),
             Update::Loaded(_, files) => self.make_changes(id, files),
-            Update::Again(_, outcomes) => self.worked_out_again(id, outcomes),
+            Update::WorkedOut(_, outcomes) => self.worked_out_again(id, outcomes),
             Update::Decided(_, verdict) => self.decided(id, verdict),
             Update::Servers(_, found) => self.servers_found(id, found),
         }
@@ -920,7 +991,7 @@ impl App {
     }
 
     pub(super) fn send_message(&mut self) {
-        let max_steps = self.max_steps;
+        let limit = self.limit;
         let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
         let document = self.document();
         let id = document.id;
@@ -935,6 +1006,14 @@ impl App {
         }
         let mut question = document.buffer.rope().to_string();
         let goes_on = question.trim().is_empty();
+        if dialog.is_paused() {
+            if goes_on {
+                self.ask_again(id);
+            } else {
+                self.notice = "still waiting for the server: Esc stops it".into();
+            }
+            return;
+        }
         if goes_on && !dialog.attached.is_empty() {
             self.notice = "write a message to go with what is attached".into();
             return;
@@ -965,7 +1044,7 @@ impl App {
         };
         let boxes = dialog.boxes(workspace.as_deref());
         let tools = dialog.tools(&boxes);
-        let running = Running::new(start.clone(), dialog.context(), dialog.approval, max_steps);
+        let running = Running::new(start.clone(), dialog.context(), dialog.approval, limit);
         if goes_on {
             if tools == Tools::Off {
                 self.notice = "turn on tools to go on: the work so far is made of them".into();
@@ -975,7 +1054,7 @@ impl App {
                 dialog.resume(running);
                 document.start_again("");
                 self.focus = Focus::Editor;
-                self.find_servers(id);
+                self.begin(id);
                 return;
             }
             question = notes::GO_ON.into();
@@ -1024,7 +1103,47 @@ impl App {
         if begins && tools != Tools::Off {
             self.warn_without_git(id);
         }
-        self.find_servers(id);
+        self.begin(id);
+    }
+
+    /// The question is ready. If the key was wrong, the user may have changed
+    /// it meanwhile.
+    fn begin(&mut self, id: Id) {
+        let wrong = self.dialog(id).filter(|dialog| dialog.wrong_key);
+        let kind = wrong.and_then(|dialog| Some(dialog.exchanges.last()?.kind));
+        let folder = self.files.folder.clone();
+        let (Some(kind), Some(folder)) = (kind, folder) else {
+            self.find_servers(id);
+            return;
+        };
+        let Some(number) = self.does(id, "reading the key") else {
+            return;
+        };
+        self.ask_server(id, move |send| {
+            let start = llm::start(&folder, Some((kind, None)));
+            send(Update::Server(number, start.ok().map(|start| start.server)));
+        });
+    }
+
+    /// The server did not answer when the dialog was opened. Without the size
+    /// of the context, nothing keeps it from overflowing.
+    fn ask_for_details(&mut self, id: Id) {
+        let Some(dialog) = self.dialog(id) else {
+            return;
+        };
+        let number = dialog.question;
+        let known = dialog.running.as_mut();
+        if known.is_some_and(|running| std::mem::replace(&mut running.asked_details, true)) {
+            return;
+        }
+        let Some(Ok(start)) = dialog.start.clone() else {
+            return;
+        };
+        self.ask_server(id, move |send| {
+            if let Some(details) = start.details() {
+                send(Update::Details(number, details));
+            }
+        });
     }
 
     // ---- attachments and replies ----

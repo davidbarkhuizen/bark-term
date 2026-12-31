@@ -109,7 +109,11 @@ Images, diagrams, mathematics and HTML blocks appear as labels such as `[image: 
 
 ## Dialogs with a language model
 
-`F4` opens a tab for a dialog with a model on DeepSeek or on your own [Ollama](https://ollama.com) server. Write in the box at the bottom. `Enter` sends, `Alt+Enter` adds a line, and `Esc` stops a reply. A question that was stopped or failed comes back to the box, and is not part of what is sent next, unless the model had changed files.
+`F4` opens a tab for a dialog with a model on DeepSeek or on your own [Ollama](https://ollama.com) server. Write in the box at the bottom. `Enter` sends, `Alt+Enter` adds a line, and `Esc` stops a reply. A question that was stopped or failed comes back to the box, and is not part of what is sent next.
+
+**If the model had used tools for it, that work is kept.** Press `Enter` in the empty box, and the model goes on where it was. Or write something else: the finished steps go with your message, and a note from yoke says that they are the model's own. The note is a row under *You*. This holds after `Esc`, after an error, and when you open the dialog again later. To be rid of the steps, begin a new dialog.
+
+**If the server cannot be reached, is busy, or breaks off a reply, yoke waits and asks again by itself,** after 2 seconds at first and then up to once a minute, for as long as it takes. The dialog says why, and when it tries next. `Enter` in the empty box tries at once, and `Esc` stops. No tool runs twice for this. After 5 replies in a row that broke off halfway, yoke stops, as DeepSeek may charge for each. A wrong key, missing credit or an unknown model end the question at once.
 
 The row at the top names the server and the model. It says `remote` if messages leave your network, and `remote?` if that is not known. Only what you write or attach in dialogs is sent, unless you turn on tools.
 
@@ -127,7 +131,7 @@ Drag the bar on the right of the messages to scroll them. At the end, they follo
 | `ask` | yoke shows what the model's tools found, and sends it if you agree: `s` sends, `a` sends and stops asking in this dialog, `r` refuses. `Esc` closes the question, so that you can look at the results first; `Enter` in the box asks again |
 | `on` | What they find is sent at once |
 
-Each call is a row that shows, when you open it, exactly what the model got. Tools do not reach files that Git ignores, files outside the workspace, or yoke's own settings and dialogs. In a folder without Git nothing is ignored, and yoke says so. They do not know which files are secret: one that Git tracks can be sent. A question ends after 20 steps, or as many as `max-steps` in the settings says: send another message to go on. In a step, the model uses one or more tools. In a dialog that used tools, a web link shows its address and asks before it opens.
+Each call is a row that shows, when you open it, exactly what the model got. Tools do not reach files that Git ignores, files outside the workspace, or yoke's own settings and dialogs. In a folder without Git nothing is ignored, and yoke says so. They do not know which files are secret: one that Git tracks can be sent. A question ends after 20 steps, or as many as `max-steps` in the settings says: press `Enter` in the empty box to go on, or send another message. In a step, the model uses one or more tools. It is told when 5 steps are left, so that it can finish or stop at a good place. In a dialog that used tools, a web link shows its address and asks before it opens.
 
 **Allow or Stop LLM Edits** lets the model also propose to change, create and replace files, if tools are on. It does so for one dialog, and is off at first. You see each change in full, and nothing happens until you agree: `c` makes and saves everything of the step, `r` refuses it, and `Esc` lets you look first. To agree in advance, there is [yolo mode](#yolo-mode).
 
@@ -262,6 +266,7 @@ The top row also shows how much of the model's context the dialog fills, and say
 ```toml
 server = "ollama"      # or "deepseek"
 max-steps = 20         # for one question. A higher number, or "unlimited"
+warn-steps = 5         # when so many are left, the model is told. Or "off"
 
 [ollama]
 address = "http://localhost:11434"
@@ -282,7 +287,7 @@ With `max-steps = "unlimited"`, only `Esc`, an error or a nearly full context st
 
 The key for DeepSeek comes from the variable `DEEPSEEK_API_KEY`, or from the file `~/.config/yoke/deepseek.key`, which only you may be able to read (`chmod 600`).
 
-`yoke --ask ollama` or `--ask deepseek` asks each line that you type, without the interface. With a folder after it, the model may list, read and search the files there, except those that Git ignores. What it finds is sent to the server without asking.
+`yoke --ask ollama` or `--ask deepseek` asks each line that you type, without the interface. With a folder after it, the model may list, read and search the files there, except those that Git ignores. What it finds is sent to the server without asking. If the server is away, it is asked again for 10 minutes. `Ctrl+C` stops a question, and its finished steps go with the next.
 
 `--boxes NAME,...` opens [toolboxes](#toolboxes), and `--offer NAME,...` lets the model open them. With `external-llm` or `web`, yoke asks in the terminal before anything is sent: `w` or `r`, and `Enter`. Without a terminal, it refuses. `--prompt FILE` replaces the system prompt by the text of a file.
 

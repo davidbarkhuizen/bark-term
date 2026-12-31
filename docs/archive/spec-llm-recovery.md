@@ -1,6 +1,10 @@
 # Recovery in LLM dialogs: interrupted rounds, a server that is away, and the limit on steps
 
-Proposed on 31 December 2026, for v0.1. **Not built.** "Today" means the code at `3f190ea`.
+Built on 31 December 2026, for v0.1. "Today" means the code at `3f190ea`, from before that.
+
+The owner asked for it to be built, and the recommendations of [section 13](#13-decisions-for-the-owner) were followed without a separate answer to each. [The trial with real models](#11-the-trial-with-real-models) has not been held, so whether the note helps a model is still assumed.
+
+Built differently in small things: after replies that keep breaking off, yoke gives the last reason and `5 times in a row`; the note after the limit is also sent if the last reply was interrupted; and if a limit was lowered before going on, the warning comes at the next step.
 
 **[O]** was asked for or decided by the owner. **[V]** was read in the code. **[T]** was tried with throwaway tests and a fake server. **[S]** is from [a source](#14-sources). **[A]** is assumed. Everything else is a proposal.
 
@@ -14,7 +18,7 @@ A **round** here is one question with all its steps and its reply: an `Exchange`
 
 **What was found.** Both descriptions are right, for different cases [T]:
 
-- **After an error or `Esc`, a round that changed no file is left out of the next request altogether,** with its question, calls and results. They stay on screen and in the file, so the user sees them, and the model does not know them. This is by design (decision 8 of [the first specification](archive/spec-llm-dialog.md#12-decisions)), from before there were long runs with tools.
+- **After an error or `Esc`, a round that changed no file is left out of the next request altogether,** with its question, calls and results. They stay on screen and in the file, so the user sees them, and the model does not know them. This is by design (decision 8 of [the first specification](spec-llm-dialog.md#12-decisions)), from before there were long runs with tools.
 - **If it changed a file, all of it is sent,** as real calls and results. But nothing says that it was interrupted, and the same question follows again.
 - **After the limit, all of it is sent** too.
 
@@ -76,7 +80,7 @@ Whenever steps are sent, their form is that of an unbroken run: real calls and r
 | | After the limit | The last result still says `no more tools for this question`. Nothing says that this is over |
 | **C. All is there, as in an unbroken run** | A new question after a whole reply | If a model overlooks earlier calls here, that is the model |
 
-**A cause outside yoke makes B worse.** The template of a model decides what it sees of a request. That of Qwen 3.5 leaves out the thinking from before the last message of the user ([archive](archive/spec-llm-tools.md)) [V], and other templates of Qwen do so too [S]. So a new message from the user takes away the reasons for the calls above it, although yoke sends them. **Going on in the same round avoids this,** as there is no new message.
+**A cause outside yoke makes B worse.** The template of a model decides what it sees of a request. That of Qwen 3.5 leaves out the thinking from before the last message of the user ([archive](spec-llm-tools.md)) [V], and other templates of Qwen do so too [S]. So a new message from the user takes away the reasons for the calls above it, although yoke sends them. **Going on in the same round avoids this,** as there is no new message.
 
 ### Where it is in the code [V]
 
@@ -242,7 +246,7 @@ This goes by the kind of failure and the number of the status, never by the word
 - **There is no end.** This is what the owner asked for: a run at night goes on when the provider is back. A setting for it would need an answer to "how long is an outage?", which nobody has.
 - **The exception: 5 replies in a row that broke off after they had begun,** or that ended in an error of the server's own. Then the round ends as held. Such a request reaches the server and may be charged each time, and the cause may be the request. `[DeepSeek broke off 5 replies in a row. 7 steps are kept. Enter goes on, …]`
 
-**What a repeated request costs.** The server may have written a reply that never arrived. What was written until the break is probably charged, and the input again, though mostly at the price of its cache [A]. In an earlier trial, replies that were stopped early cost less than whole ones ([checks](checks.md)). yoke cannot know, and its total has only whole replies. The README says so.
+**What a repeated request costs.** The server may have written a reply that never arrived. What was written until the break is probably charged, and the input again, though mostly at the price of its cache [A]. In an earlier trial, replies that were stopped early cost less than whole ones ([checks](../checks.md)). yoke cannot know, and its total has only whole replies. The README says so.
 
 ### What the user sees
 

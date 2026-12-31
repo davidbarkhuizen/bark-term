@@ -110,6 +110,14 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-32 | | Tab 19 |
 | LLM-33 | `what_cannot_be_shown_is_there_as_source`, `a_browser_only_gets_what_is_harmless` | |
 | LLM-34 | `folding_changes_neither_a_copy_nor_an_export`, `only_a_whole_dialog_is_exported`, `the_mouse_selects_in_the_messages`, `copies_from_a_dialog_have_tabs_and_no_control_characters` | Tab 13 |
+| LLM-41, LLM-45 | `a_question_with_tools_can_be_stopped_anywhere`, `enter_goes_on_in_the_same_round`, `another_message_takes_the_steps_along_with_a_note`, `stopping_after_sending_leaves_the_question_in_the_file`, `a_question_for_others_is_known_even_if_nothing_came_of_it`, `the_terminal_keeps_the_steps_of_a_stopped_question` | |
+| LLM-42 | `enter_goes_on_in_the_same_round`, `a_question_that_went_on_has_only_its_last_reply`, `going_on_needs_what_the_steps_are_made_of` | |
+| LLM-43, LLM-44 | `another_message_takes_the_steps_along_with_a_note`, `the_detail_has_all_of_it` | |
+| LLM-46, LLM-48 | `a_server_that_is_away_is_waited_for` | |
+| LLM-47 | `each_failure_says_whether_to_try_again`, `a_new_key_counts_in_an_open_dialog` | |
+| LLM-49 | `the_user_sees_the_pause_and_can_end_it`, `without_a_step_the_question_comes_back_from_a_pause` | |
+| LLM-50 | `pauses_grow_and_have_no_end`, `replies_that_break_off_are_not_asked_for_without_end`, `replies_that_keep_breaking_off_hold_the_question` | |
+| LLM-51 | `each_failure_says_whether_to_try_again`, `the_terminal_waits_for_a_server_that_is_away` | |
 | TOOL-1 | `files_are_listed_read_and_searched`, `a_model_can_read_a_workspace` | Tab 9 |
 | TOOL-2 | `tools_can_be_changed_for_a_dialog`, `another_server_has_a_setting_of_its_own`, `the_settings_for_models_are_read_and_mistakes_explained` | |
 | TOOL-3 | `nothing_that_a_tool_found_is_sent_before_the_user_agrees`, `the_user_can_refuse_or_always_agree`, `a_dialog_behind_another_tab_does_not_interrupt` | Tab 9, 10 |
@@ -168,6 +176,9 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | TOOL-79 | `the_settings_for_models_are_read_and_mistakes_explained`, `the_user_sets_how_many_steps_there_are`, `the_terminal_uses_the_limit_too` | |
 | TOOL-80, TOOL-81, TOOL-82 | `the_user_sets_how_many_steps_there_are` | |
 | TOOL-83 | `the_user_sets_how_many_steps_there_are`, `the_end_says_after_how_many_steps_a_question_was_stopped` | |
+| TOOL-84 | `the_model_is_told_once_that_the_limit_is_near`, `the_warning_can_be_off_and_is_not_given_without_a_limit`, `the_terminal_uses_the_limit_too` | |
+| TOOL-85 | `a_note_is_not_in_the_text_of_a_stranger_if_there_is_another`, `a_note_goes_below_a_result_and_can_be_taken_off` | |
+| TOOL-86 | `after_the_limit_the_model_is_told_that_it_can_go_on` | |
 | SRV-1 | `a_box_of_a_server_is_like_one_of_yokes` | |
 | SRV-2 | `what_is_not_clear_is_not_offered`, `what_a_dialog_keeps_is_checked_again` | |
 | SRV-3 | `a_box_can_be_of_a_server`, `mistakes_are_explained`, `yolo_mode_does_not_turn_on_a_server` | |
