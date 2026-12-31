@@ -99,6 +99,9 @@ fn entry(program: &Path, ptyxis: bool) -> Result<String, String> {
     let quoted = quoted.replace('\\', r"\\");
     let start = if ptyxis {
         format!("ptyxis -s --gapplication-app-id={NAME} -- ")
+    } else if path.contains('%') {
+        // GLib looks for the first program before it makes one % of two.
+        "env ".to_owned()
     } else {
         String::new()
     };
@@ -137,8 +140,9 @@ mod tests {
         let odd = r#"/a b/"c"/$d/e%f/g\h/yoke"#;
         assert_eq!(
             line(odd, "Exec="),
-            r#""/a b/\\"c\\"/\\$d/e%%f/g\\\\h/yoke" -- %F"#
+            r#"env "/a b/\\"c\\"/\\$d/e%%f/g\\\\h/yoke" -- %F"#
         );
+        assert_eq!(line("/a b/yoke", "Exec="), r#""/a b/yoke" -- %F"#);
         assert_eq!(line(odd, "TryExec="), r#"/a b/"c"/$d/e%f/g\\h/yoke"#);
         for path in ["/a=b/yoke", "/a\nExec=b"] {
             assert!(entry(Path::new(path), true).is_err());

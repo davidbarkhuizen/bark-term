@@ -130,7 +130,7 @@ An empty file has a type of its own, `application/x-zerosize`, and yoke is not o
 
 What it does:
 
-1. Take its own full path. Refuse a path that a launcher cannot hold, such as one with a line break or `=`.
+1. Take its own full path. Refuse a path that a launcher cannot hold, such as one with a line break or `=`. If there is a `%` in it and no Ptyxis, `env` goes first, as GLib looks for the first program before it makes one `%` of two. [tested]
 2. Look for `ptyxis` in `PATH`, and choose one of the two forms.
 3. Write the launcher and the icon under `$XDG_DATA_HOME`, or `~/.local/share` if it is not set.
 4. Run `update-desktop-database` on that folder, if it is there.
@@ -202,7 +202,7 @@ What this does not show:
 - Files was not clicked through.
 - yoke itself was not started.
 - That session had no systemd, which Ptyxis uses to start programs. A small replacement for `systemd-run` stood in.
-- The form with quotation marks around the path was only validated, not started.
+- The form with quotation marks was started by GLib later, with odd characters in the path, but not through Ptyxis.
 
 ## Sources
 
