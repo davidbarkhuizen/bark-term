@@ -1642,7 +1642,10 @@ impl Arguments {
         given.retain(|_, value| !value.is_null());
         let known = &tool.parameters["properties"];
         if let Some(name) = given.keys().find(|name| known.get(name).is_none()) {
-            return Err(format!("{} has no argument {name}", call.name).into());
+            let names = known.as_object().into_iter().flat_map(Map::keys);
+            let names: Vec<_> = names.map(String::as_str).collect();
+            let names = names.join(", ");
+            return Err(format!("{} has no argument {name}. It has: {names}", call.name).into());
         }
         Ok(Self(given))
     }

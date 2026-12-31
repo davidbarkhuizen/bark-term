@@ -199,6 +199,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | TOOL-96 | `a_file_is_added_to_the_end_of_another`, `a_file_is_added_to_another_and_goes_to_the_trash` | |
 | TOOL-97 | `files_are_merged_by_adding_and_deleting_them`, `a_file_is_added_to_another_and_goes_to_the_trash` | |
 | TOOL-98 | `a_search_says_which_lines_have_more_matches` | |
+| TOOL-99 | `a_call_that_makes_no_sense_is_explained`, `all_that_is_sent_is_shown_first` | |
 | SRV-1 | `a_box_of_a_server_is_like_one_of_yokes` | |
 | SRV-2 | `what_is_not_clear_is_not_offered`, `what_a_dialog_keeps_is_checked_again` | |
 | SRV-3 | `a_box_can_be_of_a_server`, `mistakes_are_explained`, `yolo_mode_does_not_turn_on_a_server` | |
