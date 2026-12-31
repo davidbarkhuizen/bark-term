@@ -452,7 +452,8 @@ fn the_whole_dialog_is_sent_as_each_server_wants_it() {
     let (heading, body) = sent(Kind::Ollama, None, None);
     assert!(heading.starts_with("POST /api/chat "), "{heading}");
     assert!(!heading.to_lowercase().contains("authorization"));
-    let plain = json!({ "model": "small", "stream": true, "messages": messages("thinking") });
+    let plain = json!({ "model": "small", "stream": true, "truncate": false,
+        "messages": messages("thinking") });
     assert_eq!(body, plain);
     let (_, body) = sent(Kind::Ollama, Some("off"), Some(4096));
     assert_eq!(
@@ -780,7 +781,7 @@ fn models_are_listed() {
 #[test]
 fn servers_describe_their_models() {
     let ask = |kind, body: Value| {
-        let server = fake(vec![Send(whole(200, &body.to_string()))], None);
+        let server = fake(vec![Send(whole(200, &body.to_string()))], Some(json!({})));
         let details = details(&Server::fake(kind, server.address), "small").unwrap();
         (details, server.asked.recv().unwrap())
     };
@@ -824,6 +825,19 @@ fn servers_describe_their_models() {
     assert_eq!(found, Details::default());
     let (found, _) = ask(Kind::Ollama, json!({ "capabilities": ["tools"] }));
     assert_eq!(found.tools, Some(true));
+}
+
+#[test]
+fn a_loaded_model_has_a_size() {
+    let size = |running: Value| {
+        let server = fake(vec![Send(whole(200, "{}"))], Some(running));
+        let details = details(&Server::fake(Kind::Ollama, server.address), "small");
+        details.unwrap().context
+    };
+    let running = |name: &str| json!({ "models": [{ "name": name, "context_length": 4096 }] });
+    assert_eq!(size(running("small:latest")), Some(4096));
+    assert_eq!(size(running("other")), None);
+    assert_eq!(size(json!({ "models": [{ "name": "small" }] })), None);
 }
 
 #[test]

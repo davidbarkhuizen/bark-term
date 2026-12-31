@@ -50,7 +50,7 @@ Four points shape the design:
 
 ```
  yoke 0.3.0  spec.md  Why does this lock?                  ● MIC ON 0:07 ▂▅▃▁
- Ollama at localhost:11434 (tools: ask)  3.1k of 32k  qwen3  think: off
+ Ollama at localhost:11434 9% (tools: ask)  3k of 32k  qwen3  think: off
    ...
    The second `lock()` waits for the first.
  ──────────────────────────────────────────────────────────────────────────────

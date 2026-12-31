@@ -75,13 +75,14 @@ pub fn body(request: &Request) -> Value {
             json!({ "type": "function", "function": function })
         });
         body["tools"] = tools.collect();
-        match kind {
-            // Otherwise it drops the oldest messages without a word if there
-            // are too many, and the question is one of them.
-            Kind::Ollama => body["truncate"] = false.into(),
-            Kind::DeepSeek if request.last => body["tool_choice"] = "none".into(),
-            Kind::DeepSeek => {}
+        if kind == Kind::DeepSeek && request.last {
+            body["tool_choice"] = "none".into();
         }
+    }
+    if kind == Kind::Ollama {
+        // Otherwise it drops the oldest messages without a word if there are
+        // too many, and the question may be one of them.
+        body["truncate"] = false.into();
     }
     body
 }
@@ -294,15 +295,24 @@ pub fn ollama_details(shown: &Value) -> Details {
     }
 }
 
-/// What Ollama is doing, from its list of loaded models.
-pub fn phase(running: &Value, model: &str) -> Phase {
+/// A model in Ollama's list of those that are loaded.
+fn loaded<'a>(running: &'a Value, model: &str) -> Option<&'a Value> {
     let latest = format!("{model}:latest");
-    let models = running["models"].as_array();
-    let loaded = models.into_iter().flatten().any(|running| {
+    let mut models = running["models"].as_array().into_iter().flatten();
+    models.find(|running| {
         let name = running["name"].as_str();
         name == Some(model) || name == Some(&latest)
-    });
-    if loaded {
+    })
+}
+
+/// The size of the context that a model was loaded with, in tokens.
+pub fn loaded_context(running: &Value, model: &str) -> Option<u64> {
+    loaded(running, model)?["context_length"].as_u64()
+}
+
+/// What Ollama is doing, from its list of loaded models.
+pub fn phase(running: &Value, model: &str) -> Phase {
+    if loaded(running, model).is_some() {
         Phase::ReadingMessages
     } else {
         Phase::LoadingModel

@@ -259,7 +259,7 @@ Before you pass an export on:
 
 Dialogs are kept as you go, in `~/.local/state/yoke/dialogs/`, readable only by you. They include what tools read from your files. **Open LLM Dialog** in the palette lists them, those of the current workspace first. A dialog goes on with the server and model that it had, but tools that were `on` ask again. **Clear LLM Dialog Logs** deletes them all, after asking, except those that are open.
 
-The top row also shows how much of the model's context the dialog fills, and says when it is nearly full. **Change LLM Server**, **Change LLM Model** and **Change LLM Thinking** in the palette are for the dialog in front. The new server gets the whole dialog with the next message.
+The top row also shows how much of the model's context the dialog fills: in per cent after the server, then in tokens. It says when the context is nearly full. There is no percentage before the first reply, or if the server does not say how large the context is. Ollama says so once the model is loaded, and `num-ctx` in the settings sets it. **Change LLM Server**, **Change LLM Model** and **Change LLM Thinking** in the palette are for the dialog in front. The new server gets the whole dialog with the next message.
 
 **Open LLM Settings** opens `~/.config/yoke/llm.toml`, which says what new dialogs start with. It begins as a template that explains each setting. Without that file, they use DeepSeek.
 

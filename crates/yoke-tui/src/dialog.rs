@@ -8,14 +8,16 @@ use ratatui::style::{Modifier, Style};
 use yoke_syntax::Kind;
 use yoke_syntax::markdown::{Span, parse_lines};
 
-use crate::preview::{Look, Row, Sheet, wrap};
-use crate::{Theme, printable};
+use crate::preview::{Look, Row, Sheet, drawn, has_room, wrap};
+use crate::{MARK, Theme, printable};
 
 /// How a part of a dialog is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Show {
     /// Who wrote what follows. Comes after an empty row.
     Name,
+    /// What the user wrote: exactly as it is, beside a mark.
+    Question,
     /// Exactly as it is.
     Plain,
     /// The same, but less important.
@@ -107,6 +109,7 @@ fn lay_out(part: &Part, request: &DialogRequest) -> Sheet {
             sheet.rows.insert(0, Row::default());
             sheet
         }
+        Show::Question => question(&part.text, request),
         Show::Plain => plain(&part.text, theme.text, request),
         Show::Dim => plain(&part.text, theme.dim, request),
         Show::Fold(number) => linked(&part.text, theme.dim, fold(number), request),
@@ -118,6 +121,21 @@ fn lay_out(part: &Part, request: &DialogRequest) -> Sheet {
             linked(&part.text, style, file(name, line), request)
         }
     }
+}
+
+/// The mark is before the first row, and the others begin below its text.
+fn question(text: &str, request: &DialogRequest) -> Sheet {
+    let theme = &request.theme;
+    let width = request.width.into();
+    if !has_room(width, MARK.len()) {
+        return plain(text, theme.text, request);
+    }
+    let mut sheet = plain_within(text, theme.text, width - MARK.len(), request);
+    for (i, row) in sheet.rows.iter_mut().enumerate() {
+        let mark = if i == 0 { MARK } else { "  " };
+        row.pieces.insert(0, drawn(mark, theme.dim));
+    }
+    sheet
 }
 
 /// The address of a line in a file of the workspace.
@@ -143,6 +161,10 @@ fn linked(text: &str, style: Style, address: String, request: &DialogRequest) ->
 }
 
 fn plain(text: &str, style: Style, request: &DialogRequest) -> Sheet {
+    plain_within(text, style, request.width.into(), request)
+}
+
+fn plain_within(text: &str, style: Style, width: usize, request: &DialogRequest) -> Sheet {
     let mut sheet = Sheet::default();
     let tab = " ".repeat(request.tab);
     for (line, text) in text.lines().enumerate() {
@@ -150,7 +172,6 @@ fn plain(text: &str, style: Style, request: &DialogRequest) -> Sheet {
             text: text.into(),
             look: Default::default(),
         };
-        let width = request.width.into();
         let mut rows = wrap(&vec![span], width, style, &request.theme, &tab);
         if rows.is_empty() {
             rows.push(Vec::new());
@@ -262,6 +283,38 @@ mod tests {
                 assert_eq!(wide.rows[wide.same_place(&narrow, place)].line, *line);
             }
         }
+    }
+
+    #[test]
+    fn a_question_is_beside_its_mark() {
+        let look = |text: &str, width| -> (Vec<String>, String) {
+            let request = DialogRequest {
+                version: 1,
+                width,
+                tab: 4,
+                theme: Theme::TERMINAL,
+                parts: Vec::new(),
+            };
+            let part = Part {
+                show: Show::Question,
+                text: text.into(),
+            };
+            let sheet = lay_out(&part, &request);
+            let row = |row: &Row| row.pieces.iter().map(|p| &*p.text).collect::<String>();
+            let rows = sheet.rows.iter().map(row).collect();
+            (rows, sheet.text(sheet.place(0, 0), sheet.end()))
+        };
+        let text = "\none two three\n\n\te\u{301}";
+        for width in 1..40 {
+            let (rows, copied) = look(text, width);
+            // In a narrow window the text needs all the columns.
+            assert_eq!(rows[0].starts_with("> "), width >= 12, "{width}");
+            if width >= 12 {
+                assert!(rows[1..].iter().all(|row| row.starts_with("  ")));
+                assert_eq!(copied, text, "{width}");
+            }
+        }
+        assert_eq!(look("one two three", 12).0, ["> one two", "  three"]);
     }
 
     #[test]

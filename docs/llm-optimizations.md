@@ -80,11 +80,11 @@ In yoke, this happens when tools or changes are turned on or off for a dialog. I
 
 **In short:** set `num-ctx` in `llm.toml`. Without it, Ollama used only 4,096 tokens on the server that was measured, which is too few for tools. 65,536 is a good value for `qwen3.6:35b-a3b`, if the server has 24 GB of memory to spare.
 
-**What it is.** The context is all that the model sees in a request: its instructions, the tools, and the whole dialog with files and replies. **When it is full, Ollama drops the oldest messages and says nothing.** The model then no longer knows what was asked, or what it has tried already.
+**What it is.** The context is all that the model sees in a request: its instructions, the tools, and the whole dialog with files and replies. **When it is full, Ollama by itself drops the oldest messages and says nothing.** The model then no longer knows what was asked, or what it has tried already. yoke forbids that, so Ollama refuses such a request, and a new dialog is needed.
 
 **What yoke needs.** The instructions and tools take under 1,000 tokens. One result of a tool can have 16,000 characters, which yoke counts as 5,300 tokens to be on the safe side. That alone is more than 4,096. yoke sends no more results of tools when the context would be over 80% full. With 32,768 tokens, that is after about 26,000, and with 65,536 after about 52,000.
 
-yoke knows the size only from `num-ctx` here, as this server did not give one. Without the setting, there is no such limit and no share of the context in the header.
+yoke knows the size from `num-ctx`, or else from Ollama's list of loaded models, which it asks when a dialog opens and after a reply. Before either is known, there is no such limit and no share of the context in the header.
 
 **What it costs in memory,** measured on 30 December 2026 with the same server and model as above, and drafting off:
 

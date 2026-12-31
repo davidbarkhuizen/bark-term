@@ -300,6 +300,11 @@ pub fn details(server: &Server, model: &str) -> Result<Details, String> {
     }
     let shown = server.post(&agent, "/api/show", &json!({ "model": model }))?;
     let mut details = wire::ollama_details(&shown);
+    if details.context.is_none() {
+        // It is only decided when the model is loaded.
+        let running = server.get(&agent, "/api/ps").ok();
+        details.context = running.and_then(|running| wire::loaded_context(&running, model));
+    }
     details.remote = if server.is_remote() {
         Some(true)
     } else {

@@ -62,8 +62,9 @@ fn dialog_set(more: &str) -> (Run, Receiver<Asked>) {
     let address = listener.local_addr().unwrap();
     let (send, asked) = channel();
     thread::spawn(move || {
+        let mut loaded = false;
         for stream in listener.incoming() {
-            serve(stream.unwrap(), &send);
+            serve(stream.unwrap(), &send, &mut loaded);
         }
     });
     let folder = tempfile::tempdir().unwrap();
@@ -85,7 +86,8 @@ fn dialog_set(more: &str) -> (Run, Receiver<Asked>) {
     (run, asked)
 }
 
-fn serve(mut stream: TcpStream, asked: &Sender<Asked>) {
+/// The first question loads a model, and only then has `late` a size.
+fn serve(mut stream: TcpStream, asked: &Sender<Asked>, loaded: &mut bool) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let (mut first, mut line, mut length) = (String::new(), String::new(), 0);
     reader.read_line(&mut first).unwrap();
@@ -124,7 +126,11 @@ fn serve(mut stream: TcpStream, asked: &Sender<Asked>) {
             body: body.to_string(),
             stream,
         };
+        *loaded = true;
         asked.send(asks).unwrap();
+    } else if first.starts_with("GET /api/ps") && *loaded {
+        let models = r#"{"models":[{"name":"late:latest","context_length":100}]}"#;
+        write!(stream, "{models}").unwrap();
     } else {
         write!(stream, "{{\"models\":[]}}").unwrap();
     }
@@ -560,6 +566,91 @@ fn the_model_and_its_thinking_can_be_changed() {
 }
 
 #[test]
+fn the_share_of_the_context_is_after_the_server() {
+    let (mut run, asked) = dialog_with("num-ctx = 100");
+    // Nothing is known before the first reply has ended.
+    assert!(!run.screen()[1].contains('%'));
+    run.typed("one");
+    run.press("enter");
+    let first = next(&asked);
+    run.header("  waiting 0:0");
+    assert!(!run.screen()[1].contains('%'));
+    first.end();
+    run.header(" 7%  7 of 100  small");
+    // It stays while the next one arrives.
+    run.typed("two");
+    run.press("enter");
+    let mut second = next(&asked);
+    second.reply("part");
+    run.header(" 7%  replying 0:0");
+    let row = run.screen().swap_remove(1);
+    assert!(row.starts_with(" Ollama at 127.0.0.1:"), "{row}");
+    run.press("f9");
+    run.press("esc");
+    second.closed();
+    run.header(" 7%  7 of 100  small");
+}
+
+#[test]
+fn without_a_count_there_is_no_percentage() {
+    let (mut run, asked) = dialog_with("num-ctx = 100");
+    run.typed("one");
+    run.press("enter");
+    next(&asked).end();
+    run.header(" 7%  7 of 100");
+    run.typed("two");
+    run.press("enter");
+    // An older number would be too low.
+    next(&asked).send(r#"{"done":true,"done_reason":"stop"}"#);
+    run.until("no share", |app| {
+        let header = app.documents[0].dialog.as_ref().unwrap().header(None);
+        !header.contains('%') && !header.contains("7 of") && !header.contains("waiting")
+    });
+}
+
+#[test]
+fn a_size_that_is_known_late_counts_from_then_on() {
+    let (mut run, asked) = dialog();
+    let text = run.file("config/llm.toml");
+    let text = text.replace("model = \"small\"", "model = \"late\"");
+    fs::write(run.path("config/llm.toml"), text).unwrap();
+    run.press("f4");
+    run.header("late  think: default");
+    run.typed("one");
+    run.press("enter");
+    next(&asked).end();
+    run.header(" 7%");
+    run.header("  7 of 100  late");
+}
+
+#[test]
+fn the_users_text_has_a_mark() {
+    let (mut run, asked) = dialog();
+    let rows = |run: &mut Run| -> Vec<String> {
+        let screen = run.screen();
+        screen.iter().map(|row| without_bar(row).into()).collect()
+    };
+    let screen = rows(&mut run);
+    assert_eq!(screen.iter().filter(|row| *row == ">").count(), 1);
+    run.typed("one");
+    run.press("alt+enter");
+    run.press("alt+enter");
+    run.typed("日本");
+    let screen = rows(&mut run);
+    let first = screen.iter().position(|row| row == "> one").unwrap();
+    assert_eq!(screen[first + 1], "", "{screen:#?}");
+    assert!(screen[first + 2].starts_with("  日"), "{screen:#?}");
+    run.press("enter");
+    next(&asked).end();
+    run.header("7 tokens");
+    // The first row of the messages is out of sight.
+    run.shows("> one");
+    let screen = rows(&mut run);
+    assert_eq!(screen[2..4], ["> one", ""], "{screen:#?}");
+    assert!(screen[4].starts_with("  日"), "{screen:#?}");
+}
+
+#[test]
 fn without_a_model_sending_asks_for_one() {
     let (mut run, asked) = dialog();
     let path = run.path("config/llm.toml");
@@ -788,7 +879,7 @@ fn steps_are_shown_folded_and_sent_again() {
     let screen = run.screen_of(30);
     let rows = [
         "You",
-        "one",
+        "> one",
         "",
         "small",
         "▸ thinking: 6 characters",

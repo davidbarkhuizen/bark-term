@@ -75,6 +75,20 @@ pub fn tokens(count: u64) -> String {
     }
 }
 
+/// How much of a context is used. It never says that nothing is used, nor that
+/// all is if there is room. None if that makes no sense.
+pub fn share(used: u64, size: u64) -> Option<String> {
+    if used == 0 {
+        return None;
+    }
+    let percent = (u128::from(used) * 100).checked_div(size.into())?;
+    Some(match percent {
+        0 => "<1%".into(),
+        1..1_000 => format!("{percent}%"),
+        _ => ">999%".into(),
+    })
+}
+
 /// The first words of a message, safe to show.
 pub fn first_words(text: &str, most: usize) -> String {
     let mut words = String::new();
@@ -110,4 +124,29 @@ pub fn total(exchange: &Exchange) -> String {
 
 pub fn thought(text: &str) -> String {
     format!("thinking: {} characters", text.chars().count())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_percentage_is_never_too_good() {
+        for (used, size, expected) in [
+            (1, 1_000_000, "<1%"),
+            (9_999, 1_000_000, "<1%"),
+            (10_000, 1_000_000, "1%"),
+            (4, 5, "80%"),
+            (99_999, 100_000, "99%"),
+            (100_000, 100_000, "100%"),
+            (5, 4, "125%"),
+            (9_999, 1_000, "999%"),
+            (10_000, 1_000, ">999%"),
+            (u64::MAX, u64::MAX, "100%"),
+            (u64::MAX, 1, ">999%"),
+        ] {
+            assert_eq!(share(used, size).as_deref(), Some(expected), "{used}");
+        }
+        assert_eq!((share(1, 0), share(0, 1), share(0, 0)), (None, None, None));
+    }
 }
