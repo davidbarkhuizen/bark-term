@@ -264,6 +264,7 @@ The tab, for both servers:
 14. With tools on `ask`, allow edits, and ask for changes in two files. Look at them, press `c`, look at the tabs, and undo one. Refuse another change.
 15. Stop the reply after a change was made, and send the question again. The model is told about its change. If it proposes the same one again, refuse it.
 16. With tools on `ask`, an instruction under `[prompt]`, and no workspace, ask for the days until a date. The model opens `time` without a question, the header names it, and the reply follows the instruction. **Show LLM System Prompt** shows it. In a workspace, ask for the days until a date that is in a file: only the file's result is asked about.
+17. With tools on `on` and edits allowed, ask for a new file in a new folder. Nothing is there before `c`, and then it is in front. Ask for a file to be read and replaced completely. Then turn on yolo mode, and ask for a new file and a change: both are on disk without a question.
 
 ### Results on 29 December 2026
 
@@ -332,7 +333,19 @@ In the task that went wrong, the text was there twice. The model corrected that 
 
 On 30 December 2026, the 20 tasks were done again with yoke 0.1.5 and the same local model with [draft tokens turned off](llm-optimizations.md): 20 of 20 right, every change fitting at the first try in 18, 50 steps in all, 30 to 84 seconds for a task. A download ran on the server at the same time.
 
-**Changing files in the tab.** By script on the same day, with debug builds, real keys in tmux and a small made-up workspace:
+**Creating and replacing files.** By script on 31 December 2026, with `--ask SERVER FOLDER --edits` built from the first commit of #110: the 20 tasks above again with all three tools, and 20 new ones, such as a new module with the line that declares it, a file in a new folder, empty files, files that exist already or are ignored, and files to be rewritten completely. The limit was 80% right.
+
+| | Ollama, thinking off | DeepSeek |
+|---|---|---|
+| New tasks right | 15 of 19, or 79% | 19 of 20 |
+| Old tasks right | 10 of 10; the others were not run | 20 of 20 |
+| `create_file` or `replace_file` where `edit_file` is right | Never | Never |
+
+The local model is just below the limit. In 3 of its 4 misses, its call was garbled, and Ollama answered with an error (`status 500: expected element type <function> but have <parameter>`) before yoke got anything. That was not seen in the earlier trials. In the fourth, it imported a module by another name than it was told. The owner decided to release all the same, as the fault is not in yoke. The task with a file of more than 16,000 characters was not given to the local model. DeepSeek did it with one `create_file` and three `edit_file`. In its one miss, DeepSeek also created an empty `tests/__init__.py`, which nobody had asked for.
+
+Check 17 passed with DeepSeek, with a debug build, real keys in tmux and a made-up workspace. It was not done with the local model.
+
+**Changing files in the tab.** By script on 29 December, with debug builds, real keys in tmux and a small made-up workspace:
 
 | Check | Ollama | DeepSeek |
 |---|---|---|
