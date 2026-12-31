@@ -277,6 +277,76 @@ fn a_question_ends_after_a_number_of_steps() {
     assert!(asked.try_recv().is_err());
 }
 
+/// Saves other settings from outside, as the user does in a tab.
+fn set(run: &mut Run, from: &str, to: &str) {
+    let path = run.app.files.llm.clone().unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from), "{text}");
+    let text = text.replace(from, to);
+    fs::write(&path, &text).unwrap();
+    run.app
+        .llm_settings_saved(crate::llm::check(&text).unwrap());
+}
+
+#[test]
+fn the_user_sets_how_many_steps_there_are() {
+    let (mut run, asked) = workspace("tools = 'on'");
+    set(&mut run, "server =", "max-steps = 2\nserver =");
+    run.header("small");
+    run.send("one");
+    // Several calls are one step, and all of them are run.
+    run.next(&asked).call(&[READ, READ, READ]);
+    let second = run.next(&asked);
+    run.header("1 of 2 steps");
+    // What has begun keeps its limit.
+    set(&mut run, "max-steps = 2", "max-steps = 1");
+    second.call(&[READ, READ]);
+    let third = run.next(&asked);
+    assert_eq!(third.results(), ["1: text\n"; 5]);
+    third.call(&[READ, READ]);
+    let mut last = run.next(&asked);
+    let refused = format!("error: {}", tools::NO_MORE);
+    assert_eq!(last.results()[5..], [refused.clone(), refused]);
+    run.header("2 of 2 steps");
+    last.reply("done");
+    last.end();
+    run.shows("[stopped after 2 steps]");
+
+    // Going on takes all of it along, with the new limit.
+    run.send("go on");
+    let next = run.next(&asked);
+    assert_eq!(next.results().len(), 7);
+    next.call(&[READ]);
+    run.next(&asked).call(&[READ]);
+    let mut last = run.next(&asked);
+    last.reply("done");
+    last.end();
+    run.shows("[stopped after 1 step]");
+
+    // Without one. The setting does not change what happened before.
+    set(&mut run, "max-steps = 1", "max-steps = 'unlimited'");
+    run.send("more");
+    for _ in 0..40 {
+        run.next(&asked).call(&[READ]);
+    }
+    let mut last = run.next(&asked);
+    run.header("  40 steps");
+    assert!(
+        last.results()[9..]
+            .iter()
+            .all(|result| result == "1: text\n")
+    );
+    last.reply("done");
+    last.end();
+    run.header("7 tokens");
+    let ends: Vec<_> = front(&run.app)
+        .exchanges()
+        .iter()
+        .map(crate::words::stopped_after)
+        .collect();
+    assert_eq!(ends, [Some(2), Some(1), None]);
+}
+
 #[test]
 fn results_that_do_not_fit_are_not_sent() {
     let (mut run, asked) = workspace("tools = 'on'\nnum-ctx = 100");

@@ -32,7 +32,8 @@ pub use self::edit::{Change, Kind, Seen, together, visible};
 pub use self::known::Known;
 pub use self::servers::{Served, Servers};
 
-/// How often a model may use tools for one question.
+/// How often a model may use tools for one question, unless the user has set
+/// something else.
 pub const STEPS: usize = 20;
 
 /// The names of tools that are treated differently.
@@ -54,6 +55,8 @@ const LINES: usize = 100;
 /// The most files that a search names in one note.
 const NAMED: usize = 10;
 
+/// Also in the files of dialogs, where it tells how a question ended: see
+/// `stopped_after`. If it changes, the old text still has to be known.
 pub const NO_MORE: &str = "no more tools for this question: answer with what you have";
 /// What a classifier refused. It does not say who that was, or why.
 pub const NOT_ALLOWED: &str = "not allowed";
@@ -185,9 +188,10 @@ pub fn is_harmless(call: &Call) -> bool {
     is_opening(call) || time::has(&call.name) || external::has(&call.name)
 }
 
-/// Whether a model may use tools again, after this many steps.
-pub fn may_go_on(steps: usize) -> bool {
-    steps < STEPS
+/// Whether a model may use tools again, after this many steps. There may be no
+/// limit.
+pub fn may_go_on(steps: usize, most: Option<usize>) -> bool {
+    most.is_none_or(|most| steps < most)
 }
 
 /// Something for a third party.

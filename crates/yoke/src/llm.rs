@@ -44,7 +44,7 @@ pub struct Settings {
     instructions: Instructions,
     external: Proxy,
     /// New sessions begin with it.
-    approval: Approval,
+    common: Common,
     /// The user's, for tool servers. They pass it on to sites that ask programs
     /// for one.
     email: Option<String>,
@@ -56,6 +56,23 @@ pub fn phase_text(phase: Phase) -> &'static str {
         Phase::Sent => "waiting",
         Phase::LoadingModel => "loading the model",
         Phase::ReadingMessages => "reading the messages",
+    }
+}
+
+/// What counts for all dialogs, also those that have begun.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Common {
+    pub approval: Approval,
+    /// How many steps a question may have. None for no limit.
+    pub max_steps: Option<usize>,
+}
+
+impl Default for Common {
+    fn default() -> Self {
+        Self {
+            approval: Approval::Settings,
+            max_steps: Some(tools::STEPS),
+        }
     }
 }
 
@@ -112,7 +129,7 @@ impl Default for Settings {
             toolboxes: Toolboxes::default(),
             instructions: Instructions::default(),
             external: Proxy::default(),
-            approval: Approval::Settings,
+            common: Common::default(),
             email: None,
         }
     }
@@ -139,8 +156,20 @@ impl Settings {
                 settings.email = Some(email.ok_or("email must be an address for mail")?.into());
                 continue;
             }
+            if section == "max-steps" {
+                let number = values.as_integer().and_then(|n| usize::try_from(n).ok());
+                settings.common.max_steps = match number {
+                    Some(most) if most > 0 => Some(most),
+                    None if values.as_str() == Some("unlimited") => None,
+                    _ => {
+                        let error = "max-steps must be a number from 1, or \"unlimited\"";
+                        return Err(error.into());
+                    }
+                };
+                continue;
+            }
             if section == "approval" {
-                settings.approval = match values.as_str() {
+                settings.common.approval = match values.as_str() {
                     Some("settings") => Approval::Settings,
                     Some("classifier") => Approval::Classifier(Classifier::StandIn(stand_in)),
                     Some("yolo") => Approval::Yolo,
@@ -206,7 +235,7 @@ impl Settings {
             }
         }
         // In whichever order they are in the file.
-        if let Approval::Classifier(Classifier::StandIn(answer)) = &mut settings.approval {
+        if let Approval::Classifier(Classifier::StandIn(answer)) = &mut settings.common.approval {
             *answer = stand_in;
         }
         if !matches!(
@@ -243,8 +272,7 @@ pub struct Start {
     pub external: Proxy,
     /// The user's address, for tool servers.
     pub email: Option<String>,
-    /// What the settings say about it. It is for all dialogs.
-    pub approval: Approval,
+    pub common: Common,
     context: Option<u32>,
 }
 
@@ -310,7 +338,7 @@ pub fn start(folder: &Path, want: Option<Want>) -> Result<Start, String> {
         instructions: settings.instructions,
         external: settings.external,
         email: settings.email,
-        approval: settings.approval,
+        common: settings.common,
         context,
     })
 }
@@ -326,6 +354,11 @@ server = \"deepseek\"
 # \"classifier\", or \"yolo\" to allow everything without a question, also what is
 # off below.
 # approval = \"yolo\"
+
+# How many steps a model may make for one question. In a step it uses one or
+# more tools, and gets the results. A number, or \"unlimited\": then only Esc, an
+# error or a full context stops it. With DeepSeek, every step costs money.
+# max-steps = 20
 
 # Your email address, for tool servers. They give it only to the few sites that
 # refuse programs without one, such as Wikipedia. The model never sees it.
@@ -396,9 +429,9 @@ address = \"http://127.0.0.1:8081\"
 # instructions = \"Explain each change.\"
 ";
 
-/// What the settings say about approval, if they can be read.
-pub fn check(text: &str) -> Result<Approval, String> {
-    Settings::parse(text).map(|settings| settings.approval)
+/// What the settings say for all dialogs, if they can be read.
+pub fn check(text: &str) -> Result<Common, String> {
+    Settings::parse(text).map(|settings| settings.common)
 }
 
 pub fn kind_name(kind: Kind) -> &'static str {
@@ -850,7 +883,7 @@ pub fn ask_each_line(
                 } else {
                     writeln!(out)?;
                     eprintln!("[{count}]");
-                    last = !tools::may_go_on(steps);
+                    last = !tools::may_go_on(steps, start.common.max_steps);
                     steps += 1;
                     let cancel = Arc::new(AtomicBool::new(false));
                     doing = Some(Doing::Running(Arc::clone(&cancel)));
@@ -954,7 +987,7 @@ mod tests {
         );
         let settings = Settings::parse("server = 'ollama'").unwrap();
         assert_eq!(settings.server, Kind::Ollama);
-        assert_eq!(settings.approval, Approval::Settings);
+        assert_eq!(settings.common, Common::default());
         assert_eq!(settings.email, None);
         let settings = Settings::parse("email = 'me+x@mail.example.com'").unwrap();
         assert_eq!(settings.email.as_deref(), Some("me+x@mail.example.com"));
@@ -982,11 +1015,22 @@ mod tests {
             ),
             ("[classifier]\nstand-in = 'refuse'", Ok(Approval::Settings)),
         ] {
-            assert_eq!(check(text), expected, "{text}");
+            assert_eq!(check(text).map(|set| set.approval), expected, "{text}");
+        }
+        let steps = |text: &str| check(text).map(|set| set.max_steps);
+        assert_eq!(steps(""), Ok(Some(20)));
+        assert_eq!(steps("max-steps = 1"), Ok(Some(1)));
+        assert_eq!(steps("max-steps = 5000"), Ok(Some(5000)));
+        assert_eq!(steps("max-steps = 'unlimited'"), Ok(None));
+        for wrong in ["0", "-1", "2.5", "true", "'20'", "'none'", "[1]"] {
+            let error = "max-steps must be a number from 1, or \"unlimited\"";
+            let found = steps(&format!("max-steps = {wrong}"));
+            assert_eq!(found, Err(error.into()), "{wrong}");
         }
         for (text, expected) in [
             ("[ollama]\nx =", "line 2"),
             ("model = 'x'", "no setting \"model\""),
+            ("[ollama]\nmax-steps = 5", "no setting \"max-steps\""),
             ("approval = 'on'", "approval must be"),
             ("email = 1", "email must be"),
             ("[classifier]\nstand-in = 'yes'", "stand-in must be"),

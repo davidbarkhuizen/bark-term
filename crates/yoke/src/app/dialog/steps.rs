@@ -18,7 +18,7 @@ use crate::approval::{
 };
 use crate::dialogs::{End, Exchange, Step};
 use crate::disk::Id;
-use crate::llm::{Start, Tools};
+use crate::llm::{Common, Start, Tools};
 use crate::prompt::{Action, Item, List, Prompt, ToolAnswer};
 use crate::tools::external::{self, Asking};
 use crate::tools::{self, Asks, Boxes, Outcome, Served, Servers, State, Toolbox, servers};
@@ -34,6 +34,8 @@ pub(super) struct Running {
     /// The size of the context, if it is known.
     context: Option<u64>,
     approval: Approval,
+    /// A change to the setting applies to the next question.
+    pub max_steps: Option<usize>,
     /// Of the request or the tools. What comes with another one is late.
     number: u64,
     doing: Doing,
@@ -84,11 +86,17 @@ impl Drop for Cancel {
 }
 
 impl Running {
-    pub fn new(start: Start, context: Option<u64>, approval: Approval) -> Self {
+    pub fn new(
+        start: Start,
+        context: Option<u64>,
+        approval: Approval,
+        max_steps: Option<usize>,
+    ) -> Self {
         Self {
             start,
             context,
             approval,
+            max_steps,
             number: 0,
             doing: Doing::Nothing,
             what: "waiting".into(),
@@ -482,7 +490,7 @@ impl App {
             return;
         }
         running.number = number;
-        let why = if !tools::may_go_on(steps) {
+        let why = if !tools::may_go_on(steps, running.max_steps) {
             Some(tools::NO_MORE)
         } else if running.decides(About::Results) == Ruling::Refuse {
             Some(REFUSED)
@@ -980,9 +988,11 @@ impl App {
 
     // ---- who approves ----
 
-    /// What the settings say counts when it changes. Otherwise the user has
-    /// decided something else for this session.
-    pub(super) fn approval_is_set(&mut self, approval: Approval) {
+    /// What the settings say about approval counts when it changes. Otherwise
+    /// the user has decided something else for this session.
+    pub(super) fn common_is_set(&mut self, common: Common) {
+        let approval = common.approval;
+        self.max_steps = common.max_steps;
         if self.approval_set != approval {
             self.approval_set = approval;
             self.set_approval(approval);

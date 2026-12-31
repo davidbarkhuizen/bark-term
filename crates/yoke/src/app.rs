@@ -209,6 +209,8 @@ pub struct App {
     approval: Approval,
     /// What the settings said about that when they were last read.
     approval_set: Approval,
+    /// How many steps a question may have, in every dialog. None for no limit.
+    max_steps: Option<usize>,
     /// What yolo mode took the place of.
     before_yolo: Approval,
     judge: Judge,
@@ -329,6 +331,7 @@ impl App {
             copies: Vec::new(),
             approval: Approval::Settings,
             approval_set: Approval::Settings,
+            max_steps: Some(crate::tools::STEPS),
             before_yolo: Approval::Settings,
             judge: approval::judge(),
             patience: approval::PATIENCE,

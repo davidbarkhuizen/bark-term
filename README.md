@@ -127,7 +127,7 @@ Drag the bar on the right of the messages to scroll them. At the end, they follo
 | `ask` | yoke shows what the model's tools found, and sends it if you agree: `s` sends, `a` sends and stops asking in this dialog, `r` refuses. `Esc` closes the question, so that you can look at the results first; `Enter` in the box asks again |
 | `on` | What they find is sent at once |
 
-Each call is a row that shows, when you open it, exactly what the model got. Tools do not reach files that Git ignores, files outside the workspace, or yoke's own settings and dialogs. In a folder without Git nothing is ignored, and yoke says so. They do not know which files are secret: one that Git tracks can be sent. The model stops after 20 steps. In a dialog that used tools, a web link shows its address and asks before it opens.
+Each call is a row that shows, when you open it, exactly what the model got. Tools do not reach files that Git ignores, files outside the workspace, or yoke's own settings and dialogs. In a folder without Git nothing is ignored, and yoke says so. They do not know which files are secret: one that Git tracks can be sent. A question ends after 20 steps, or as many as `max-steps` in the settings says: send another message to go on. In a step, the model uses one or more tools. In a dialog that used tools, a web link shows its address and asks before it opens.
 
 **Allow or Stop LLM Edits** lets the model also propose to change, create and replace files, if tools are on. It does so for one dialog, and is off at first. You see each change in full, and nothing happens until you agree: `c` makes and saves everything of the step, `r` refuses it, and `Esc` lets you look first. To agree in advance, there is [yolo mode](#yolo-mode).
 
@@ -261,6 +261,7 @@ The top row also shows how much of the model's context the dialog fills, and say
 
 ```toml
 server = "ollama"      # or "deepseek"
+max-steps = 20         # for one question. A higher number, or "unlimited"
 
 [ollama]
 address = "http://localhost:11434"
@@ -276,6 +277,8 @@ think = "high"         # or "off", "low", "max"
 tools = "off"
 edits = "off"
 ```
+
+With `max-steps = "unlimited"`, only `Esc`, an error or a nearly full context stops a model. The top row counts the steps. With DeepSeek each one costs money, and in yolo mode nobody looks, so a high number such as 200 is safer. With Ollama, set `num-ctx` too: otherwise yoke may not know when the context is full. A change counts from the next question, in open dialogs too.
 
 The key for DeepSeek comes from the variable `DEEPSEEK_API_KEY`, or from the file `~/.config/yoke/deepseek.key`, which only you may be able to read (`chmod 600`).
 

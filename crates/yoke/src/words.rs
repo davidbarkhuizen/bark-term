@@ -7,6 +7,16 @@ use crate::approval::By;
 use crate::dialogs::{Attachment, Exchange};
 use crate::tools::{self, Outcome};
 
+/// After how many steps a question had to end, if it did for that reason. The
+/// limit may have been another one then, so the steps themselves have to tell.
+pub fn stopped_after(exchange: &Exchange) -> Option<usize> {
+    let (last, before) = exchange.steps.split_last()?;
+    let refused = |(_, outcome): &(Call, Outcome)| {
+        outcome.failed && outcome.result.strip_prefix("error: ") == Some(tools::NO_MORE)
+    };
+    (!last.calls.is_empty() && last.calls.iter().all(refused)).then_some(before.len())
+}
+
 /// A call and what came of it, safe to show.
 pub fn row(call: &Call, outcome: &Outcome) -> String {
     let mut label = printable(&outcome.label);

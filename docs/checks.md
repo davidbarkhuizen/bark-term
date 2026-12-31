@@ -165,6 +165,9 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | TOOL-74, TOOL-75, TOOL-77 | `a_result_begins_with_what_yoke_says`, `a_long_result_is_read_on_without_the_server` | |
 | TOOL-76 | `errors_are_explained_to_the_model_and_the_user`, `a_dialog_keeps_the_tools_that_it_had` | |
 | TOOL-78 | `yolo_mode_does_not_turn_on_a_server` | |
+| TOOL-79 | `the_settings_for_models_are_read_and_mistakes_explained`, `the_user_sets_how_many_steps_there_are`, `the_terminal_uses_the_limit_too` | |
+| TOOL-80, TOOL-81, TOOL-82 | `the_user_sets_how_many_steps_there_are` | |
+| TOOL-83 | `the_user_sets_how_many_steps_there_are`, `the_end_says_after_how_many_steps_a_question_was_stopped` | |
 | SRV-1 | `a_box_of_a_server_is_like_one_of_yokes` | |
 | SRV-2 | `what_is_not_clear_is_not_offered`, `what_a_dialog_keeps_is_checked_again` | |
 | SRV-3 | `a_box_can_be_of_a_server`, `mistakes_are_explained`, `yolo_mode_does_not_turn_on_a_server` | |

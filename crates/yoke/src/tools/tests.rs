@@ -446,7 +446,8 @@ fn the_model_is_told_the_real_limits() {
     };
     assert!(told("read_file").contains(&format!("most {LONGEST} characters")));
     assert!(told(SEARCH).contains(&format!("most {LINES} lines")));
-    assert!(may_go_on(STEPS - 1) && !may_go_on(STEPS));
+    assert!(may_go_on(4, Some(5)) && !may_go_on(5, Some(5)));
+    assert!(may_go_on(usize::MAX, None));
 }
 
 #[test]

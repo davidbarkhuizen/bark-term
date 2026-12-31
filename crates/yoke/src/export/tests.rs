@@ -363,6 +363,28 @@ fn a_reply_that_arrives_is_marked() {
 }
 
 #[test]
+fn the_end_says_after_how_many_steps_a_question_was_stopped() {
+    let end = |steps: usize, last: &str, failed: Option<&str>| {
+        let mut one = exchange("a", "b", Some(End::Whole));
+        let read = |result, why| step("", "", vec![call("read_file", "{}", result, why)]);
+        one.steps = (0..steps).map(|_| read("x", None)).collect();
+        one.steps.push(read(last, failed));
+        let text = markdown(&[one], Version::Summary);
+        text.contains("stopped after").then(|| {
+            let rest = text.split("stopped after ").nth(1).unwrap();
+            rest.split(']').next().unwrap().to_owned()
+        })
+    };
+    let refused = "error: no more tools for this question: answer with what you have";
+    // As 0.2.4 wrote it, when there was only one limit.
+    assert_eq!(end(20, refused, Some("")).as_deref(), Some("20 steps"));
+    assert_eq!(end(1, refused, Some("")).as_deref(), Some("1 step"));
+    // It ended by itself, or a file has the same text in it.
+    assert_eq!(end(25, "x", None), None);
+    assert_eq!(end(3, refused, None), None);
+}
+
+#[test]
 fn names_come_from_the_first_question() {
     let long = "a".repeat(60);
     let cut = "a".repeat(50);

@@ -112,7 +112,9 @@ fn start_in(
 ) -> Child {
     let settings = folder.join("yoke");
     fs::create_dir_all(&settings).unwrap();
-    let text = format!("[ollama]\naddress = \"{address}\"\nmodel = \"small\"\n");
+    // What a test wants at the top of the settings.
+    let first = fs::read_to_string(folder.join("first")).unwrap_or_default();
+    let text = format!("{first}\n[ollama]\naddress = \"{address}\"\nmodel = \"small\"\n");
     fs::write(settings.join("llm.toml"), text).unwrap();
     Command::new(env!("CARGO_BIN_EXE_yoke"))
         .args(["--ask", "ollama"])
@@ -270,6 +272,34 @@ fn a_model_can_read_a_workspace() {
 
     let kept = fs::read_to_string(workspace.join("a.txt")).unwrap();
     assert_eq!(kept, "from the file\n");
+}
+
+#[test]
+fn the_terminal_uses_the_limit_too() {
+    let place = tempfile::tempdir().unwrap();
+    let workspace = place.path().join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    fs::write(workspace.join("a.txt"), "from the file\n").unwrap();
+    fs::write(place.path().join("first"), "max-steps = 2").unwrap();
+    let (address, sent) = ollama();
+    let mut child = start_in(
+        place.path(),
+        &address,
+        "http://127.0.0.1:1",
+        Some(&workspace),
+        &[],
+    );
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"for ever\n")
+        .unwrap();
+    assert!(child.wait_with_output().unwrap().status.success());
+    let sent: Vec<_> = sent.try_iter().collect();
+    let last = sent.last().unwrap();
+    assert_eq!(last.matches("1: from the file").count(), 2);
+    assert_eq!(last.matches("error: no more tools").count(), 1);
 }
 
 /// Answers a question for the external model, and passes it on.

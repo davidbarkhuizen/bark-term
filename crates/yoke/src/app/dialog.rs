@@ -27,12 +27,12 @@ use crate::approval::{Approval, Verdict};
 use crate::dialogs::{Attachment, Done, End, Entry, Exchange, Job, Step, now};
 use crate::disk::Id;
 use crate::document::Document;
-use crate::llm::{self, Start, Tools, Want, Wanted};
+use crate::llm::{self, Common, Start, Tools, Want, Wanted};
 use crate::prompt::{Action, Item, List, Prompt};
 use crate::system;
 use crate::tools::servers::{self, Kept};
 use crate::tools::{self, Outcome, Seen, external, visible};
-use crate::words::{first_words, label, row, size, thought, tokens, total};
+use crate::words::{first_words, label, row, size, stopped_after, thought, tokens, total};
 
 /// The most characters of the first message in the title.
 const TITLE: usize = 30;
@@ -144,6 +144,16 @@ impl Dialog {
             let seconds = running.since.elapsed().as_secs();
             let (minutes, seconds) = (seconds / 60, seconds % 60);
             header += &format!("  {} {minutes}:{seconds:02}", running.what);
+            // The clock begins again with each request, so only this says how
+            // long a question has been going on.
+            let last = self.exchanges.last();
+            let done = last.map_or(0, |e| stopped_after(e).unwrap_or(e.steps.len()));
+            if done > 0 {
+                header += &match running.max_steps {
+                    Some(most) => format!("  {done} of {}", count(most, "step", "steps")),
+                    None => format!("  {}", count(done, "step", "steps")),
+                };
+            }
         } else if let Some(usage) = self.usage() {
             header += &match self.context() {
                 Some(size) => format!("  {} of {}", tokens(tools::used(usage)), tokens(size)),
@@ -289,12 +299,14 @@ impl Dialog {
         let mut parts = Vec::new();
         let mut rows = 0;
         // `opened` rows are open until the user folds them.
-        let mut fold = |parts: &mut Vec<Part>, row: String, opened: bool, inside: Vec<Part>| {
+        // What is inside is worked out only for them, as there can be many.
+        type Inside<'a> = &'a dyn Fn() -> Vec<Part>;
+        let mut fold = |parts: &mut Vec<Part>, row: String, opened: bool, inside: Inside| {
             let open = self.unfolded.contains(&rows) != opened;
             let mark = if open { '▾' } else { '▸' };
             parts.push(part(Show::Fold(rows), &format!("{mark} {row}")));
             if open {
-                parts.extend(inside);
+                parts.extend(inside());
             }
             rows += 1;
         };
@@ -311,35 +323,32 @@ impl Dialog {
             parts.push(part(Show::Name, &exchange.model));
             for step in &exchange.steps {
                 if !step.thinking.is_empty() {
-                    fold(
-                        &mut parts,
-                        thought(&step.thinking),
-                        false,
-                        dim(&step.thinking),
-                    );
+                    fold(&mut parts, thought(&step.thinking), false, &|| {
+                        dim(&step.thinking)
+                    });
                 }
                 parts.push(part(Show::Markdown, &step.text));
                 for (call, outcome) in &step.calls {
                     let opened = is_open(outcome, step.sent);
-                    let mut inside = change(call, outcome, opened);
-                    inside.extend(asked(call, outcome));
-                    // Before it is made, that is not true yet.
-                    if !opened {
-                        inside.extend(dim(&outcome.result));
-                    }
-                    fold(&mut parts, row(call, outcome), opened, inside);
+                    let inside = || {
+                        let mut inside = change(call, outcome, opened);
+                        inside.extend(asked(call, outcome));
+                        // Before it is made, that is not true yet.
+                        if !opened {
+                            inside.extend(dim(&outcome.result));
+                        }
+                        inside
+                    };
+                    fold(&mut parts, row(call, outcome), opened, &inside);
                 }
             }
             let arriving = exchange.end.is_none();
             if arriving && exchange.reply.is_empty() {
                 parts.push(part(Show::Dim, &exchange.thinking));
             } else if !exchange.thinking.is_empty() {
-                fold(
-                    &mut parts,
-                    thought(&exchange.thinking),
-                    false,
-                    dim(&exchange.thinking),
-                );
+                fold(&mut parts, thought(&exchange.thinking), false, &|| {
+                    dim(&exchange.thinking)
+                });
             }
             parts.push(part(Show::Markdown, &exchange.reply));
             let not_sent = if exchange.made_changes() {
@@ -350,8 +359,8 @@ impl Dialog {
             let steps = exchange.steps.len();
             let end = match &exchange.end {
                 None => continue,
-                Some(End::Whole) if steps > tools::STEPS => {
-                    format!("[stopped after {} steps]", tools::STEPS)
+                Some(End::Whole) if let Some(done) = stopped_after(exchange) => {
+                    format!("[stopped after {}]", count(done, "step", "steps"))
                 }
                 Some(End::Whole) if steps > 0 && exchange.reply.is_empty() => {
                     "[the model gave no answer]".into()
@@ -757,8 +766,8 @@ impl App {
     }
 
     /// Dialogs that have not begun, or cannot go on, use the new settings.
-    pub(super) fn llm_settings_saved(&mut self, approval: Approval) {
-        self.approval_is_set(approval);
+    pub(super) fn llm_settings_saved(&mut self, common: Common) {
+        self.common_is_set(common);
         let waiting = self.documents.iter().filter(|document| {
             let dialog = document.dialog.as_ref();
             dialog.is_some_and(|d| d.exchanges.is_empty() || matches!(d.start, Some(Err(_))))
@@ -779,10 +788,10 @@ impl App {
             Update::Ready(number, _) | Update::Details(number, _) | Update::Models(number, _)
                 if number != dialog.question => {}
             Update::Ready(_, start) => {
-                let approval = (*start).as_ref().ok().map(|start| start.approval);
+                let common = (*start).as_ref().ok().map(|start| start.common);
                 dialog.start = Some(*start);
-                if let Some(approval) = approval {
-                    self.approval_is_set(approval);
+                if let Some(common) = common {
+                    self.common_is_set(common);
                 }
             }
             Update::Details(_, details) => {
@@ -865,6 +874,7 @@ impl App {
     }
 
     pub(super) fn send_message(&mut self) {
+        let max_steps = self.max_steps;
         let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
         let document = self.document();
         let id = document.id;
@@ -936,7 +946,12 @@ impl App {
             usage: None,
             end: None,
         };
-        dialog.running = Some(Running::new(start, dialog.context(), dialog.approval));
+        dialog.running = Some(Running::new(
+            start,
+            dialog.context(),
+            dialog.approval,
+            max_steps,
+        ));
         let line = exchange.question_line();
         dialog.exchanges.push(exchange);
         dialog.version += 1;

@@ -14,7 +14,7 @@ use yoke_tui::{copyable, printable};
 
 use crate::dialogs::{End, Exchange};
 use crate::tools::{self, Outcome};
-use crate::words::{first_words, row, size, total};
+use crate::words::{first_words, row, size, stopped_after, total};
 
 /// The most characters of the first question in the title and in the name.
 const TITLE: usize = 50;
@@ -222,11 +222,13 @@ fn inside(call: &Call, outcome: &Outcome) -> Inside {
 }
 
 fn end(exchange: &Exchange) -> Option<String> {
-    let steps = exchange.steps.len();
     Some(match &exchange.end {
         None => "still arriving".into(),
-        Some(End::Whole) if steps > tools::STEPS => {
-            format!("stopped after {} steps", tools::STEPS)
+        Some(End::Whole) if let Some(done) = stopped_after(exchange) => {
+            format!(
+                "stopped after {done} {}",
+                if done == 1 { "step" } else { "steps" }
+            )
         }
         Some(End::Whole) if exchange.reply.trim().is_empty() => "the model gave no answer".into(),
         Some(End::Whole) => return None,
