@@ -4,8 +4,8 @@ use yoke_llm::Call;
 use yoke_tui::printable;
 
 use crate::approval::By;
-use crate::dialogs::{Attachment, Exchange};
-use crate::tools::{self, Outcome};
+use crate::dialogs::{Attachment, End, Exchange};
+use crate::tools::{self, Outcome, external};
 
 /// The most characters of a note in its row.
 const NOTE: usize = 50;
@@ -16,6 +16,32 @@ pub fn stopped_after(exchange: &Exchange) -> Option<usize> {
     let (last, before) = exchange.steps.split_last()?;
     let refused = |(_, outcome): &(Call, Outcome)| outcome.error() == Some(tools::NO_MORE);
     (!last.calls.is_empty() && last.calls.iter().all(refused)).then_some(before.len())
+}
+
+/// How an exchange ended, if there is something to say about that, safe to show.
+pub fn end(exchange: &Exchange) -> Option<String> {
+    Some(match exchange.end.as_ref()? {
+        End::Whole if let Some(done) = stopped_after(exchange) => {
+            format!("stopped after {}", count(done, "step", "steps"))
+        }
+        End::Whole if exchange.reply.trim().is_empty() => "the model gave no answer".into(),
+        End::Whole => return None,
+        End::CutOff => "cut off by a limit on its length".into(),
+        End::Stopped => "stopped".into(),
+        End::Failed(why) => printable(why),
+    })
+}
+
+/// The steps of a question without a reply.
+pub fn kept(steps: usize) -> String {
+    format!("{} kept", count(steps, "step is", "steps are"))
+}
+
+/// Marks words in a question for others that could be a secret, if there are any.
+pub fn like_a_key(question: &str) -> Option<String> {
+    let look = external::long_words(question);
+    let look = Some(look.join(" ")).filter(|look| !look.is_empty());
+    look.map(|look| format!("[could be a key or encoded text: {look}]"))
 }
 
 /// The row for a note from yoke to the model.
@@ -89,22 +115,44 @@ pub fn share(used: u64, size: u64) -> Option<String> {
 
 /// The first words of a message, safe to show.
 pub fn first_words(text: &str, most: usize) -> String {
-    let mut words = String::new();
-    for word in text.split_whitespace() {
-        let word = printable(word);
-        let gap = usize::from(!words.is_empty());
-        if words.chars().count() + gap + word.chars().count() > most {
-            if words.is_empty() {
-                words.extend(word.chars().take(most));
+    let (words, all) = fitting(text.split_whitespace().map(printable), ' ', most);
+    if all { words } else { words + "…" }
+}
+
+/// As many whole words as fit, and whether those are all. The first one is cut
+/// off if it is too long.
+pub fn fitting(words: impl Iterator<Item = String>, between: char, most: usize) -> (String, bool) {
+    let mut text = String::new();
+    for word in words {
+        let gap = usize::from(!text.is_empty());
+        if text.chars().count() + gap + word.chars().count() > most {
+            if text.is_empty() {
+                text.extend(word.chars().take(most));
             }
-            return words + "…";
+            return (text, false);
         }
         if gap > 0 {
-            words.push(' ');
+            text.push(between);
         }
-        words += &word;
+        text += &word;
     }
-    words
+    (text, true)
+}
+
+/// The most backticks in a row.
+pub fn ticks(text: &str) -> usize {
+    text.split(|c| c != '`').map(str::len).max().unwrap_or(0)
+}
+
+/// Any text as a block of Markdown, exactly as it is. It cannot end the block.
+pub fn block(language: &str, text: &str) -> String {
+    let fence = "`".repeat(ticks(text).max(2) + 1);
+    let end = if text.is_empty() || text.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    format!("{fence}{language}\n{text}{end}{fence}")
 }
 
 /// What all the requests for a reply have read and written.
@@ -113,10 +161,7 @@ pub fn total(exchange: &Exchange) -> String {
     let all = all.chain(exchange.usage);
     let (read, written) = all.fold((0, 0), |(r, w), u| (r + u.read, w + u.written));
     let (read, written) = (tokens(read), tokens(written));
-    let requests = match exchange.steps.len() + 1 {
-        1 => "1 request".into(),
-        count => format!("{count} requests"),
-    };
+    let requests = count(exchange.steps.len() + 1, "request", "requests");
     format!("{requests}, {read} tokens read, {written} written")
 }
 

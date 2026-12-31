@@ -31,10 +31,11 @@ use crate::notes;
 use crate::prompt::{Action, Item, List, Prompt};
 use crate::system;
 use crate::tools::servers::{self, Kept};
-use crate::tools::{self, Outcome, Seen, external, marked};
+use crate::tools::{self, Outcome, Seen, marked};
 use crate::tries::Tries;
 use crate::words::{
-    count, first_words, label, row, share, size, stopped_after, thought, tokens, told, total,
+    self, count, first_words, label, like_a_key, row, share, size, stopped_after, thought, tokens,
+    told, total,
 };
 
 /// The most characters of the first message in the title.
@@ -158,7 +159,7 @@ impl Dialog {
         };
         // What matters most comes first, as a narrow window cuts off the end.
         let kept = if self.not_kept { "  [not kept]" } else { "" };
-        let server = start.server.to_string().replace("http://", "");
+        let server = start.server.short();
         let used = self.usage().zip(self.context());
         let used = used.and_then(|(usage, size)| share(tools::used(usage), size));
         let used = used.map_or(String::new(), |used| format!(" {used}"));
@@ -387,41 +388,33 @@ impl Dialog {
                 });
             }
             parts.push(part(Show::Markdown, &exchange.reply));
-            let steps = exchange.steps.len();
-            let done = count(exchange.completed(), "step", "steps");
             let limited = stopped_after(exchange).is_some();
-            let ended = |why: &str| self.ended(exchange, why, i == newest);
-            let end = match &exchange.end {
-                None => match self.running.as_ref().and_then(|r| r.waits_because()) {
+            let end = match (&exchange.end, words::end(exchange)) {
+                (None, _) => match self.running.as_ref().and_then(|r| r.waits_because()) {
                     Some((why, tries)) => {
                         let tries = count(tries, "try", "tries");
                         let why = printable(why);
                         let kept = match exchange.completed() {
                             0 => tries,
-                            done => {
-                                format!("{tries}, {} kept", count(done, "step is", "steps are"))
-                            }
+                            done => format!("{tries}, {}", words::kept(done)),
                         };
                         format!("[{why}. {kept}. Enter in the empty box tries now, Esc stops]")
                     }
                     None => continue,
                 },
-                Some(End::Whole) if limited && i == newest => {
-                    format!("[stopped after {done}. Enter goes on, or write what to do next]")
+                (_, None) => String::new(),
+                (Some(End::Whole), Some(end)) if limited && i == newest => {
+                    format!("[{end}. Enter goes on, or write what to do next]")
                 }
-                Some(End::Whole) if limited => format!("[stopped after {done}]"),
-                Some(End::Whole) if steps > 0 && exchange.reply.is_empty() => {
-                    "[the model gave no answer]".into()
+                (Some(End::Whole | End::CutOff), Some(end)) => format!("[{end}]"),
+                (Some(End::Stopped | End::Failed(_)), Some(why)) => {
+                    self.ended(exchange, &why, i == newest)
                 }
-                Some(End::Whole) => String::new(),
-                Some(End::CutOff) => "[cut off by a limit on its length]".into(),
-                Some(End::Stopped) => ended("stopped"),
-                Some(End::Failed(why)) => ended(&printable(why)),
             };
             if !end.is_empty() {
                 parts.push(part(Show::Dim, &end));
             }
-            if steps > 0 {
+            if !exchange.steps.is_empty() {
                 // The header only has the last one.
                 parts.push(part(Show::Dim, &total(exchange)));
             }
@@ -438,16 +431,14 @@ impl Dialog {
                 format!("[{why}: not part of what is sent next]")
             };
         }
-        let done = exchange.completed();
-        let steps = count(done, "step is", "steps are");
-        let kept = if !self.wants_tools() {
-            "kept, but not sent while tools are off"
+        let then = if !self.wants_tools() {
+            ", but not sent while tools are off"
         } else if newest {
-            "kept. Enter goes on, or write what to do instead"
+            ". Enter goes on, or write what to do instead"
         } else {
-            "kept"
+            ""
         };
-        format!("[{why}. {steps} {kept}]")
+        format!("[{why}. {}{then}]", words::kept(exchange.completed()))
     }
 
     /// Whether the next question can have tools, as far as is known.
@@ -621,17 +612,11 @@ fn asked(call: &Call, outcome: &Outcome) -> Vec<Part> {
     let Some(question) = question else {
         return Vec::new();
     };
-    let look = external::long_words(&question);
-    let look = (!look.is_empty()).then(|| part(Show::Dim, &like_a_key(&look)));
+    let look = like_a_key(&question).map(|look| part(Show::Dim, &look));
     [part(Show::Plain, &question)]
         .into_iter()
         .chain(look)
         .collect()
-}
-
-/// Marks words in a question that could be a secret.
-fn like_a_key(words: &[&str]) -> String {
-    format!("[could be a key or encoded text: {}]", words.join(" "))
 }
 
 fn title(question: &str) -> String {
@@ -1177,7 +1162,7 @@ impl App {
         if size == 0 || size > LARGEST {
             let why = match size {
                 0 => "empty".into(),
-                _ => format!("over {}", crate::words::size(LARGEST as u64)),
+                _ => format!("over {}", words::size(LARGEST as u64)),
             };
             let name = self.documents[file].name();
             self.notice = format!("not attached: {name} is {why}");

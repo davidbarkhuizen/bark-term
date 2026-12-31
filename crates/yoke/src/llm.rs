@@ -30,7 +30,7 @@ use crate::system;
 use crate::tools::external::{self, Asking, Proxy};
 use crate::tools::{self, Allowed, Asks, Known, Limit, Outcome, Servers, Workspace};
 use crate::tries::{self, Tries};
-use crate::words::count;
+use crate::words::{kept, like_a_key};
 
 const KEY_VARIABLE: &str = "DEEPSEEK_API_KEY";
 const KEY_FILE: &str = "deepseek.key";
@@ -587,10 +587,8 @@ impl Terminal {
     fn ask(&mut self, asks: &Asks, lines: &Sender<Next>) -> io::Result<()> {
         let mut terminal = fs::OpenOptions::new();
         let mut terminal = terminal.read(true).write(true).open("/dev/tty")?;
-        let look = external::long_words(&asks.text);
-        if !look.is_empty() {
-            let look = look.join(" ");
-            writeln!(terminal, "[could be a key or encoded text: {look}]")?;
+        if let Some(look) = like_a_key(&asks.text) {
+            writeln!(terminal, "{look}")?;
         }
         let (heading, text) = (asks.heading(), &asks.text);
         write!(terminal, "{heading}\n  {text}\nw sends, r refuses: ")?;
@@ -1008,10 +1006,7 @@ pub fn ask_each_line(
                 note = Some(notes::limited(steps - 1));
             } else if done > 0 {
                 note = Some(notes::interrupted(done, by_user));
-                eprintln!(
-                    "\n[{} kept for the next question]",
-                    count(done, "step is", "steps are")
-                );
+                eprintln!("\n[{} for the next question]", kept(done));
             }
             reply.clear();
             thinking.clear();

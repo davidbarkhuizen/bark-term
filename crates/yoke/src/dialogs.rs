@@ -22,7 +22,7 @@ use crate::disk::Id;
 use crate::llm::{self, Tools};
 use crate::notes;
 use crate::tools::{Allowed, Asks, Boxes, Outcome, Served, is_edit};
-use crate::words::stopped_after;
+use crate::words::{block, stopped_after};
 
 const EXTENSION: &str = "jsonl";
 
@@ -261,11 +261,7 @@ impl Exchange {
     pub fn sent(&self) -> String {
         let mut sent = String::new();
         for Attachment { name, text } in &self.attached {
-            // Longer than any fence in the text, so that it cannot end early.
-            let runs = text.split(|c| c != '`').map(str::len);
-            let fence = "`".repeat(runs.max().unwrap_or(0).max(2) + 1);
-            let end = if text.ends_with('\n') { "" } else { "\n" };
-            sent += &format!("{name}:\n{fence}\n{text}{end}{fence}\n\n");
+            sent += &format!("{name}:\n{}\n\n", block("", text));
         }
         sent + &self.question
     }

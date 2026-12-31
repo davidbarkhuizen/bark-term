@@ -755,10 +755,9 @@ impl Workspace {
                 let below = usize::from(parts.next().is_some());
                 *direct.entry(first.unwrap_or_default()).or_default() += below;
             }
-            let name = |(path, count): (&PathBuf, &usize)| match count {
+            let name = |(path, below): (&PathBuf, &usize)| match below {
                 0 => self.entry(path),
-                1 => format!("{}/ (1 file)", self.name(path)),
-                _ => format!("{}/ ({count} files)", self.name(path)),
+                _ => format!("{}/ ({})", self.name(path), count(*below, "file", "files")),
             };
             // Only what is shown is looked at.
             names.extend(direct.iter().take(FILES).map(name));

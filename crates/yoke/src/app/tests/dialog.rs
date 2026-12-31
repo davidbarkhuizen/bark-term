@@ -643,7 +643,11 @@ fn the_users_text_has_a_mark() {
     run.press("enter");
     next(&asked).end();
     run.header("7 tokens");
+    // The export says that too.
+    run.shows("[the model gave no answer]");
     // The first row of the messages is out of sight.
+    run.press("f9");
+    run.press("up");
     run.shows("> one");
     let screen = rows(&mut run);
     assert_eq!(screen[2..4], ["> one", ""], "{screen:#?}");

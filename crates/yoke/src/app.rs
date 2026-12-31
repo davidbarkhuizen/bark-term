@@ -2492,14 +2492,13 @@ fn shown_folder(path: &Path) -> String {
 
 fn age(time: SystemTime) -> String {
     let seconds = time.elapsed().unwrap_or_default().as_secs();
-    let (count, unit) = match seconds {
+    let (number, one, many) = match seconds {
         0..60 => return "less than a minute ago".into(),
-        60..3_600 => (seconds / 60, "minute"),
-        3_600..86_400 => (seconds / 3_600, "hour"),
-        _ => (seconds / 86_400, "day"),
+        60..3_600 => (seconds / 60, "minute", "minutes"),
+        3_600..86_400 => (seconds / 3_600, "hour", "hours"),
+        _ => (seconds / 86_400, "day", "days"),
     };
-    let plural = if count == 1 { "" } else { "s" };
-    format!("{count} {unit}{plural} ago")
+    format!("{} ago", count(number as usize, one, many))
 }
 
 #[cfg(test)]

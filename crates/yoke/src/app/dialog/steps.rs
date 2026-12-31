@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use yoke_llm::{Call, Details, Server, Stop, ask};
 use yoke_tui::printable;
 
-use super::{App, AppMessage, Dialog, ONLY_IN_DIALOG, Update, like_a_key};
+use super::{App, AppMessage, Dialog, ONLY_IN_DIALOG, Update};
 use crate::approval::{
     self, About, Approval, By, Classifier, Decision, Policy, Proposed, Ruling, Verdict,
 };
@@ -21,10 +21,10 @@ use crate::disk::Id;
 use crate::llm::{Common, Start, Tools};
 use crate::prompt::{Action, Item, List, Prompt, ToolAnswer};
 use crate::round::Round;
-use crate::tools::external::{self, Asking};
+use crate::tools::external::Asking;
 use crate::tools::{self, Asks, Boxes, Limit, Outcome, Served, Servers, State, Toolbox, servers};
 use crate::tries::{self, Tries};
-use crate::words::{count, size};
+use crate::words::{count, like_a_key, size};
 
 pub(super) const REFUSED: &str = "the user refused";
 
@@ -1040,7 +1040,7 @@ impl App {
         let found: Vec<_> = found.map(|(_, outcome)| outcome.result.len()).collect();
         let bytes: usize = found.iter().sum();
         let results = count(found.len(), "result", "results");
-        let to = running.start.server.to_string().replace("http://", "");
+        let to = running.start.server.short();
         let question = format!("Send {results} ({}) to {to}?{because}", size(bytes as u64));
         let action = |answer| Action::Tools(id, answer);
         let options = vec![
@@ -1300,9 +1300,8 @@ impl App {
 /// The question is whole here too, as its row may be out of sight.
 fn question_for_others(id: Id, asks: Asks) -> (String, Vec<(char, &'static str, Action)>) {
     let mut question = asks.question();
-    let look = external::long_words(&asks.text);
-    if !look.is_empty() {
-        question += &format!(" {}", like_a_key(&look));
+    if let Some(look) = like_a_key(&asks.text) {
+        question += &format!(" {look}");
     }
     // Keys of their own, so that a habit from other questions does not send it.
     let options = vec![
