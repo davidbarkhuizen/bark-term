@@ -185,7 +185,7 @@ fn a_classifier_gets_all_of_an_action_and_only_what_the_user_would_be_asked() {
     let expected = [
         approval::Action::AskOutside {
             question: "which?".into(),
-            to: "brave.ai",
+            to: "brave.ai".into(),
         },
         approval::Action::Change {
             changes: vec![Proposed {

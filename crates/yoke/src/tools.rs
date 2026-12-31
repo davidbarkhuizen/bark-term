@@ -1,5 +1,6 @@
 //! What a language model can do: list, read and search the files of a workspace,
-//! propose changes, ask for the time, and put a question to another model.
+//! propose changes, ask for the time, put a question to another model, and use
+//! the tools of tool servers.
 //! Nothing here changes anything, or knows about servers and the interface.
 //!
 //! A model is not trusted, and neither is a file that it has read. So nothing
@@ -9,6 +10,7 @@ mod boxes;
 mod edit;
 pub mod external;
 mod known;
+pub mod servers;
 mod time;
 
 use std::collections::{BTreeMap, HashMap};
@@ -28,6 +30,7 @@ use yoke_workspace::{
 pub use self::boxes::{Allowed, Boxes, State, Toolbox, is_opening};
 pub use self::edit::{Change, Kind, Seen, together, visible};
 pub use self::known::Known;
+pub use self::servers::{Served, Servers};
 
 /// How often a model may use tools for one question.
 pub const STEPS: usize = 20;
@@ -65,7 +68,7 @@ pub const FULL: &str = "not sent: the context is nearly full. Answer with what y
 
 fn tool(name: &'static str, description: &str, properties: Value, required: &[&str]) -> Tool {
     Tool {
-        name,
+        name: name.into(),
         description: description.to_owned(),
         parameters: json!({ "type": "object", "properties": properties, "required": required }),
     }
@@ -176,8 +179,8 @@ pub fn is_search(call: &Call) -> bool {
     call.name == SEARCH
 }
 
-/// Whether what comes of a call has nothing of the user's in it. It is sent to
-/// the model without a question.
+/// Whether what comes of a call to a tool of yoke's own has nothing of the
+/// user's in it.
 pub fn is_harmless(call: &Call) -> bool {
     is_opening(call) || time::has(&call.name) || external::has(&call.name)
 }
@@ -185,6 +188,62 @@ pub fn is_harmless(call: &Call) -> bool {
 /// Whether a model may use tools again, after this many steps.
 pub fn may_go_on(steps: usize) -> bool {
     steps < STEPS
+}
+
+/// Something for a third party.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asks {
+    /// Exactly what would be sent.
+    pub text: String,
+    /// Who gets it.
+    pub to: String,
+    /// The tool of a server. None if it is a question for another model.
+    pub tool: Option<String>,
+}
+
+impl Asks {
+    /// What the user has to say yes or no to, before the text.
+    pub fn heading(&self) -> String {
+        match &self.tool {
+            None => format!("Send this question to {}?", self.to),
+            Some(tool) => format!("Let {tool} send this to {}?", self.to),
+        }
+    }
+
+    /// The same with the text, all of which is there.
+    pub fn question(&self) -> String {
+        let (heading, text) = (self.heading(), &self.text);
+        match self.tool {
+            None => format!("{heading} \"{text}\""),
+            Some(_) => format!("{heading} {text}"),
+        }
+    }
+
+    /// What the model gets if the user says no.
+    pub fn refused(&self) -> &'static str {
+        match self.tool {
+            None => external::REFUSED,
+            Some(_) => servers::REFUSED,
+        }
+    }
+
+    /// What yoke does then, for the header.
+    pub fn doing(&self) -> String {
+        match &self.tool {
+            None => format!("asking {}", self.to),
+            Some(tool) => format!("using {tool}"),
+        }
+    }
+}
+
+/// What a call sends or sent to a third party, or the arguments for a tool of a
+/// server.
+pub fn asked_outside(call: &Call) -> Option<String> {
+    if boxes::every().iter().any(|tool| tool.name == call.name) {
+        external::question(call)
+    } else {
+        servers::asked(call)
+    }
 }
 
 /// What came of a call.
@@ -203,10 +262,12 @@ pub struct Outcome {
     pub tells: bool,
     /// What the model wants to change. The result says that it was done.
     pub change: Option<Change>,
-    /// What the model wants to ask a third party, exactly as it would be sent.
-    /// The user has not agreed to it yet, and the result says that it was not
-    /// sent.
-    pub asks: Option<String>,
+    /// What the model wants to send to a third party. The user has not agreed
+    /// to it yet, and the result says that it was not sent.
+    pub asks: Option<Asks>,
+    /// There is nothing of the user's in the result, so the model gets it
+    /// without a question.
+    pub harmless: bool,
     /// Who has allowed it. None if nobody had to, or did.
     pub by: Option<By>,
     /// What a classifier said about it.
@@ -224,6 +285,7 @@ impl Outcome {
             tells: false,
             change: None,
             asks: None,
+            harmless: is_harmless(call),
             by: None,
             verdict: None,
         }
@@ -248,6 +310,7 @@ impl Outcome {
             tells: false,
             change: None,
             asks: None,
+            harmless: is_harmless(call),
             by: None,
             verdict: None,
         }
@@ -271,8 +334,8 @@ impl Outcome {
     /// Whether it says something about the user's files, which the model gets
     /// only if that is allowed. Most errors have nothing in them that the model
     /// did not say itself.
-    pub fn is_found(&self, call: &Call) -> bool {
-        self.change.is_none() && (!self.failed || self.tells) && !is_harmless(call)
+    pub fn is_found(&self) -> bool {
+        self.change.is_none() && (!self.failed || self.tells) && !self.harmless
     }
 }
 
@@ -375,6 +438,7 @@ type Found = Result<String, Failure>;
 /// open for the calls after it.
 pub fn run(
     workspace: Option<&Workspace>,
+    servers: &Servers,
     allowed: &mut Allowed,
     calls: &[Call],
     cancel: &AtomicBool,
@@ -382,6 +446,10 @@ pub fn run(
     let mut texts = HashMap::new();
     let mut outcomes = Vec::new();
     for call in calls {
+        if let Some(tool) = allowed.server_tool(&call.name) {
+            outcomes.push(servers.run(&tool, call, workspace, cancel));
+            continue;
+        }
         let arguments = Arguments::of(call, allowed);
         outcomes.push(match (arguments, workspace) {
             (Ok(arguments), _) if external::has(&call.name) => {
@@ -449,6 +517,7 @@ fn outcome(call: &Call, found: Found) -> Outcome {
         tells,
         change: None,
         asks: None,
+        harmless: is_harmless(call),
         by: None,
         verdict: None,
     }
@@ -498,6 +567,7 @@ impl Workspace {
     pub fn run(&self, calls: &[Call], cancel: &AtomicBool) -> Vec<Outcome> {
         run(
             Some(self),
+            &Servers::default(),
             &mut Allowed::workspace(self.edits),
             calls,
             cancel,
@@ -1183,8 +1253,10 @@ fn label(call: &Call) -> String {
     };
     let mut label = short(&call.name);
     let tools = boxes::every();
-    let tool = tools.iter().find(|tool| tool.name == call.name);
-    let Some(Ok(arguments)) = tool.map(|tool| Arguments::for_tool(call, tool)) else {
+    let Some(tool) = tools.iter().find(|tool| tool.name == call.name) else {
+        return label + &short(&servers::label(call));
+    };
+    let Ok(arguments) = Arguments::for_tool(call, tool) else {
         return label;
     };
     let text = |name| arguments.text(name).ok().flatten().map(short);

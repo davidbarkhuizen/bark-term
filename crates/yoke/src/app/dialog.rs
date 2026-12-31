@@ -30,6 +30,7 @@ use crate::document::Document;
 use crate::llm::{self, Start, Tools, Want, Wanted};
 use crate::prompt::{Action, Item, List, Prompt};
 use crate::system;
+use crate::tools::servers::{self, Kept};
 use crate::tools::{self, Outcome, Seen, external, visible};
 use crate::words::{first_words, label, row, size, thought, tokens, total};
 
@@ -48,7 +49,7 @@ const BOX: u16 = 3;
 /// Something for a dialog from another thread.
 pub enum Update {
     /// These three answer the question with this number.
-    Ready(u64, Result<Start, String>),
+    Ready(u64, Box<Result<Start, String>>),
     Details(u64, Details),
     Models(u64, Result<Vec<Model>, String>),
     /// These six are for the request or the tools with this number.
@@ -57,11 +58,13 @@ pub enum Update {
     /// Files for changes that the user has agreed to.
     Loaded(u64, Files),
     /// What a third party answered to the call with this place in the step.
-    Answered(u64, usize, Outcome),
+    Answered(u64, usize, Box<Outcome>),
     /// Changes that were worked out again.
     Again(u64, Vec<Outcome>),
     /// What a classifier says about the last step.
     Decided(u64, Verdict),
+    /// What tool servers have.
+    Servers(u64, servers::Found),
     Notice(&'static str),
     Sheet(Sheet),
 }
@@ -86,6 +89,8 @@ pub struct Dialog {
     running: Option<Running>,
     /// The same for all dialogs.
     approval: Approval,
+    /// Long results of tool servers.
+    kept: Kept,
     /// Counts the requests and the runs of tools, as their ends can be late.
     runs: u64,
     /// Raised by every change to what is shown.
@@ -493,9 +498,11 @@ fn change(call: &Call, outcome: &Outcome, waits: bool) -> Vec<Part> {
     old.chain(new.iter().map(line(Show::Added, '+'))).collect()
 }
 
-/// What a model asks or asked a third party. Empty for anything else.
+/// What a model asks or asked a third party or a tool server. Empty for
+/// anything else.
 fn asked(call: &Call, outcome: &Outcome) -> Vec<Part> {
-    let question = outcome.asks.clone().or_else(|| external::question(call));
+    let asks = outcome.asks.as_ref().map(|asks| asks.text.clone());
+    let question = asks.or_else(|| tools::asked_outside(call));
     let Some(question) = question else {
         return Vec::new();
     };
@@ -565,6 +572,7 @@ impl App {
             not_kept: self.dialogs.is_none(),
             running: None,
             approval: self.approval,
+            kept: Kept::default(),
             runs: 0,
             version: 0,
             worker,
@@ -592,7 +600,7 @@ impl App {
         self.ask_server(id, move |send| {
             let start = folder.ok_or("there is no home folder for llm.toml".to_owned());
             let start = start.and_then(|folder| llm::start(&folder, want));
-            send(Update::Ready(number, start.clone()));
+            send(Update::Ready(number, Box::new(start.clone())));
             let start = start.ok().filter(|start| !start.model.is_empty());
             if let Some(details) = start.and_then(|start| start.details()) {
                 send(Update::Details(number, details));
@@ -771,8 +779,8 @@ impl App {
             Update::Ready(number, _) | Update::Details(number, _) | Update::Models(number, _)
                 if number != dialog.question => {}
             Update::Ready(_, start) => {
-                let approval = start.as_ref().ok().map(|start| start.approval);
-                dialog.start = Some(start);
+                let approval = (*start).as_ref().ok().map(|start| start.approval);
+                dialog.start = Some(*start);
                 if let Some(approval) = approval {
                     self.approval_is_set(approval);
                 }
@@ -812,6 +820,7 @@ impl App {
             | Update::Answered(number, ..)
             | Update::Again(number, _)
             | Update::Decided(number, _)
+            | Update::Servers(number, _)
                 if dialog.is_late(number) => {}
             Update::Reply(_, event) => {
                 if dialog.reply(event) {
@@ -821,10 +830,11 @@ impl App {
                 }
             }
             Update::Results(_, outcomes) => self.tools_ran(id, outcomes),
-            Update::Answered(_, place, outcome) => self.answered(id, place, outcome),
+            Update::Answered(_, place, outcome) => self.answered(id, place, *outcome),
             Update::Loaded(_, files) => self.make_changes(id, files),
             Update::Again(_, outcomes) => self.worked_out_again(id, outcomes),
             Update::Decided(_, verdict) => self.decided(id, verdict),
+            Update::Servers(_, found) => self.servers_found(id, found),
         }
     }
 
@@ -896,7 +906,7 @@ impl App {
             }
         };
         let boxes = dialog.boxes(workspace.as_deref());
-        let tools = dialog.tools(boxes);
+        let tools = dialog.tools(&boxes);
         let same = dialog.exchanges.last().map(|e| &e.model) == Some(&start.model);
         let system = if same {
             String::new()
@@ -918,6 +928,7 @@ impl App {
             edits: start.edits || dialog.is_yolo(),
             yolo: dialog.is_yolo(),
             boxes,
+            served: dialog.served(),
             system,
             steps: Vec::new(),
             thinking: String::new(),
@@ -938,7 +949,7 @@ impl App {
         if begins && tools != Tools::Off {
             self.warn_without_git(id);
         }
-        self.ask_model(id);
+        self.find_servers(id);
     }
 
     // ---- attachments and replies ----

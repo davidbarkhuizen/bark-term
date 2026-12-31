@@ -17,7 +17,7 @@ use ureq::http::Uri;
 use ureq::{Agent, Error, Timeout};
 use yoke_llm::{Call, Tool};
 
-use super::{Arguments, Failure, LONGEST, Outcome, tool};
+use super::{Arguments, Asks, Failure, LONGEST, Outcome, tool};
 
 const QUERY: &str = "query_external_llm";
 
@@ -73,7 +73,11 @@ pub(super) fn prepare(call: &Call, arguments: &Arguments) -> Result<Outcome, Fai
         return Err(format!("at most {QUESTION} characters").into());
     }
     let mut outcome = Outcome::refused(call, "not sent");
-    outcome.asks = Some(question);
+    outcome.asks = Some(Asks {
+        text: question,
+        to: PROVIDER.into(),
+        tool: None,
+    });
     Ok(outcome)
 }
 
@@ -96,7 +100,7 @@ pub(super) fn clean(text: &str) -> String {
 
 /// Characters that control, format or mark others, or that show nothing or
 /// nothing known.
-fn is_hidden(c: char) -> bool {
+pub(super) fn is_hidden(c: char) -> bool {
     c.is_control()
         || matches!(c,
             '\u{ad}' | '\u{34f}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}'
@@ -112,9 +116,33 @@ fn is_hidden(c: char) -> bool {
 }
 
 /// What the user should look at twice: keys and encoded text look like this.
+/// The parts of an address are looked at one by one, and those that are only
+/// words, as in the address of an article, are left out.
 pub fn long_words(question: &str) -> Vec<&str> {
-    let words = question.split(' ');
-    words.filter(|w| w.chars().count() > WORD).collect()
+    let long = |word: &&str| word.chars().count() > WORD;
+    let words = question.split(' ').filter(long);
+    let parts = words.flat_map(|word| {
+        let address = word.contains("://");
+        let parts = word.split(move |c| address && matches!(c, '/' | '?' | '&' | '='));
+        parts.filter(move |part| long(part) && !(address && is_words(part)))
+    });
+    parts.collect()
+}
+
+fn is_words(part: &str) -> bool {
+    let mut words = part.split(|c: char| c.is_ascii_punctuation());
+    words.all(|word| {
+        let length = word.chars().count();
+        length <= 8 && word.chars().all(|c| c.is_ascii_digit())
+            || length <= 20 && word.chars().all(char::is_alphabetic)
+    })
+}
+
+/// What is left of a stranger's text without what cannot be seen.
+pub(super) fn readable(text: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    let seen = |c: &char| matches!(c, '\n' | '\t') || !is_hidden(*c);
+    text.chars().filter(seen).collect()
 }
 
 /// While the answer is on its way, and if it never came.
@@ -185,11 +213,7 @@ impl Proxy {
             .max_redirects(0)
             .proxy(None);
         let agent: Agent = config.build().into();
-        let stopped = Arc::new(AtomicBool::new(false));
-        let asking = Asking {
-            agent: agent.clone(),
-            stopped: Arc::clone(&stopped),
-        };
+        let (asking, stopped) = Asking::new(&agent);
         let (proxy, call) = (self.clone(), call.clone());
         thread::spawn(move || {
             let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -267,10 +291,23 @@ impl Proxy {
     }
 }
 
-/// Stops waiting when it is dropped. The proxy still finishes the question.
+/// Stops waiting when it is dropped, and closes the connection. The proxy still
+/// finishes the question.
 pub struct Asking {
     agent: Agent,
     stopped: Arc<AtomicBool>,
+}
+
+impl Asking {
+    /// Also what says that it was stopped.
+    pub(super) fn new(agent: &Agent) -> (Self, Arc<AtomicBool>) {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let asking = Self {
+            agent: agent.clone(),
+            stopped: Arc::clone(&stopped),
+        };
+        (asking, stopped)
+    }
 }
 
 impl Drop for Asking {
@@ -298,9 +335,7 @@ fn detail(body: &Value) -> String {
 fn outcome(call: &Call, answer: Result<String, Trouble>) -> Outcome {
     let nothing = "the external model gave no answer";
     let answer = answer.and_then(|answer| {
-        let answer = answer.replace("\r\n", "\n");
-        let seen = |c: &char| matches!(c, '\n' | '\t') || !is_hidden(*c);
-        let answer: String = answer.chars().filter(seen).collect();
+        let answer = readable(&answer);
         let answer = answer.trim();
         if answer.is_empty() {
             let why = format!("{nothing}: the page of {PROVIDER} may have changed");

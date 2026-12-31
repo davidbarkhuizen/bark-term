@@ -2405,8 +2405,8 @@ impl App {
             Action::Approval(approval) => self.set_approval(approval),
             Action::Tools(id, answer) => self.answer_about_tools(id, answer),
             Action::Edits(id, agreed) => self.answer_about_changes(id, agreed),
-            Action::Outside(id, question, agreed) => {
-                self.answer_about_question(id, &question, agreed);
+            Action::Outside(id, asks, agreed) => {
+                self.answer_about_question(id, &asks, agreed);
             }
             Action::Browse(address) => self.browse(address),
             Action::Export(format, version) => self.export(format, version),

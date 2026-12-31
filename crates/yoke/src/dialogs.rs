@@ -20,7 +20,7 @@ use yoke_llm::{Call, Kind, Usage};
 use crate::approval::{By, Decision, Verdict};
 use crate::disk::Id;
 use crate::llm::{self, Tools};
-use crate::tools::{Boxes, Outcome, external, is_edit};
+use crate::tools::{Allowed, Asks, Boxes, Outcome, Served, is_edit};
 
 const EXTENSION: &str = "jsonl";
 
@@ -54,6 +54,8 @@ pub struct Exchange {
     pub yolo: bool,
     /// The toolboxes when it was asked.
     pub boxes: Boxes,
+    /// What tool servers have for this dialog. It counts from here on.
+    pub served: Served,
     /// The system prompt of the dialog. Only the first question has it, and
     /// those that went to another model than the one before.
     pub system: String,
@@ -109,16 +111,16 @@ impl Step {
         format!("{line}\n")
     }
 
-    /// For a question that goes to a third party now, as it may be the last
+    /// For something that goes to a third party now, as it may be the last
     /// that is heard of this step. An older yoke takes it for the end of a
     /// reply that was stopped, and what comes later in the file replaces that.
-    pub fn asked_line(&self, place: usize) -> String {
+    pub fn asked_line(&self, place: usize, asks: &Asks) -> String {
         let call = &self.calls[place];
         let line = json!({
             "from": "asked",
             "time": time(SystemTime::now()),
-            "to": external::PROVIDER,
-            "question": external::question(&call.0),
+            "to": asks.to,
+            "question": asks.text,
             "calls": [call_to_json(call)],
             "thinking": "",
             "text": "",
@@ -179,9 +181,25 @@ pub enum End {
 impl Exchange {
     /// The toolboxes, with those that the model has opened since.
     pub fn boxes_now(&self) -> Boxes {
-        let mut boxes = self.boxes;
+        let mut boxes = self.boxes.clone();
         boxes.open_as_in(self.steps.iter().flat_map(|step| &step.calls));
         boxes
+    }
+
+    /// What the model may use now.
+    pub fn allowed(&self) -> Allowed {
+        Allowed {
+            boxes: self.boxes_now(),
+            edits: self.edits,
+            served: self.served.clone(),
+        }
+    }
+
+    /// The toolboxes that are on, but that no server has.
+    pub fn without_server(&self) -> Vec<String> {
+        let others = self.boxes.others().map(|(name, _)| name);
+        let missing = others.filter(|name| !self.served.has(name));
+        missing.map(str::to_owned).collect()
     }
 
     /// Whether the model has changed files, and knows it.
@@ -220,6 +238,20 @@ impl Exchange {
             "system": self.system,
             "text": self.question,
             "attached": attached.collect::<Vec<_>>(),
+        });
+        format!("{line}\n")
+    }
+
+    /// For what was found about tool servers. An older yoke takes it for the
+    /// end of a reply that was stopped, and what comes later replaces that.
+    pub fn servers_line(&self) -> String {
+        let line = json!({
+            "from": "servers",
+            "time": time(SystemTime::now()),
+            "servers": self.served.to_json(),
+            "thinking": "",
+            "text": "",
+            "end": "stopped",
         });
         format!("{line}\n")
     }
@@ -263,6 +295,7 @@ impl Exchange {
             edits: line["edits"].as_bool().unwrap_or(false),
             yolo: line["yolo"].as_bool().unwrap_or(false),
             boxes: Boxes::from_json(&line["boxes"]),
+            served: Served::default(),
             system: line["system"].as_str().unwrap_or("").to_owned(),
             steps: Vec::new(),
             thinking: String::new(),
@@ -508,13 +541,19 @@ fn parse(bytes: &[u8]) -> Result<Vec<Exchange>, String> {
                 None => return Err(bad()),
             }
         } else if line["from"] == "user" {
-            exchanges.push(Exchange::from_question(&line).ok_or_else(bad)?);
+            let mut next = Exchange::from_question(&line).ok_or_else(bad)?;
+            if let Some(last) = exchanges.last() {
+                next.served = last.served.clone();
+            }
+            exchanges.push(next);
         } else {
             let last = exchanges.last_mut().ok_or_else(bad)?;
             if line["from"] == "step" {
                 // It has all that was asked in it.
                 last.steps.pop_if(|step| !step.sent);
                 last.steps.push(Step::read(&line).ok_or_else(bad)?);
+            } else if line["from"] == "servers" {
+                last.served = Served::from_json(&line["servers"]).ok_or_else(bad)?;
             } else if line["from"] == "asked" {
                 let mut step = Step::read(&line).ok_or_else(bad)?;
                 step.sent = false;
@@ -610,6 +649,7 @@ fn file_name(at: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::external;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::mpsc::Receiver;
 
@@ -628,6 +668,7 @@ mod tests {
             edits: false,
             yolo: false,
             boxes: Boxes::default(),
+            served: Served::default(),
             system: "be kind".into(),
             steps: Vec::new(),
             thinking: "hm".into(),
@@ -803,6 +844,11 @@ mod tests {
             let outcome = external::on_its_way(&call);
             (call, outcome)
         };
+        let asks = |question: &str| Asks {
+            text: question.into(),
+            to: external::PROVIDER.into(),
+            tool: None,
+        };
         let mut step = Step {
             thinking: String::new(),
             text: String::new(),
@@ -817,8 +863,8 @@ mod tests {
         asked.tools = Tools::Ask;
         let start = [
             asked.question_line(),
-            step.asked_line(0),
-            step.asked_line(1),
+            step.asked_line(0, &asks("one")),
+            step.asked_line(1, &asks("two")),
         ];
         assert!(start[1].contains(r#""question":"one""#) && start[1].contains("brave.ai"));
         let head = "{\"yoke_dialog\":3,\"workspace\":\"/p\"}\n".to_owned() + &start.concat();

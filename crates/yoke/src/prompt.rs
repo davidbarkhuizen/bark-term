@@ -10,6 +10,7 @@ use crate::command::{COMMANDS, Command, Keymap, Movement};
 use crate::disk::Id;
 use crate::export::{Format, Version};
 use crate::llm::Tools;
+use crate::tools::Asks;
 
 /// What a prompt can lead to.
 #[derive(Clone, Debug)]
@@ -52,9 +53,8 @@ pub enum Action {
     Tools(Id, ToolAnswer),
     /// Whether the changes that a model proposes in this dialog are made.
     Edits(Id, bool),
-    /// Whether this question of a model in this dialog is sent to a third
-    /// party.
-    Outside(Id, String, bool),
+    /// Whether this is sent to a third party, for a model in this dialog.
+    Outside(Id, Asks, bool),
     /// Open an address in the browser.
     Browse(String),
 }

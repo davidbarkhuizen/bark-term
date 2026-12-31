@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use toml::{Table, Value};
 
-use crate::tools::{Boxes, State, Toolbox};
+use crate::tools::servers::is_name;
+use crate::tools::{Boxes, State};
 
 /// The most characters of instructions, general ones and those of a workspace
 /// together.
@@ -90,7 +91,7 @@ fn absolute(folder: &str) -> Result<PathBuf, String> {
 }
 
 /// The states of some toolboxes. The others are as they would be otherwise.
-type States = Vec<(Toolbox, State)>;
+type States = Vec<(String, State)>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Toolboxes(Scoped<States>);
@@ -99,11 +100,13 @@ impl Toolboxes {
     pub fn read(values: Table) -> Result<Self, String> {
         let one = |values: Table| {
             let states = values.into_iter().map(|(name, state)| {
-                let toolbox = Toolbox::named(&name);
-                let toolbox = toolbox.ok_or_else(|| format!("there is no toolbox \"{name}\""))?;
+                // It can be one of a tool server that does not run now.
+                if !is_name(&name) {
+                    return Err(format!("\"{name}\" cannot be the name of a toolbox"));
+                }
                 let state = state.as_str().and_then(State::parse);
                 let state = state.ok_or_else(|| format!("{name} must be off, offer or open"))?;
-                Ok((toolbox, state))
+                Ok((name, state))
             });
             states.collect::<Result<_, String>>()
         };
@@ -115,7 +118,7 @@ impl Toolboxes {
         let mut boxes = Boxes::default();
         let nearest = workspace.and_then(|workspace| self.0.nearest(workspace));
         for (toolbox, state) in self.0.general.iter().chain(nearest.into_iter().flatten()) {
-            boxes.set(*toolbox, *state);
+            boxes.set_named(toolbox, *state);
         }
         boxes
     }
@@ -161,6 +164,7 @@ impl Instructions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::Toolbox;
     use std::fs;
     use std::os::unix::fs::symlink;
 
@@ -207,6 +211,21 @@ mod tests {
     }
 
     #[test]
+    fn a_box_can_be_of_a_server() {
+        let text = "web = \"offer\"\npdf = \"open\"\n\
+                    [[workspaces]]\nfolder = \"/a\"\nweb = \"off\"\n";
+        let toolboxes = Toolboxes::read(table(text)).unwrap();
+        let others = |workspace: Option<&Path>| {
+            let boxes = toolboxes.boxes(workspace);
+            let others = boxes.others().map(|(name, state)| (name.to_owned(), state));
+            others.collect::<Vec<_>>()
+        };
+        let (web, pdf) = (("web".into(), State::Offer), ("pdf".into(), State::Open));
+        assert_eq!(others(None), [pdf.clone(), web]);
+        assert_eq!(others(Some(Path::new("/a/b"))), [pdf]);
+    }
+
+    #[test]
     fn instructions_are_joined() {
         let text = "instructions = \" Be brief. \"\n\
                     [[workspaces]]\nfolder = \"/a\"\ninstructions = \"Intel syntax.\"\n";
@@ -223,11 +242,9 @@ mod tests {
     #[test]
     fn mistakes_are_explained() {
         let boxes = |text| Toolboxes::read(table(text)).unwrap_err();
-        assert_eq!(boxes("tme = \"open\""), "there is no toolbox \"tme\"");
-        // The name up to 0.1.
         assert_eq!(
-            boxes("project = \"open\""),
-            "there is no toolbox \"project\""
+            boxes("\"my box\" = \"open\""),
+            "\"my box\" cannot be the name of a toolbox"
         );
         assert_eq!(boxes("time = true"), "time must be off, offer or open");
         assert_eq!(

@@ -6,6 +6,8 @@ mod ask;
 mod server;
 mod wire;
 
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 pub use ask::{Stop, ask};
@@ -31,7 +33,7 @@ pub struct Request {
 
 #[derive(Clone, Debug)]
 pub struct Tool {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     pub description: String,
     /// A JSON schema.
     pub parameters: Value,

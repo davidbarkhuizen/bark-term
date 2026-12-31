@@ -24,8 +24,8 @@ use self::workspaces::{Instructions, Toolboxes};
 use crate::approval::{Approval, Classifier, Decision};
 use crate::config;
 use crate::system;
-use crate::tools::external::{self, Asking, PROVIDER, Proxy};
-use crate::tools::{self, Allowed, Known, Outcome, Workspace};
+use crate::tools::external::{self, Asking, Proxy};
+use crate::tools::{self, Allowed, Asks, Known, Outcome, Servers, Workspace};
 
 const KEY_VARIABLE: &str = "DEEPSEEK_API_KEY";
 const KEY_FILE: &str = "deepseek.key";
@@ -46,7 +46,7 @@ pub struct Settings {
     /// New sessions begin with it.
     approval: Approval,
     /// The user's, for tool servers. They pass it on to sites that ask programs
-    /// for one. yoke does not call any yet.
+    /// for one.
     email: Option<String>,
 }
 
@@ -241,6 +241,8 @@ pub struct Start {
     pub instructions: Instructions,
     /// For questions to another model.
     pub external: Proxy,
+    /// The user's address, for tool servers.
+    pub email: Option<String>,
     /// What the settings say about it. It is for all dialogs.
     pub approval: Approval,
     context: Option<u32>,
@@ -307,6 +309,7 @@ pub fn start(folder: &Path, want: Option<Want>) -> Result<Start, String> {
         toolboxes: settings.toolboxes,
         instructions: settings.instructions,
         external: settings.external,
+        email: settings.email,
         approval: settings.approval,
         context,
     })
@@ -323,6 +326,10 @@ server = \"deepseek\"
 # \"classifier\", or \"yolo\" to allow everything without a question, also what is
 # off below.
 # approval = \"yolo\"
+
+# Your email address, for tool servers. They give it only to the few sites that
+# refuse programs without one, such as Wikipedia. The model never sees it.
+# email = \"me@example.com\"
 
 [deepseek]
 # The key does not go here, but in deepseek.key beside this file, which only
@@ -359,6 +366,11 @@ time = \"offer\"
 # Ask another model, brave.ai, which can search the web. It needs
 # yoke-query-proxy, and each question is sent only if you agree
 external-llm = \"off\"
+# Those of tool servers, which are programs of their own. web-tool-service has:
+# Search the web and fetch pages. You see and agree to each search and address
+# web = \"off\"
+# Read the text of PDFs in the workspace
+# pdf = \"off\"
 
 # Where yoke-query-proxy is. Only on this machine, as it has no password.
 [external-llm]
@@ -496,7 +508,7 @@ enum Doing {
     Outside(#[expect(dead_code, reason = "it stops when it is dropped")] Asking),
 }
 
-/// Asks the user whether a question may go to the external model. That is on
+/// Asks the user whether something may go to a third party. That is on
 /// the terminal itself, as the input holds questions, and what is shown there
 /// may go to a file.
 struct Terminal {
@@ -507,18 +519,16 @@ struct Terminal {
 }
 
 impl Terminal {
-    fn ask(&mut self, question: &str, lines: &Sender<Next>) -> io::Result<()> {
+    fn ask(&mut self, asks: &Asks, lines: &Sender<Next>) -> io::Result<()> {
         let mut terminal = fs::OpenOptions::new();
         let mut terminal = terminal.read(true).write(true).open("/dev/tty")?;
-        let look = external::long_words(question);
+        let look = external::long_words(&asks.text);
         if !look.is_empty() {
             let look = look.join(" ");
             writeln!(terminal, "[could be a key or encoded text: {look}]")?;
         }
-        write!(
-            terminal,
-            "Send this question to {PROVIDER}?\n  {question}\nw sends, r refuses: "
-        )?;
+        let (heading, text) = (asks.heading(), &asks.text);
+        write!(terminal, "{heading}\n  {text}\nw sends, r refuses: ")?;
         terminal.flush()?;
         if !self.is_input && !self.reads {
             self.reads = true;
@@ -584,6 +594,24 @@ pub fn ask_each_line(
     let context = details.as_ref().and_then(|details| details.context);
     if details.is_some_and(|details| details.tools == Some(false)) {
         return Err(failed(format!("{} cannot use tools", start.model)));
+    }
+
+    let servers = Servers {
+        folder: config::servers(),
+        email: start.email.clone(),
+        ..Servers::default()
+    };
+    let others = allowed.boxes.others().map(|(name, _)| name.to_owned());
+    let others: Vec<_> = others.collect();
+    if !others.is_empty() {
+        let found = servers.find(&others, &allowed.served);
+        for notice in found.notices {
+            eprintln!("[{}]", printable(&notice));
+        }
+        allowed.served = found.served;
+        for name in others.iter().filter(|name| !allowed.served.has(name)) {
+            eprintln!("[{}: no server]", printable(name));
+        }
     }
 
     let (send, next) = channel();
@@ -699,20 +727,29 @@ pub fn ask_each_line(
                         terminal.reads &= line.is_some();
                         match line.as_deref().map(str::trim) {
                             Some("w") => {
-                                let question = outcomes[place].asks.take().unwrap_or_default();
+                                let Some(asks) = outcomes[place].asks.take() else {
+                                    continue;
+                                };
                                 outcomes[place] = external::on_its_way(call);
                                 asked = Some(place);
-                                eprintln!("[asking {PROVIDER}]");
+                                eprintln!("[{}]", asks.doing());
                                 let send = send.clone();
                                 let report = move |outcome| {
                                     let _ = send.send(Next::Answered(number, Box::new(outcome)));
                                 };
-                                let asking = start.external.ask(call, question, report);
-                                doing = Some(Doing::Outside(asking));
-                                continue;
+                                let asking = match allowed.served.tool(&call.name) {
+                                    Some(tool) => servers.send(&tool, call, &asks, report),
+                                    None => Some(start.external.ask(call, asks.text, report)),
+                                };
+                                if let Some(asking) = asking {
+                                    doing = Some(Doing::Outside(asking));
+                                    continue;
+                                }
                             }
                             Some("r") | None => {
-                                outcomes[place] = Outcome::refused(call, external::REFUSED);
+                                let asks = outcomes[place].asks.as_ref();
+                                let why = asks.map_or(external::REFUSED, Asks::refused);
+                                outcomes[place] = Outcome::refused(call, why);
                             }
                             // Not an answer, so it is asked again.
                             Some(_) => {}
@@ -726,9 +763,11 @@ pub fn ask_each_line(
                 }
                 let waits = outcomes.iter().position(|o| o.asks.is_some());
                 if let Some(place) = waits {
-                    let question = outcomes[place].asks.clone().unwrap_or_default();
+                    let Some(asks) = outcomes[place].asks.clone() else {
+                        continue;
+                    };
                     doing = Some(Doing::Agreeing);
-                    if let Err(error) = terminal.ask(&question, &send) {
+                    if let Err(error) = terminal.ask(&asks, &send) {
                         eprintln!("[no terminal to ask you: {error}]");
                         let _ = send.send(Next::Agreed(None));
                     }
@@ -823,12 +862,12 @@ pub fn ask_each_line(
                         }
                         None => None,
                     };
-                    let mut allowed = allowed;
+                    let (servers, mut allowed) = (servers.clone(), allowed.clone());
                     thread::spawn(move || {
                         let outcomes = if last {
                             tools::refuse_all(&calls, tools::NO_MORE)
                         } else {
-                            tools::run(workspace.as_ref(), &mut allowed, &calls, &cancel)
+                            tools::run(workspace.as_ref(), &servers, &mut allowed, &calls, &cancel)
                         };
                         let _ = send.send(Next::Results(number, outcomes, allowed));
                     });

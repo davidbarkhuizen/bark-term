@@ -1,6 +1,7 @@
 //! What happens between a question and its reply. If the model may use tools,
 //! that can be several requests, and what the tools find goes with the next.
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,8 +20,8 @@ use crate::dialogs::{End, Exchange, Step};
 use crate::disk::Id;
 use crate::llm::{Start, Tools};
 use crate::prompt::{Action, Item, List, Prompt, ToolAnswer};
-use crate::tools::external::{self, Asking, PROVIDER};
-use crate::tools::{self, Allowed, Boxes, Outcome, State, Toolbox};
+use crate::tools::external::{self, Asking};
+use crate::tools::{self, Asks, Boxes, Outcome, Served, Servers, State, Toolbox, servers};
 use crate::words::size;
 
 pub(super) const REFUSED: &str = "the user refused";
@@ -37,7 +38,7 @@ pub(super) struct Running {
     number: u64,
     doing: Doing,
     /// The same for the header.
-    pub what: &'static str,
+    pub what: Cow<'static, str>,
     pub since: Instant,
     /// Of the last reply.
     pub calls: Vec<Call>,
@@ -90,7 +91,7 @@ impl Running {
             approval,
             number: 0,
             doing: Doing::Nothing,
-            what: "waiting",
+            what: "waiting".into(),
             since: Instant::now(),
             calls: Vec::new(),
             usage: Usage::default(),
@@ -102,14 +103,14 @@ impl Running {
     /// Changes what the header says.
     pub fn is_now(&mut self, what: &'static str) {
         if self.what != what {
-            self.what = what;
+            self.what = what.into();
             self.since = Instant::now();
         }
     }
 
-    fn does(&mut self, doing: Doing, what: &'static str) {
+    fn does(&mut self, doing: Doing, what: impl Into<Cow<'static, str>>) {
         self.doing = doing;
-        self.what = what;
+        self.what = what.into();
         self.since = Instant::now();
     }
 
@@ -217,7 +218,7 @@ impl Dialog {
         // What yolo mode offered is not offered without it.
         let mut before = self.exchanges.iter().rev();
         let before = before.find(|exchange| self.is_yolo() || !exchange.yolo);
-        let mut boxes = before.map_or(set, Exchange::boxes_now);
+        let mut boxes = before.map_or_else(|| set.clone(), Exchange::boxes_now);
         // A workspace can be opened or closed in the middle.
         if workspace.is_none() {
             boxes.set(Toolbox::Workspace, State::Off);
@@ -230,8 +231,14 @@ impl Dialog {
         boxes
     }
 
-    /// The next question for a third party in the last step.
-    fn asks(&self) -> Option<String> {
+    /// What tool servers have for the next question. That stays as it was.
+    pub(super) fn served(&self) -> Served {
+        let last = self.exchanges.last();
+        last.map_or_else(Served::default, |exchange| exchange.served.clone())
+    }
+
+    /// What is to go to a third party next in the last step.
+    fn asks(&self) -> Option<Asks> {
         let calls = &self.exchanges.last()?.steps.last()?.calls;
         calls.iter().find_map(|(_, outcome)| outcome.asks.clone())
     }
@@ -240,8 +247,8 @@ impl Dialog {
     fn decided_about(&mut self, about: About) -> Vec<&mut Outcome> {
         let step = self.exchanges.last_mut().and_then(|e| e.steps.last_mut());
         let calls = step.into_iter().flat_map(|step| &mut step.calls);
-        let one = |(call, outcome): &&mut (Call, Outcome)| match about {
-            About::Results => outcome.is_found(call),
+        let one = |(_, outcome): &&mut (Call, Outcome)| match about {
+            About::Results => outcome.is_found(),
             About::Question => outcome.asks.is_some(),
             About::Changes => outcome.change.is_some(),
         };
@@ -269,16 +276,16 @@ impl Dialog {
             About::Results => approval::Action::Send {
                 results: calls
                     .iter()
-                    .filter(|(call, outcome)| outcome.is_found(call))
+                    .filter(|(_, outcome)| outcome.is_found())
                     .map(|(call, outcome)| (call.clone(), outcome.result.clone()))
                     .collect(),
                 to: self.running.as_ref()?.start.server.to_string(),
                 remote: self.remote(),
             },
-            About::Question => approval::Action::AskOutside {
-                question: self.asks()?,
-                to: PROVIDER,
-            },
+            About::Question => {
+                let Asks { text, to, .. } = self.asks()?;
+                approval::Action::AskOutside { question: text, to }
+            }
             About::Changes => {
                 let changes = calls.iter().filter_map(|(_, o)| o.change.as_ref());
                 let proposed = changes.map(|change| Proposed {
@@ -295,10 +302,10 @@ impl Dialog {
     }
 
     /// Whether the model may use tools for the next question.
-    pub(super) fn tools(&self, boxes: Boxes) -> Tools {
+    pub(super) fn tools(&self, boxes: &Boxes) -> Tools {
         let able = self.details.as_ref().and_then(|details| details.tools);
         match &self.start {
-            Some(Ok(_)) if boxes == Boxes::NONE || able == Some(false) => Tools::Off,
+            Some(Ok(_)) if *boxes == Boxes::NONE || able == Some(false) => Tools::Off,
             Some(Ok(_)) if self.is_yolo() => Tools::On,
             Some(Ok(start)) => start.tools,
             _ => Tools::Off,
@@ -329,6 +336,17 @@ impl Dialog {
             // The one for the workspace is what everybody expects.
             for toolbox in boxes.open().filter(|t| *t != Toolbox::Workspace) {
                 shown += &format!(", {}", toolbox.shown());
+            }
+            // Before the first question, nobody knows which servers there are.
+            let last = self.exchanges.last();
+            let looked = last.is_some_and(|last| last.boxes.others().next().is_some());
+            let served = self.served();
+            for (name, state) in boxes.others() {
+                if state == State::Open && (served.has(name) || !looked) {
+                    shown += &format!(", {}", served.shown(name));
+                } else if looked && !served.has(name) {
+                    shown += &format!(", {}: no server", printable(name));
+                }
             }
             shown
         }
@@ -364,6 +382,53 @@ impl App {
         self.documents[index].dialog.as_deref_mut()
     }
 
+    /// How a dialog reaches tool servers.
+    fn servers(&mut self, id: Id) -> Servers {
+        let folder = self.files.servers.clone();
+        let dialog = self.dialog(id);
+        let running = dialog.as_ref().and_then(|dialog| dialog.running.as_ref());
+        Servers {
+            folder,
+            email: running.and_then(|running| running.start.email.clone()),
+            kept: dialog.map(|dialog| dialog.kept.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// Looks for the servers of the toolboxes that are on, unless the dialog
+    /// knows them already. Then the model is asked.
+    pub(super) fn find_servers(&mut self, id: Id) {
+        let servers = self.servers(id);
+        let last = self.dialog(id).and_then(|dialog| dialog.exchanges.last());
+        let last = last.filter(|exchange| exchange.tools != Tools::Off);
+        let (missing, served) =
+            last.map_or_else(Default::default, |e| (e.without_server(), e.served.clone()));
+        if missing.is_empty() {
+            self.ask_model(id);
+            return;
+        }
+        let Some(number) = self.does(id, "looking for tool servers") else {
+            return;
+        };
+        self.ask_server(id, move |send| {
+            send(Update::Servers(number, servers.find(&missing, &served)));
+        });
+    }
+
+    pub(super) fn servers_found(&mut self, id: Id, found: servers::Found) {
+        if !found.notices.is_empty() {
+            self.notice = printable(&found.notices.join("; "));
+        }
+        let last = self
+            .dialog(id)
+            .and_then(|dialog| dialog.exchanges.last_mut());
+        if let Some(exchange) = last.filter(|exchange| exchange.served != found.served) {
+            exchange.served = found.served;
+            let line = exchange.servers_line();
+            self.add_to_file(id, line);
+        }
+        self.ask_model(id);
+    }
+
     /// Asks the model, with all that has happened so far.
     pub(super) fn ask_model(&mut self, id: Id) {
         let sender = self.sender.clone();
@@ -375,17 +440,17 @@ impl App {
         let number = dialog.runs;
         let messages = dialog.messages();
         let offered = dialog.exchanges.last();
-        let offered = offered.map(|e| (e.tools, e.edits, e.boxes_now()));
+        let offered = offered.map(|e| (e.tools, e.allowed()));
         let system = dialog.system_sent().map(|(system, _)| system.to_owned());
         let Some(running) = &mut dialog.running else {
             return;
         };
         let mut request = running.start.request(messages);
         request.system = system.unwrap_or_default();
-        if let Some((tools, edits, boxes)) = offered
+        if let Some((tools, allowed)) = offered
             && tools != Tools::Off
         {
-            request.tools = Allowed { boxes, edits }.tools();
+            request.tools = allowed.tools();
             request.last = running.last;
         }
         running.number = number;
@@ -399,13 +464,14 @@ impl App {
     /// The model wants tools to be run.
     pub(super) fn run_tools(&mut self, id: Id) {
         let workspace = self.workspace_for_edits(id);
+        let servers = self.servers(id);
         let sender = self.sender.clone();
         let Some(dialog) = self.dialog(id) else {
             return;
         };
         let last = dialog.exchanges.last();
-        let (steps, edits) = last.map_or((0, false), |e| (e.steps.len(), e.edits));
-        let boxes = last.map_or(Boxes::NONE, Exchange::boxes_now);
+        let steps = last.map_or(0, |exchange| exchange.steps.len());
+        let mut allowed = last.map(Exchange::allowed).unwrap_or_default();
         dialog.runs += 1;
         let number = dialog.runs;
         let Some(running) = &mut dialog.running else {
@@ -423,7 +489,7 @@ impl App {
         } else {
             None
         };
-        let edits = edits && running.decides(About::Changes) != Ruling::Refuse;
+        allowed.edits &= running.decides(About::Changes) != Ruling::Refuse;
         let calls = running.calls.clone();
         if let Some(why) = why {
             running.last = true;
@@ -442,8 +508,8 @@ impl App {
         let _cancel = Cancel(Arc::clone(&cancel));
         running.does(Doing::Working { _cancel }, what);
         thread::spawn(move || {
-            let mut allowed = Allowed { boxes, edits };
-            let outcomes = tools::run(workspace().as_ref(), &mut allowed, &calls, &cancel);
+            let workspace = workspace();
+            let outcomes = tools::run(workspace.as_ref(), &servers, &mut allowed, &calls, &cancel);
             let update = Update::Results(number, outcomes);
             let _ = sender.send(AppMessage::Dialog(id, update));
         });
@@ -481,7 +547,7 @@ impl App {
             return;
         };
         let step = dialog.exchanges.last().and_then(|e| e.steps.last());
-        let found = step.is_some_and(|step| step.calls.iter().any(|(call, o)| o.is_found(call)));
+        let found = step.is_some_and(|step| step.calls.iter().any(|(_, o)| o.is_found()));
         match ruling {
             Ruling::Refuse => self.refuse(id),
             Ruling::Allow(by) => self.send_results(id, by),
@@ -497,7 +563,7 @@ impl App {
             .dialog(id)
             .and_then(|dialog| dialog.exchanges.last_mut()?.steps.last_mut());
         let calls = step.into_iter().flat_map(|step| &mut step.calls);
-        for (_, outcome) in calls.filter(|(call, outcome)| outcome.is_found(call)) {
+        for (_, outcome) in calls.filter(|(_, outcome)| outcome.is_found()) {
             outcome.by = Some(by);
         }
         self.ask_outside(id);
@@ -543,13 +609,14 @@ impl App {
         }
     }
 
-    /// `question` is what the user saw.
-    pub(in crate::app) fn answer_about_question(&mut self, id: Id, question: &str, agreed: bool) {
-        self.decide_question(id, question, agreed.then_some(By::User));
+    /// `asks` is what the user saw.
+    pub(in crate::app) fn answer_about_question(&mut self, id: Id, asks: &Asks, agreed: bool) {
+        self.decide_question(id, asks, agreed.then_some(By::User));
     }
 
     /// Refused if nobody has allowed it.
-    fn decide_question(&mut self, id: Id, question: &str, by: Option<By>) {
+    fn decide_question(&mut self, id: Id, asks: &Asks, by: Option<By>) {
+        let servers = self.servers(id);
         let sender = self.sender.clone();
         let Some(dialog) = self
             .dialog(id)
@@ -557,6 +624,7 @@ impl App {
         else {
             return;
         };
+        let served = dialog.served();
         let step = dialog.exchanges.last_mut().and_then(|e| e.steps.last_mut());
         let (Some(step), Some(running)) = (step, &mut dialog.running) else {
             return;
@@ -566,12 +634,12 @@ impl App {
             return;
         };
         let (call, outcome) = &mut step.calls[place];
-        if outcome.asks.as_deref() != Some(question) {
+        if outcome.asks.as_ref() != Some(asks) {
             return;
         }
         dialog.version += 1;
         if by.is_none() {
-            outcome.refuse(call, external::REFUSED);
+            outcome.refuse(call, asks.refused());
             self.ask_outside(id);
             return;
         }
@@ -583,14 +651,24 @@ impl App {
         let number = dialog.runs;
         running.number = number;
         let report = move |outcome| {
-            let update = Update::Answered(number, place, outcome);
+            let update = Update::Answered(number, place, Box::new(outcome));
             let _ = sender.send(AppMessage::Dialog(id, update));
         };
-        let question = question.to_owned();
-        let _asking = running.start.external.ask(call, question, report);
-        running.does(Doing::Outside { _asking }, ASKING);
+        let asking = match served.tool(&call.name) {
+            Some(tool) => servers.send(&tool, call, asks, report),
+            None => {
+                let external = &running.start.external;
+                Some(external.ask(call, asks.text.clone(), report))
+            }
+        };
+        let Some(_asking) = asking else {
+            outcome.refuse(call, "not sent");
+            self.ask_outside(id);
+            return;
+        };
+        running.does(Doing::Outside { _asking }, asks.doing());
         // Whatever happens now, it was sent.
-        let line = step.asked_line(place);
+        let line = step.asked_line(place, asks);
         self.add_to_file(id, line);
     }
 
@@ -657,8 +735,8 @@ impl App {
             Some(About::Results) => self.send_results(id, by),
             Some(About::Changes) => self.decide_changes(id, Some(by)),
             Some(About::Question) => {
-                if let Some(question) = dialog.asks() {
-                    self.decide_question(id, &question, Some(by));
+                if let Some(asks) = dialog.asks() {
+                    self.decide_question(id, &asks, Some(by));
                 }
             }
         }
@@ -708,8 +786,8 @@ impl App {
             (Decision::Allow, _) => self.allow(id, By::Classifier),
             (Decision::Refuse, About::Results) => self.refuse(id),
             (Decision::Refuse, About::Question) => {
-                if let Some(question) = self.dialog(id).and_then(|dialog| dialog.asks()) {
-                    self.decide_question(id, &question, None);
+                if let Some(asks) = self.dialog(id).and_then(|dialog| dialog.asks()) {
+                    self.decide_question(id, &asks, None);
                 }
             }
             (Decision::Refuse, About::Changes) => self.decide_changes(id, None),
@@ -765,7 +843,7 @@ impl App {
             // About changes, and about questions for others, there is another
             // question. What was answered already is not lost.
             let own = outcome.change.is_some() || outcome.asks.is_some();
-            let harmless = tools::is_harmless(call) && outcome.asks.is_none();
+            let harmless = outcome.harmless && outcome.asks.is_none();
             if (all || !own) && !harmless {
                 outcome.refuse(call, REFUSED);
             }
@@ -800,8 +878,10 @@ impl App {
         match about {
             About::Results => {}
             About::Question => {
-                let asks = step.calls.iter().find_map(|(_, o)| o.asks.clone());
-                let (question, options) = question_for_others(id, asks.unwrap_or_default());
+                let Some(asks) = step.calls.iter().find_map(|(_, o)| o.asks.clone()) else {
+                    return;
+                };
+                let (question, options) = question_for_others(id, asks);
                 self.show_question(question + &because, options, expected);
                 return;
             }
@@ -812,7 +892,7 @@ impl App {
             }
         }
         let found = step.calls.iter();
-        let found = found.filter(|(call, o)| o.change.is_none() && !tools::is_harmless(call));
+        let found = found.filter(|(_, o)| o.change.is_none() && !o.harmless);
         let found: Vec<_> = found.map(|(_, outcome)| outcome.result.len()).collect();
         let bytes: usize = found.iter().sum();
         let results = count(found.len(), "result", "results");
@@ -1078,9 +1158,9 @@ impl App {
 }
 
 /// The question is whole here too, as its row may be out of sight.
-fn question_for_others(id: Id, asks: String) -> (String, Vec<(char, &'static str, Action)>) {
-    let mut question = format!("Send this question to {PROVIDER}? \"{asks}\"");
-    let look = external::long_words(&asks);
+fn question_for_others(id: Id, asks: Asks) -> (String, Vec<(char, &'static str, Action)>) {
+    let mut question = asks.question();
+    let look = external::long_words(&asks.text);
     if !look.is_empty() {
         question += &format!(" {}", like_a_key(&look));
     }
@@ -1107,5 +1187,4 @@ fn stands_in(answer: Decision) -> &'static str {
         Decision::Refuse => "what you would be asked is refused",
     }
 }
-const ASKING: &str = "asking brave.ai";
 const NO_GIT: &str = "tools on: this is not a Git repository, so every file in it can be read";
