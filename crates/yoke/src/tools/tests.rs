@@ -149,7 +149,7 @@ fn a_call_that_makes_no_sense_is_explained() {
         (
             "read_file",
             r#"{"path":"a","line":1}"#,
-            "read_file has no argument line",
+            "read_file has no argument line. It has: first_character, first_line, line_count, path",
         ),
         (
             "read_file",

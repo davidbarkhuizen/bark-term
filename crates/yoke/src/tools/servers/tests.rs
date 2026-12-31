@@ -583,7 +583,7 @@ fn all_that_is_sent_is_shown_first() {
         (json!({ "url": 1 }), "url must be text"),
         (
             json!({ "url": "a", "more": 1 }),
-            "fetch_url has no argument more",
+            "fetch_url has no argument more. It has: count, first_character, url",
         ),
         (
             json!({ "url": "a", "count": 1.5 }),

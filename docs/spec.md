@@ -431,6 +431,7 @@ Tools let the model read the workspace, and propose changes to it.
 | TOOL-96 | A model can propose to add all of a text file to the end of another, or to a new one, without having read either. The added text begins on a line of its own, and gets the line ends of the file. All of it is shown |
 | TOOL-97 | Files can be merged in one step: what goes to the trash after it was added is the text that was added |
 | TOOL-98 | A search by a model shows each line once. If a long line has more matches than are shown, the result says in which one, and how many |
+| TOOL-99 | A model that gives an argument that a tool does not have is told which ones it has |
 
 ### Tool servers
 
