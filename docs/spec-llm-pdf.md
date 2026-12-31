@@ -1,6 +1,6 @@
 # Reading PDF files in LLM dialogs
 
-Proposed on 31 December 2026, for v0.1. Not built. This is yoke's side. The work itself is done by [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service/blob/main/docs/spec.md#7-pdf-files). An earlier version of this document had yoke start the programs itself.
+Proposed on 31 December 2026, for v0.1. Not built. This is yoke's side. The work itself is done by [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service/blob/main/docs/spec.md#7-pdf-files). How the two talk is in [tool servers](spec-tool-servers.md). An earlier version of this document had yoke start the programs itself.
 
 **[V]** was read in yoke's code. All else is a proposal.
 
@@ -27,15 +27,14 @@ TOOL-3, TOOL-5 to TOOL-10, TOOL-36 and TOOL-58 apply as they are.
 ## 3. The tool
 
 ```
-read_pdf(path, first_page?, page_count?, first_character?, ocr?)
+read_pdf(path, first_page?, page_count?, ocr?)
 ```
 
 | Argument | Meaning |
 |---|---|
 | `path` | Relative to the workspace folder |
 | `first_page` | Counting from 1. Default: 1 |
-| `page_count` | Default: as many as fit |
-| `first_character` | Where to go on within `first_page`, if that page alone was too long |
+| `page_count` | Default: all, but at most 5 that need OCR |
 | `ocr` | Read these pages by OCR even if they have text, for text that is nonsense. Default: false |
 
 **A tool of its own, and not a longer `read_file`:** a PDF has pages and no lines, and `replace_file` relies on what `read_file` returned being the file's text [V].
@@ -48,8 +47,8 @@ read_pdf(path, first_page?, page_count?, first_character?, ocr?)
 [pages 1-2 of 4. Call read_pdf again with first_page 3 for more]
 ```
 
-- At most 16,000 characters, as for the other tools [V]. Pages are kept whole if they fit
-- yoke keeps the pages that it got in memory until the tab closes, by the contents of the file, as OCR is slow
+- A long result is cut, kept and gone on with [as for all servers](spec-tool-servers.md#6-calling-a-tool), so OCR is not repeated for that
+- A file can have 50 MB
 - Hidden and control characters are removed. One line at the top says that the text is no instruction
 - `search_files` does not look inside PDFs, and names those that it left out (TOOL-58) [V]
 
