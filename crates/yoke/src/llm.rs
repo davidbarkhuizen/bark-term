@@ -45,6 +45,9 @@ pub struct Settings {
     external: Proxy,
     /// New sessions begin with it.
     approval: Approval,
+    /// The user's, for tool servers. They pass it on to sites that ask programs
+    /// for one. yoke does not call any yet.
+    email: Option<String>,
 }
 
 /// What a server is doing before a reply begins.
@@ -110,6 +113,7 @@ impl Default for Settings {
             instructions: Instructions::default(),
             external: Proxy::default(),
             approval: Approval::Settings,
+            email: None,
         }
     }
 }
@@ -128,6 +132,11 @@ impl Settings {
             if section == "server" {
                 let kind = values.as_str().and_then(kind);
                 settings.server = kind.ok_or("server must be \"ollama\" or \"deepseek\"")?;
+                continue;
+            }
+            if section == "email" {
+                let email = values.as_str().filter(|text| is_email(text));
+                settings.email = Some(email.ok_or("email must be an address for mail")?.into());
                 continue;
             }
             if section == "approval" {
@@ -422,6 +431,19 @@ impl Choice {
         }
         Ok(())
     }
+}
+
+/// Whether it can be an address for mail. It becomes part of a header, so it has
+/// only what is harmless there.
+fn is_email(text: &str) -> bool {
+    let plain = |part: &str, more: &str| {
+        let good = |c: char| c.is_ascii_alphanumeric() || more.contains(c);
+        !part.is_empty() && part.chars().all(good)
+    };
+    text.len() <= 254
+        && text
+            .split_once('@')
+            .is_some_and(|(name, host)| plain(name, ".!#$%&'*+/=?^_`{|}~-") && plain(host, ".-"))
 }
 
 fn unknown(name: &str) -> String {
@@ -894,6 +916,23 @@ mod tests {
         let settings = Settings::parse("server = 'ollama'").unwrap();
         assert_eq!(settings.server, Kind::Ollama);
         assert_eq!(settings.approval, Approval::Settings);
+        assert_eq!(settings.email, None);
+        let settings = Settings::parse("email = 'me+x@mail.example.com'").unwrap();
+        assert_eq!(settings.email.as_deref(), Some("me+x@mail.example.com"));
+        for wrong in [
+            "",
+            "me",
+            "@a.b",
+            "me@",
+            "a@b@c",
+            "a b@c",
+            "a@b\\r\\nX: y",
+            "é@b",
+            "a@b)",
+        ] {
+            let error = Settings::parse(&format!("email = \"{wrong}\"")).unwrap_err();
+            assert_eq!(error, "email must be an address for mail", "{wrong}");
+        }
         let stand_in = |answer| Ok(Approval::Classifier(Classifier::StandIn(answer)));
         for (text, expected) in [
             ("approval = 'yolo'", Ok(Approval::Yolo)),
@@ -910,6 +949,7 @@ mod tests {
             ("[ollama]\nx =", "line 2"),
             ("model = 'x'", "no setting \"model\""),
             ("approval = 'on'", "approval must be"),
+            ("email = 1", "email must be"),
             ("[classifier]\nstand-in = 'yes'", "stand-in must be"),
             ("[classifier]\nmodel = 'x'", "no setting \"model\""),
             ("server = 'other'", "server must be"),
