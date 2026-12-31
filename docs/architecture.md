@@ -13,7 +13,7 @@ A Cargo workspace separates editing logic from the interface:
 | `yoke-syntax` | Highlighting, the parsed Markdown model, and Markdown and HTML for exports |
 | `yoke-tui` | Terminal input, drawing, panels, preview, the messages of a dialog |
 | `yoke-llm` | Asking language models |
-| `yoke-test` | What the tests of several crates have in common: files, requests and a query proxy. It is not in the program |
+| `yoke-test` | What the tests of several crates have in common: files, requests and stand-ins for tool servers. It is not in the program |
 | `yoke` | The program: configuration, commands, dialogs, tools and wiring |
 
 Four rules hold the design together:
@@ -58,7 +58,7 @@ Tools that need more than the workspace are not in yoke, but in [servers of thei
 - **They need much that an editor does not:** a parser for HTML, Poppler, Tesseract, a search engine. yoke stays one small program
 - **Other programs can use them,** and they can change without a new yoke
 
-yoke keeps what must not be left to a server: it asks the user, reads the files, cuts long results, and marks what is by a stranger. `tools/servers/info.rs` decides what of a server is offered, and `tools/servers.rs` finds and calls it. A server says itself what a tool does with data. yoke cannot check that, so a server is trusted like any program that the user installs, but only its boxes that the user turned on.
+yoke keeps what must not be left to a server: it asks the user, reads the files, cuts long results, and marks what is by a stranger. `tools/servers/info.rs` decides what of a server is offered, and `tools/servers.rs` finds and calls it. `tools/servers/contexts.rs` is for servers that keep a state for a dialog: a thread of its own makes, repeats, stops and ends it, so the interface never waits. Only quitting does, for half a second at most. A server says itself what a tool does with data. yoke cannot check that, so a server is trusted like any program that the user installs, but only its boxes that the user turned on.
 
 ## Dependencies
 

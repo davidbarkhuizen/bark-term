@@ -1,6 +1,6 @@
 # Tool servers: the common interface
 
-Proposed and [reviewed](#11-the-review) on 31 December 2026. **Built on the same day, except for `runs` and a state for a dialog** (`context`, [section 7](#7-a-state-for-a-dialog)). They come with the first server that needs them. Until then, yoke does not offer such a tool or server, and says so.
+Proposed and [reviewed](#11-the-review) on 31 December 2026. **Built on the same day, except for `runs`,** the question before a program of a model runs ([section 5](#uses-what-a-tool-does-with-the-users-data)). **`runs` is on hold, decided by the owner on 31 December 2026 [O].** Until it is built, yoke does not offer a tool that has it, and says so. This document stays open for that.
 
 A **tool server** is a program of its own that has tools for a language model, over HTTP. This document says how yoke and such a server talk, so that **a new server needs no new code in yoke.** What a single server does is in its own specification.
 
@@ -12,7 +12,7 @@ A **tool server** is a program of its own that has tools for a language model, o
 |---|---|---|
 | [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service) | Search, fetch, PDF | Sends to strangers; gets a file of the user; long results |
 | [debug-sandbox-service](https://github.com/davidbarkhuizen/debug-sandbox-service) | Build, run, debug | Keeps a state for each dialog; runs programs; no step twice |
-| [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy) | Ask another model | Sends to a third party; slow. Has an interface of its own today, and can move later |
+| [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy) | Ask another model | Sends to a third party; slow |
 
 **Decided [O]:** tool servers are separate, have a REST interface, and work independently of yoke.
 
@@ -109,8 +109,8 @@ A server can have more, for other clients. yoke uses only these.
 
 | Field | Means | What yoke does |
 |---|---|---|
-| `sends_to` | What is in the arguments goes to this third party | Shows all arguments whole and asks each time, as for `external-llm` (TOOL-41). They have at most 1,000 characters together. Hidden characters are removed before they are shown, and what is sent is exactly what was shown. Long parts that look like keys are marked. The header names the party (TOOL-42) |
-| `runs` | `true`: the call can run programs that a model has written | Asks once for each dialog, unless it already did (TOOL-19). Not built yet, so the tool is not offered |
+| `sends_to` | What is in the arguments goes to this third party | Shows all arguments whole and asks each time (TOOL-41). They have at most 1,000 characters together, as they are shown: a single text has the name of its argument before it. Hidden characters are removed before they are shown, and what is sent is exactly what was shown. Long parts that look like keys are marked. The header names the party (TOOL-42) |
+| `runs` | `true`: the call can run programs that a model has written | Asks once for each dialog, unless it already did (TOOL-19). On hold and not built, so the tool is not offered |
 | `files` | These arguments are paths of files in the workspace, or lists of them | Checks each by the rules of `read_file`, and sends the content |
 | `returns` | `"stranger"`: text that anybody could have written. `"public"`: nothing of the user's, and no stranger's. `"private"`: may have something of the user's | `stranger`: says so above the result, and sends it without a question. `public`: sends it without a question. `private`: with `ask`, asks before the model gets it (TOOL-3) |
 
@@ -124,6 +124,7 @@ A server can have more, for other clients. yoke uses only these.
 
 - Names of tools and boxes have 1 to 40 lower-case letters, digits, `_` and `-`
 - A tool or box with a name that yoke has itself is left out, and the user is told. If two servers have the same name, neither is used until the user stops one (SRV-4)
+- `external-llm` was a box of yoke's own up to version 0.6.0. Now it is a name like any other, which yoke-query-proxy uses
 - At most 40 tools for each server, 1,000 characters for a description, 200 for a purpose and 40 for `sends_to`. Control and hidden characters make it invalid
 
 ### What a dialog keeps
@@ -275,7 +276,7 @@ web = "off"
 
 **One rule changes:** yoke used to refuse a name that it does not know there. But it cannot tell a spelling mistake from a box of a server that does not run. So an unknown box is accepted, and the header of a dialog says `web: no server`. **A name that looks like a slip in one of yoke's own is still refused:** with `workspce = "off"`, the files would stay open to the model.
 
-**Yolo mode** offers yoke's own boxes that are off, as today. **It never offers one of a server that is off** (TOOL-78, for all servers).
+**Yolo mode** offers yoke's own boxes that are off, as today. **It never offers one of a server that is off** (TOOL-78, for all servers). That now holds for `external-llm` too, also in a dialog of an older version to which yolo mode had offered it.
 
 ## 9. What each side does
 
@@ -293,8 +294,10 @@ web = "off"
 1. The tool `fetch_url` in web-tool-service, with sections 3 to 6. **Built**
 2. yoke's side, for any server. **Built,** in `tools/servers.rs`
 3. Search and PDF: only in the server. **Built**
-4. `yoke-query-proxy` moves to this interface, and `external-llm` leaves yoke's code
-5. `debug-sandbox-service`, with section 7
+4. `yoke-query-proxy` moves to this interface, and `external-llm` leaves yoke's code. **Built.** The proxy keeps its older interface for other programs and for yoke up to 0.6.0
+5. yoke's side of a state for a dialog, section 7. **Built,** in `tools/servers/contexts.rs`, against a stand-in in the tests, as no real server needs it yet
+6. `runs`. **On hold [O]**
+7. `debug-sandbox-service`, with section 7. It needs `runs`
 
 The tests of sections 3, 4 and 6 are written so that they can be run against any server.
 

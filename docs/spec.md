@@ -387,10 +387,10 @@ Tools let the model read the workspace, and propose changes to it.
 | TOOL-38 | A dialog can have tools without a workspace: `workspace` is then left out, and the other boxes work |
 | TOOL-39 | The tools for time use the clock and time zone of the computer that yoke runs on, and those for the current time always say the zone |
 | TOOL-40 | A result that has nothing of the user's in it does not cause the question whether to send it |
-| TOOL-41 | A question for an external model is shown whole, and sent only after the user has agreed. What is sent is exactly what was shown. This holds for every question, whatever the setting for tools is, unless [yolo mode](archive/spec-llm-approval.md#4-yolo-mode) is on |
-| TOOL-42 | The dialog shows that a box in it can send to a third party, and to whom |
+| TOOL-41 | What goes to a third party, such as a question for an external model, is shown whole, and sent only after the user has agreed. What is sent is exactly what was shown. This holds for every call, whatever the setting for tools is, unless [yolo mode](archive/spec-llm-approval.md#4-yolo-mode) is on |
+| TOOL-42 | The dialog shows that a box in it can send to a third party. It names that party from the first question on, when yoke knows the server, and in each question whether to send something |
 | TOOL-43 | An answer from an external model is treated as text from a stranger |
-| TOOL-44 | If the proxy does not run or fails, the model and the user are told why, and the dialog goes on |
+| TOOL-44 | If the proxy does not run or fails, the model and the user are told why, and the dialog goes on. The proxy is a tool server now, so SRV-7 and SRV-11 say the same |
 | TOOL-45 | A model can propose a new text file in the workspace, if the user has allowed changes in that dialog |
 | TOOL-46 | Nothing is created before the user agrees, whatever the setting for tools is, unless yolo mode is on. The path and all of the text are shown first |
 | TOOL-47 | Once the user agrees, the file is written to disk with the folders that it needs, and its tab comes to the front, unless yolo mode is on |
@@ -460,12 +460,13 @@ A tool server is a program of its own that has tools for a model, such as [web-t
 | SRV-6 | Only a client with the secret can use a server, and no web page can. yoke sends the secret only to a program of the user's |
 | SRV-7 | Each error has a code, and a text that the model may see |
 | SRV-8 | A call that changes something, or sends something to a third party, is never carried out twice because an answer was lost |
+| SRV-9 | A server can keep a state for a dialog. It ends with the dialog, or if it is not used |
 | SRV-10 | The tools of a dialog do not change while it is open, also if the server is replaced. A box whose server did not run is added once it does |
 | SRV-11 | A server that does not run, or fails, stops neither yoke nor the dialog |
 | SRV-12 | A server works in the same way on this machine and, by SSH, on another |
 | SRV-13 | The user can set an email address once, in yoke, for all servers. They pass it on only to a third party whose rules ask programs for one, and only encrypted |
 
-SRV-9, a state that a server keeps for a dialog, is not built. SRV-12 is by design, and was not tried with SSH.
+No server uses SRV-9 yet, so it was tried only with a stand-in in the tests. A tool that runs programs of a model (`runs`) is not offered: that is on hold. SRV-12 is by design, and was not tried with SSH.
 
 Some are only proposed, and are not built: TOOL-18 to TOOL-28 in [tools for assembler](spec-llm-assembler-tools.md).
 

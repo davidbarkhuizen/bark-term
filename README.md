@@ -188,21 +188,20 @@ Tools come in toolboxes. If tools are on or set to `ask`, each box is `off`, on 
 
 `[toolboxes]` in the settings changes that, in general or for single workspaces. A dialog keeps the boxes that it began with, and those that the model opened. The top row names the open ones besides `workspace`. What `time` finds is sent without a question, as nothing of yours is in it.
 
-**`external-llm` sends something to a third party.** So yoke shows you each question whole and asks, also with tools `on`, unless yolo mode is on: `w` sends it, `r` refuses, `Esc` lets you look first. Read it before you agree, as a file that the model has read can mislead it into putting something private there. yoke marks long strings without a space, which can be keys. The box is best left off in workspaces with secrets. While it is open, the top row says `external-llm: brave.ai`. What was sent is kept in the dialog, and the answer goes to the model without another question.
+**`external-llm` sends something to a third party.** So yoke shows you each question whole and asks, also with tools `on`, unless yolo mode is on: `w` sends it, `r` refuses, `Esc` lets you look first. Read it before you agree, as a file that the model has read can mislead it into putting something private there. yoke marks long strings without a space, which can be keys. The box is best left off in workspaces with secrets. While it is open, the top row says `external-llm: brave.ai`, from your first question on. What was sent is kept in the dialog, and the answer goes to the model without another question.
 
-It needs [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy), which you start yourself, on the same machine:
+It belongs to [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy), a [tool server](#tool-servers) that you start yourself, on the same machine:
 
 ```toml
 [toolboxes]
 external-llm = "offer"
-
-[external-llm]
-address = "http://127.0.0.1:8081"   # this is the default
 ```
+
+yoke finds it while it runs, and needs no address. **If you used it with yoke 0.6.0 or older, update yoke-query-proxy too.** Otherwise the top row says `external-llm: no server`. A section `[external-llm]` in your settings has no effect any more, and you can delete it.
 
 ### Tool servers
 
-Tool servers have toolboxes too. They are programs of their own, which you install and start, on the machine where yoke runs. [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service) has two boxes, and [its README](https://github.com/davidbarkhuizen/web-tool-service#install) says how to install, start and update it:
+Tool servers have toolboxes too. They are programs of their own, which you install and start, on the machine where yoke runs. yoke-query-proxy, for `external-llm`, is one. [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service) has two boxes, and [its README](https://github.com/davidbarkhuizen/web-tool-service#install) says how to install, start and update it:
 
 | | |
 |---|---|
@@ -226,7 +225,7 @@ They are `off` until you write that in `llm.toml`, also in yolo mode. It counts 
 
 | If something is wrong | |
 |---|---|
-| `web: no server` in the top row | The server does not run, or the name of the box is wrong. Start the server and ask again, in the same dialog |
+| `web: no server` in the top row | The server does not run, is too old, or the name of the box is wrong. Start the server and ask again, in the same dialog |
 | The model says that it has no such tool | The box was off when the dialog began: begin a new one. On `offer`, the model opens the box itself, and only then is it in the top row. If it does not, tell it to, or set `open` |
 | The bottom row names a problem, such as a program that is not installed | It comes from the server, whose README says what to do |
 | `no search engine answered` | See [the README of web-tool-service](https://github.com/davidbarkhuizen/web-tool-service#if-something-goes-wrong) |
