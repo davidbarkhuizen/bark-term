@@ -226,7 +226,7 @@ Measured with `tools/measure.py` on 29 December 2026, with the release build of 
 | Typing in a 10 MB line | exempt | 4.8 ms, 95th percentile |
 | Search a workspace of 10,000 files, 95 MB | 500 ms | about 40 ms |
 | Processor use when idle | about 0% | 0.0% |
-| Program size | 10 MB | 9.0 MB. It was 8.7 MB at `5025401`, before tools and selecting in dialogs |
+| Program size | 10 MB | 9.2 MB, with full link-time optimisation. Without that it was 10.0 MB on 31 December 2026, and 8.7 MB at `5025401`, before tools and selecting in dialogs |
 
 ## Checks by hand
 

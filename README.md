@@ -141,7 +141,7 @@ Each call is a row that shows, when you open it, exactly what the model got. Too
 
 If one file cannot be written, nothing of that step is made. yoke keeps no earlier versions of your files, so **a Git repository is recommended as the workspace**, with your work committed.
 
-If you stop a reply after a change was made and ask again, a small model may propose the same change once more: refuse it, or a line may be there twice. The path in a row opens the file at the change. Look closely at files that are run later, such as build scripts: a file that the model has read can mislead it. Files that tools cannot reach cannot be changed, and neither can `.gitignore`, which says what the model may see. A new file cannot be put where Git ignores it or outside the workspace. Look at the path of a new file too, as some programs run what is merely there, such as `build.rs` or `conftest.py`. Nothing can be moved, deleted or run.
+If you stop a reply after a change was made, `Enter` in the empty box goes on best. If you ask the same question again instead, a small model may propose the same change once more: refuse it, or a line may be there twice. The path in a row opens the file at the change. Look closely at files that are run later, such as build scripts: a file that the model has read can mislead it. Files that tools cannot reach cannot be changed, and neither can `.gitignore`, which says what the model may see. A new file cannot be put where Git ignores it or outside the workspace. Look at the path of a new file too, as some programs run what is merely there, such as `build.rs` or `conftest.py`. Nothing can be moved, deleted or run.
 
 ### Yolo mode
 
