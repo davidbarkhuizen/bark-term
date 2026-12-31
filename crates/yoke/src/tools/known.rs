@@ -9,6 +9,7 @@ use yoke_core::{Rope, with_line_ends};
 use yoke_llm::{Call, Message};
 
 use super::{CREATE, CUT_OFF, EMPTY, READ, REPLACE, line, line_count};
+use crate::notes;
 
 /// The calls that succeeded, in order: the path as the model gave it, and what
 /// it got to know.
@@ -74,6 +75,7 @@ fn real(root: &Path, path: &str) -> Option<PathBuf> {
 }
 
 fn part(call: &Call, result: &str) -> Option<(String, Part)> {
+    let result = notes::without(result);
     let arguments: serde_json::Value = serde_json::from_str(&call.arguments).ok()?;
     let text = |name: &str| Some(arguments[name].as_str()?.to_owned());
     let path = text("path")?;

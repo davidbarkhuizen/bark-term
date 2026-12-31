@@ -5,24 +5,26 @@ use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use yoke_llm::{Call, Stop, Usage, ask};
+use yoke_llm::{Call, Details, Server, Stop, Usage, ask};
 use yoke_tui::printable;
 
 use super::{App, AppMessage, Dialog, ONLY_IN_DIALOG, Update, like_a_key};
-use crate::app::workspace::count;
 use crate::approval::{
     self, About, Approval, By, Classifier, Decision, Policy, Proposed, Ruling, Verdict,
 };
 use crate::dialogs::{End, Exchange, Step};
 use crate::disk::Id;
-use crate::llm::{Start, Tools};
+use crate::llm::{Common, Start, Tools};
+use crate::notes;
 use crate::prompt::{Action, Item, List, Prompt, ToolAnswer};
 use crate::tools::external::{self, Asking};
-use crate::tools::{self, Asks, Boxes, Outcome, Served, Servers, State, Toolbox, servers};
-use crate::words::size;
+use crate::tools::{self, Asks, Boxes, Limit, Outcome, Served, Servers, State, Toolbox, servers};
+use crate::tries::Tries;
+use crate::words::{count, size};
 
 pub(super) const REFUSED: &str = "the user refused";
 
@@ -34,6 +36,12 @@ pub(super) struct Running {
     /// The size of the context, if it is known.
     context: Option<u64>,
     approval: Approval,
+    /// A change to the setting applies to the next question.
+    pub limit: Limit,
+    /// Of the present request.
+    pub tries: Tries,
+    /// The server was asked again about the model.
+    pub asked_details: bool,
     /// Of the request or the tools. What comes with another one is late.
     number: u64,
     doing: Doing,
@@ -45,8 +53,10 @@ pub(super) struct Running {
     pub usage: Usage,
     /// This request is the last one, and the model cannot use tools any more.
     last: bool,
+    /// Something of the last step has gone to a third party.
+    went_outside: bool,
     /// The user has stopped it, but the server has not confirmed that.
-    stopping: bool,
+    pub stopping: bool,
 }
 
 enum Doing {
@@ -66,6 +76,13 @@ enum Doing {
     },
     /// A classifier looks at something.
     Deciding(About),
+    /// The server is away, and is asked again then.
+    Paused {
+        until: Instant,
+        why: String,
+        /// Ends the thread that waits when it is dropped.
+        _wake: Sender<()>,
+    },
     /// For the user to agree.
     Waiting {
         about: About,
@@ -84,11 +101,14 @@ impl Drop for Cancel {
 }
 
 impl Running {
-    pub fn new(start: Start, context: Option<u64>, approval: Approval) -> Self {
+    pub fn new(start: Start, context: Option<u64>, approval: Approval, limit: Limit) -> Self {
         Self {
             start,
             context,
             approval,
+            limit,
+            tries: Tries::default(),
+            asked_details: false,
             number: 0,
             doing: Doing::Nothing,
             what: "waiting".into(),
@@ -96,6 +116,7 @@ impl Running {
             calls: Vec::new(),
             usage: Usage::default(),
             last: false,
+            went_outside: false,
             stopping: false,
         }
     }
@@ -112,6 +133,32 @@ impl Running {
         self.doing = doing;
         self.what = what.into();
         self.since = Instant::now();
+    }
+
+    /// What is left of a pause before the server is asked again.
+    pub fn pause(&self) -> Option<Duration> {
+        match self.doing {
+            Doing::Paused { until, .. } => Some(until.saturating_duration_since(Instant::now())),
+            _ => None,
+        }
+    }
+
+    /// Why the server is asked again, and how often it was.
+    pub fn waits_because(&self) -> Option<(&str, usize)> {
+        match &self.doing {
+            Doing::Paused { why, .. } => Some((why, self.tries.count)),
+            _ => None,
+        }
+    }
+
+    /// The server has now described the model, which it did not at first.
+    pub fn now_known(&mut self, details: &Details, start: &Option<Result<Start, String>>) {
+        if let Some(Ok(start)) = start
+            && start.server.kind() == self.start.server.kind()
+            && start.model == self.start.model
+        {
+            self.context = self.context.or(details.context);
+        }
     }
 
     pub fn may_go_on(&self) -> bool {
@@ -182,6 +229,12 @@ impl Dialog {
     #[cfg(test)]
     pub fn is_running(&self, what: &str) -> bool {
         self.running.as_ref().is_some_and(|r| r.what == what)
+    }
+
+    /// As if the server had refused the key. Returns whether it had.
+    #[cfg(test)]
+    pub fn refuse_key(&mut self, refused: bool) -> bool {
+        std::mem::replace(&mut self.wrong_key, refused)
     }
 
     #[cfg(test)]
@@ -368,11 +421,102 @@ impl Dialog {
             return;
         };
         start.tools = tools;
+        // What is said about steps depends on it.
+        self.version += 1;
         if let Some(running) = &mut self.running
             && running.start.server.kind() == start.server.kind()
         {
             running.start.tools = tools;
         }
+    }
+}
+
+/// Interrupted questions.
+impl Dialog {
+    /// Whether going on would send what was sent last. The server then still
+    /// has it in its cache, and the model does not notice anything.
+    pub(super) fn is_same_round(&self, start: &Start, boxes: &Boxes) -> bool {
+        self.exchanges.last().is_some_and(|last| {
+            last.is_held()
+                && last.kind == start.server.kind()
+                && last.model == start.model
+                && last.think == start.think
+                && last.yolo == self.is_yolo()
+                && last.edits == (start.edits || self.is_yolo())
+                && last.boxes_now() == *boxes
+        })
+    }
+
+    /// Goes on with the last question after its last completed step.
+    pub(super) fn resume(&mut self, mut running: Running) {
+        let Some(last) = self.exchanges.last_mut() else {
+            return;
+        };
+        last.steps.retain(|step| step.sent);
+        last.thinking.clear();
+        last.reply.clear();
+        last.usage = None;
+        last.end = None;
+        if let Some(step) = last.steps.last() {
+            running.usage = step.usage;
+            // It was already told to answer.
+            running.last = step.calls.iter().any(|(_, outcome)| outcome.is_last());
+        }
+        self.running = Some(running);
+        self.version += 1;
+        self.page.scroll(isize::MAX);
+        self.at_end = true;
+    }
+
+    /// Tells the model once that there are only a few steps left. It is told
+    /// with the results of the last step.
+    pub(super) fn tell_the_limit(&mut self) {
+        let (Some(exchange), Some(running)) = (self.exchanges.last_mut(), &self.running) else {
+            return;
+        };
+        let told = exchange.steps.iter().any(|step| step.note.is_some());
+        let left = running.limit.left(exchange.steps.len());
+        // Those that end anyway say why.
+        let left = left.filter(|_| !told && !running.last);
+        if let Some(step) = exchange.steps.last_mut().filter(|step| step.sent) {
+            step.note = left.map(notes::left);
+        }
+    }
+
+    pub(super) fn is_paused(&self) -> bool {
+        self.running.as_ref().is_some_and(|r| r.pause().is_some())
+    }
+
+    /// The key was wrong, and was read again.
+    pub(super) fn use_server(&mut self, server: Option<Server>) {
+        self.wrong_key = false;
+        let Some(server) = server else { return };
+        let running = self.running.as_mut().map(|running| &mut running.start);
+        let own = self.start.as_mut().and_then(|start| start.as_mut().ok());
+        let same = running.into_iter().chain(own);
+        for start in same.filter(|start| start.server.kind() == server.kind()) {
+            start.server = server.clone();
+        }
+    }
+
+    /// Ends the last step if it did not get to the model. If something of it
+    /// went to a third party, it counts, and this returns its line.
+    pub(super) fn close_step(&mut self) -> Option<String> {
+        let outside = self.running.as_ref().is_some_and(|r| r.went_outside);
+        let step = self.exchanges.last_mut().and_then(|e| e.steps.last_mut());
+        let step = step.filter(|step| !step.sent)?;
+        // What was not made must not look as if it was.
+        for (call, outcome) in &mut step.calls {
+            if outcome.change.is_some() {
+                *outcome = Outcome::refused(call, "stopped before it was made");
+            } else if outcome.asks.is_some() {
+                *outcome = Outcome::refused(call, "stopped before it was sent");
+            }
+        }
+        step.sent = outside;
+        self.tell_the_limit();
+        let step = self.exchanges.last()?.steps.last()?;
+        outside.then(|| step.line())
     }
 }
 
@@ -461,6 +605,40 @@ impl App {
         running.does(Doing::Asking(stop), "waiting");
     }
 
+    /// The server is away. The request stays the same, so for the model
+    /// nothing has happened.
+    pub(super) fn wait_for_server(&mut self, id: Id, why: String, pause: Duration) {
+        let Some(number) = self.does(id, "waiting for the server: again in") else {
+            return;
+        };
+        let (_wake, woken) = channel();
+        if let Some(running) = self.dialog(id).and_then(|dialog| dialog.running.as_mut()) {
+            running.doing = Doing::Paused {
+                until: Instant::now() + pause,
+                why,
+                _wake,
+            };
+        }
+        self.ask_server(id, move |send| {
+            // Otherwise nobody waits for it any more.
+            if woken.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
+                send(Update::Again(number));
+            }
+        });
+    }
+
+    /// Of a half reply, nothing is kept.
+    pub(super) fn ask_again(&mut self, id: Id) {
+        let Some(dialog) = self.dialog(id).filter(|dialog| dialog.is_paused()) else {
+            return;
+        };
+        if let Some(exchange) = dialog.exchanges.last_mut() {
+            exchange.reply.clear();
+            exchange.thinking.clear();
+        }
+        self.ask_model(id);
+    }
+
     /// The model wants tools to be run.
     pub(super) fn run_tools(&mut self, id: Id) {
         let workspace = self.workspace_for_edits(id);
@@ -482,7 +660,7 @@ impl App {
             return;
         }
         running.number = number;
-        let why = if !tools::may_go_on(steps) {
+        let why = if !running.limit.may_go_on(steps) {
             Some(tools::NO_MORE)
         } else if running.decides(About::Results) == Ruling::Refuse {
             Some(REFUSED)
@@ -524,6 +702,7 @@ impl App {
             return;
         };
         let calls = std::mem::take(&mut running.calls);
+        running.went_outside = false;
         if !running.last && !tools::fits(running.context, running.usage, &outcomes) {
             running.last = true;
             outcomes = tools::refuse_found(&calls, outcomes, tools::FULL);
@@ -534,6 +713,7 @@ impl App {
             calls: calls.into_iter().zip(outcomes).collect(),
             usage: running.usage,
             sent: false,
+            note: None,
         });
         dialog.version += 1;
         self.ask_about_results(id);
@@ -666,6 +846,7 @@ impl App {
             self.ask_outside(id);
             return;
         };
+        running.went_outside = true;
         running.does(Doing::Outside { _asking }, asks.doing());
         // Whatever happens now, it was sent.
         let line = step.asked_line(place, asks);
@@ -819,7 +1000,10 @@ impl App {
         let step = dialog.exchanges.last_mut();
         if let Some(step) = step.and_then(|e| e.steps.last_mut()) {
             step.sent = true;
-            let line = step.line();
+        }
+        dialog.tell_the_limit();
+        let step = dialog.exchanges.last().and_then(|e| e.steps.last());
+        if let Some(line) = step.map(Step::line) {
             self.add_to_file(id, line);
         }
         let running = self.dialog(id).and_then(|dialog| dialog.running.as_ref());
@@ -963,26 +1147,22 @@ impl App {
     fn stop_exchange(&mut self, id: Id) {
         if let Some(dialog) = self.dialog(id) {
             dialog.version += 1;
-            // What was not made must not look as if it was.
-            let step = dialog.exchanges.last_mut().and_then(|e| e.steps.last_mut());
-            let step = step.filter(|step| !step.sent);
-            for (call, outcome) in step.into_iter().flat_map(|step| &mut step.calls) {
-                if outcome.change.is_some() {
-                    *outcome = Outcome::refused(call, "stopped before it was made");
-                } else if outcome.asks.is_some() {
-                    *outcome = Outcome::refused(call, "stopped before it was sent");
-                }
-            }
+            let line = dialog.close_step();
             dialog.end(End::Stopped);
+            if let Some(line) = line {
+                self.add_to_file(id, line);
+            }
             self.exchange_ended(id);
         }
     }
 
     // ---- who approves ----
 
-    /// What the settings say counts when it changes. Otherwise the user has
-    /// decided something else for this session.
-    pub(super) fn approval_is_set(&mut self, approval: Approval) {
+    /// What the settings say about approval counts when it changes. Otherwise
+    /// the user has decided something else for this session.
+    pub(super) fn common_is_set(&mut self, common: Common) {
+        let approval = common.approval;
+        self.limit = common.limit;
         if self.approval_set != approval {
             self.approval_set = approval;
             self.set_approval(approval);

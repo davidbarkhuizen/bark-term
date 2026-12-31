@@ -4,6 +4,7 @@ mod classifier;
 mod edits;
 mod external;
 mod files;
+mod recovery;
 mod servers;
 mod yolo;
 
@@ -74,9 +75,7 @@ impl Run {
 
     /// The lines of the only dialog's file.
     fn kept(&self) -> Vec<Value> {
-        let (send, done) = channel();
-        self.app.keep_dialogs(crate::dialogs::Job::Finish(send));
-        done.recv_timeout(Duration::from_secs(10)).unwrap();
+        self.finish_files();
         let mut files = fs::read_dir(self.path("state/dialogs")).unwrap();
         let text = fs::read_to_string(files.next().unwrap().unwrap().path()).unwrap();
         let lines = text.lines().map(|line| serde_json::from_str(line).unwrap());
@@ -271,10 +270,84 @@ fn a_question_ends_after_a_number_of_steps() {
     // The tools are still listed, for the server's cache.
     assert_eq!(last.json()["tools"].as_array().unwrap().len(), 3);
     last.call(&[READ]);
-    run.shows("[stopped after 20 steps]");
+    run.shows("[stopped after 20 steps. Enter goes on");
     run.shows("22 requests");
     run.quiet();
     assert!(asked.try_recv().is_err());
+}
+
+/// Saves other settings from outside, as the user does in a tab.
+fn set(run: &mut Run, from: &str, to: &str) {
+    let path = run.app.files.llm.clone().unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from), "{text}");
+    let text = text.replace(from, to);
+    fs::write(&path, &text).unwrap();
+    run.app
+        .llm_settings_saved(crate::llm::check(&text).unwrap());
+}
+
+#[test]
+fn the_user_sets_how_many_steps_there_are() {
+    let (mut run, asked) = workspace("tools = 'on'");
+    set(
+        &mut run,
+        "server =",
+        "max-steps = 2\nwarn-steps = 'off'\nserver =",
+    );
+    run.header("small");
+    run.send("one");
+    // Several calls are one step, and all of them are run.
+    run.next(&asked).call(&[READ, READ, READ]);
+    let second = run.next(&asked);
+    run.header("1 of 2 steps");
+    // What has begun keeps its limit.
+    set(&mut run, "max-steps = 2", "max-steps = 1");
+    second.call(&[READ, READ]);
+    let third = run.next(&asked);
+    assert_eq!(third.results(), ["1: text\n"; 5]);
+    third.call(&[READ, READ]);
+    let mut last = run.next(&asked);
+    let refused = format!("error: {}", tools::NO_MORE);
+    assert_eq!(last.results()[5..], [refused.clone(), refused]);
+    run.header("2 of 2 steps");
+    last.reply("done");
+    last.end();
+    run.shows("[stopped after 2 steps. Enter goes on");
+
+    // Going on takes all of it along, with the new limit.
+    run.send("go on");
+    let next = run.next(&asked);
+    assert_eq!(next.results().len(), 7);
+    next.call(&[READ]);
+    run.next(&asked).call(&[READ]);
+    let mut last = run.next(&asked);
+    last.reply("done");
+    last.end();
+    run.shows("[stopped after 1 step. Enter goes on");
+
+    // Without one. The setting does not change what happened before.
+    set(&mut run, "max-steps = 1", "max-steps = 'unlimited'");
+    run.send("more");
+    for _ in 0..40 {
+        run.next(&asked).call(&[READ]);
+    }
+    let mut last = run.next(&asked);
+    run.header("  40 steps");
+    assert!(
+        last.results()[9..]
+            .iter()
+            .all(|result| result == "1: text\n")
+    );
+    last.reply("done");
+    last.end();
+    run.header("7 tokens");
+    let ends: Vec<_> = front(&run.app)
+        .exchanges()
+        .iter()
+        .map(crate::words::stopped_after)
+        .collect();
+    assert_eq!(ends, [Some(2), Some(1), None]);
 }
 
 #[test]
@@ -517,7 +590,7 @@ fn a_model_opens_a_toolbox_without_a_workspace() {
 
     // It stays open, also after a question that failed.
     run.send("and now?");
-    drop(run.next(&asked));
+    run.next(&asked).fails();
     run.until("failed", |app| !front(app).is_replying());
     run.app.run_command(Command::SelectAll);
     run.send("again");
@@ -626,7 +699,7 @@ fn without_any_toolbox_there_are_no_tools() {
     run.send("why?");
     let first = run.next(&asked);
     assert!(names(&first).is_empty());
-    drop(first);
+    first.fails();
     run.until("failed", |app| !front(app).is_replying());
     run.app.use_tools(Tools::On);
     assert_eq!(

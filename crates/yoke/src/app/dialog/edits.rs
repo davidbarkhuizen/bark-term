@@ -15,12 +15,12 @@ use yoke_workspace::{Fingerprint, LoadError, Loaded, is_free};
 use super::steps::{REFUSED, UNTIL_THEN};
 use super::{App, AppMessage, Update};
 use crate::app::Focus;
-use crate::app::workspace::count;
 use crate::approval::{About, Approval, By};
 use crate::disk::{Id, Job, Made, NotSaved, Save, SaveAll, SavedFile, load};
 use crate::document::Document;
 use crate::prompt::Action;
 use crate::tools::{self, Change, Kind, Known, Outcome, Seen, Workspace, is_creating};
+use crate::words::count;
 
 const MEANWHILE: &str = "the file has changed meanwhile. Read it again";
 const THERE_IS_ONE: &str = "there is a file now. Read it first";
@@ -407,7 +407,7 @@ impl App {
                 Some(workspace) => workspace.run(&calls, &AtomicBool::new(false)),
                 None => Vec::new(),
             };
-            let update = Update::Again(number, outcomes);
+            let update = Update::WorkedOut(number, outcomes);
             let _ = sender.send(AppMessage::Dialog(id, update));
         });
     }

@@ -15,7 +15,10 @@ use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 /// Answers each question with "yes", or never if it contains "wait", and
 /// passes on what was sent.
 fn ollama() -> (String, Receiver<String>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    ollama_at(TcpListener::bind("127.0.0.1:0").unwrap())
+}
+
+fn ollama_at(listener: TcpListener) -> (String, Receiver<String>) {
     let address = format!("http://{}", listener.local_addr().unwrap());
     let (send, sent) = channel();
     thread::spawn(move || {
@@ -112,7 +115,9 @@ fn start_in(
 ) -> Child {
     let settings = folder.join("yoke");
     fs::create_dir_all(&settings).unwrap();
-    let text = format!("[ollama]\naddress = \"{address}\"\nmodel = \"small\"\n");
+    // What a test wants at the top of the settings.
+    let first = fs::read_to_string(folder.join("first")).unwrap_or_default();
+    let text = format!("{first}\n[ollama]\naddress = \"{address}\"\nmodel = \"small\"\n");
     fs::write(settings.join("llm.toml"), text).unwrap();
     Command::new(env!("CARGO_BIN_EXE_yoke"))
         .args(["--ask", "ollama"])
@@ -270,6 +275,102 @@ fn a_model_can_read_a_workspace() {
 
     let kept = fs::read_to_string(workspace.join("a.txt")).unwrap();
     assert_eq!(kept, "from the file\n");
+}
+
+#[test]
+fn the_terminal_uses_the_limit_too() {
+    let place = tempfile::tempdir().unwrap();
+    let workspace = place.path().join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    fs::write(workspace.join("a.txt"), "from the file\n").unwrap();
+    fs::write(place.path().join("first"), "max-steps = 2").unwrap();
+    let (address, sent) = ollama();
+    let mut child = start_in(
+        place.path(),
+        &address,
+        "http://127.0.0.1:1",
+        Some(&workspace),
+        &[],
+    );
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"for ever\n")
+        .unwrap();
+    assert!(child.wait_with_output().unwrap().status.success());
+    let sent: Vec<_> = sent.try_iter().collect();
+    let last = sent.last().unwrap();
+    assert_eq!(last.matches("1: from the file").count(), 2);
+    assert_eq!(last.matches("error: no more tools").count(), 1);
+    // The model was told once, after its first step.
+    assert_eq!(
+        last.matches("[yoke: you can use tools in 1 more").count(),
+        1
+    );
+}
+
+#[test]
+fn the_terminal_keeps_the_steps_of_a_stopped_question() {
+    let place = tempfile::tempdir().unwrap();
+    let workspace = place.path().join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    fs::write(workspace.join("a.txt"), "from the file\n").unwrap();
+    let (address, sent) = ollama();
+    let proxy = "http://127.0.0.1:1";
+    let mut child = start_in(place.path(), &address, proxy, Some(&workspace), &[]);
+    let mut input = child.stdin.take().unwrap();
+    // It reads the file, and then waits.
+    input.write_all(b"look and wait\n").unwrap();
+    let body = || sent.recv_timeout(Duration::from_secs(10)).unwrap();
+    body();
+    assert!(body().contains("1: from the file"));
+    kill_process(Pid::from_child(&child), Signal::INT).unwrap();
+    input.write_all(b"next\n").unwrap();
+    let next = body();
+    assert!(next.contains("look and wait") && next.contains("1: from the file"));
+    let note = "[yoke: you were interrupted after 1 step, as the user stopped you.";
+    assert!(next.contains(note) && next.contains("next"), "{next}");
+    kill_process(Pid::from_child(&child), Signal::INT).unwrap();
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        said.contains("[1 step is kept for the next question]"),
+        "{said}"
+    );
+}
+
+#[test]
+fn the_terminal_waits_for_a_server_that_is_away() {
+    let folder = tempfile::tempdir().unwrap();
+    // Nothing listens there for now.
+    let place = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = place.local_addr().unwrap();
+    drop(place);
+    let mut child = start(folder.path(), &format!("http://{address}"), "");
+    let mut input = child.stdin.take().unwrap();
+    let mut said = BufReader::new(child.stderr.take().unwrap());
+    let mut until = |text: &str| {
+        let mut line = String::new();
+        while !line.contains(text) {
+            line.clear();
+            assert!(said.read_line(&mut line).unwrap() > 0, "no {text}");
+        }
+    };
+    input.write_all(b"one\n").unwrap();
+    until("[cannot reach Ollama at");
+    // A pause can be stopped as everything else.
+    kill_process(Pid::from_child(&child), Signal::INT).unwrap();
+    until("[stopped]");
+    input.write_all(b"two\n").unwrap();
+    until("Trying again in 2 s]");
+    let (_, sent) = ollama_at(TcpListener::bind(address).unwrap());
+    let body = sent.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(body.contains("two") && !body.contains("one"), "{body}");
+    until("[5 tokens read, 1 written]");
+    drop(input);
+    assert!(child.wait().unwrap().success());
 }
 
 /// Answers a question for the external model, and passes it on.

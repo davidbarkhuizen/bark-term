@@ -8,7 +8,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::time::Duration;
 use std::{env, fs, thread};
 
 use signal_hook::consts::SIGINT;
@@ -23,12 +24,19 @@ use yoke_workspace::{OpenText, Store};
 use self::workspaces::{Instructions, Toolboxes};
 use crate::approval::{Approval, Classifier, Decision};
 use crate::config;
+use crate::notes;
 use crate::system;
 use crate::tools::external::{self, Asking, Proxy};
-use crate::tools::{self, Allowed, Asks, Known, Outcome, Servers, Workspace};
+use crate::tools::{self, Allowed, Asks, Known, Limit, Outcome, Servers, Workspace};
+use crate::tries::{self, Tries};
+use crate::words::count;
 
 const KEY_VARIABLE: &str = "DEEPSEEK_API_KEY";
 const KEY_FILE: &str = "deepseek.key";
+
+/// `--ask` gives up when the server was away for so long. A script must not
+/// hang for ever because of a wrong address.
+const PATIENCE: Duration = Duration::from_secs(600);
 
 /// What `llm.toml` says. It is not part of `settings.toml`, as older versions
 /// refuse a file with a setting that they do not know.
@@ -44,7 +52,7 @@ pub struct Settings {
     instructions: Instructions,
     external: Proxy,
     /// New sessions begin with it.
-    approval: Approval,
+    common: Common,
     /// The user's, for tool servers. They pass it on to sites that ask programs
     /// for one.
     email: Option<String>,
@@ -56,6 +64,22 @@ pub fn phase_text(phase: Phase) -> &'static str {
         Phase::Sent => "waiting",
         Phase::LoadingModel => "loading the model",
         Phase::ReadingMessages => "reading the messages",
+    }
+}
+
+/// What counts for all dialogs, also those that have begun.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Common {
+    pub approval: Approval,
+    pub limit: Limit,
+}
+
+impl Default for Common {
+    fn default() -> Self {
+        Self {
+            approval: Approval::Settings,
+            limit: Limit::default(),
+        }
     }
 }
 
@@ -112,7 +136,7 @@ impl Default for Settings {
             toolboxes: Toolboxes::default(),
             instructions: Instructions::default(),
             external: Proxy::default(),
-            approval: Approval::Settings,
+            common: Common::default(),
             email: None,
         }
     }
@@ -139,8 +163,29 @@ impl Settings {
                 settings.email = Some(email.ok_or("email must be an address for mail")?.into());
                 continue;
             }
+            if section == "max-steps" {
+                let number = values.as_integer().and_then(|n| usize::try_from(n).ok());
+                settings.common.limit.most = match number {
+                    Some(most) if most > 0 => Some(most),
+                    None if values.as_str() == Some("unlimited") => None,
+                    _ => {
+                        let error = "max-steps must be a number from 1, or \"unlimited\"";
+                        return Err(error.into());
+                    }
+                };
+                continue;
+            }
+            if section == "warn-steps" {
+                let number = values.as_integer().and_then(|n| usize::try_from(n).ok());
+                settings.common.limit.warn = match number {
+                    Some(left) if left > 0 => Some(left),
+                    None if values.as_str() == Some("off") => None,
+                    _ => return Err("warn-steps must be a number from 1, or \"off\"".into()),
+                };
+                continue;
+            }
             if section == "approval" {
-                settings.approval = match values.as_str() {
+                settings.common.approval = match values.as_str() {
                     Some("settings") => Approval::Settings,
                     Some("classifier") => Approval::Classifier(Classifier::StandIn(stand_in)),
                     Some("yolo") => Approval::Yolo,
@@ -206,7 +251,7 @@ impl Settings {
             }
         }
         // In whichever order they are in the file.
-        if let Approval::Classifier(Classifier::StandIn(answer)) = &mut settings.approval {
+        if let Approval::Classifier(Classifier::StandIn(answer)) = &mut settings.common.approval {
             *answer = stand_in;
         }
         if !matches!(
@@ -243,8 +288,7 @@ pub struct Start {
     pub external: Proxy,
     /// The user's address, for tool servers.
     pub email: Option<String>,
-    /// What the settings say about it. It is for all dialogs.
-    pub approval: Approval,
+    pub common: Common,
     context: Option<u32>,
 }
 
@@ -310,7 +354,7 @@ pub fn start(folder: &Path, want: Option<Want>) -> Result<Start, String> {
         instructions: settings.instructions,
         external: settings.external,
         email: settings.email,
-        approval: settings.approval,
+        common: settings.common,
         context,
     })
 }
@@ -326,6 +370,14 @@ server = \"deepseek\"
 # \"classifier\", or \"yolo\" to allow everything without a question, also what is
 # off below.
 # approval = \"yolo\"
+
+# How many steps a model may make for one question. In a step it uses one or
+# more tools, and gets the results. A number, or \"unlimited\": then only Esc, an
+# error or a full context stops it. With DeepSeek, every step costs money.
+# max-steps = 20
+# So many steps before that, the model is told, so that it can finish, or stop at
+# a good place. A number, or \"off\"
+# warn-steps = 5
 
 # Your email address, for tool servers. They give it only to the few sites that
 # refuse programs without one, such as Wikipedia. The model never sees it.
@@ -396,9 +448,9 @@ address = \"http://127.0.0.1:8081\"
 # instructions = \"Explain each change.\"
 ";
 
-/// What the settings say about approval, if they can be read.
-pub fn check(text: &str) -> Result<Approval, String> {
-    Settings::parse(text).map(|settings| settings.approval)
+/// What the settings say for all dialogs, if they can be read.
+pub fn check(text: &str) -> Result<Common, String> {
+    Settings::parse(text).map(|settings| settings.common)
 }
 
 pub fn kind_name(kind: Kind) -> &'static str {
@@ -495,6 +547,8 @@ enum Next {
     Answered(usize, Box<Outcome>),
     /// A line from the terminal, or none if there will be no more.
     Agreed(Option<String>),
+    /// The pause is over.
+    Again,
     Interrupt,
 }
 
@@ -505,6 +559,8 @@ enum Doing {
     Running(Arc<AtomicBool>),
     /// The user has to agree to a question for the external model.
     Agreeing,
+    /// The server is away, and is asked again soon.
+    Pausing(#[expect(dead_code, reason = "it stops when it is dropped")] Sender<()>),
     Outside(#[expect(dead_code, reason = "it stops when it is dropped")] Asking),
 }
 
@@ -659,11 +715,19 @@ pub fn ask_each_line(
         reads: false,
     };
     let mut used = Usage::default();
+    // Up to here, all calls have results that the model may know.
+    let mut complete = 0;
+    let mut tries = Tries::default();
+    let mut outside = false;
+    // For the next question, about an earlier one.
+    let mut note: Option<String> = None;
     loop {
         if doing.is_none() {
             if let Some(text) = questions.pop_front() {
                 (number, begun, steps, last) = (number + 1, dialog.len(), 0, false);
-                dialog.push(Message::User(text));
+                complete = begun;
+                tries = Tries::default();
+                dialog.push(Message::User(notes::before(note.as_deref(), text)));
                 doing = Some(ask(&dialog, &allowed, last));
             } else if !more {
                 break;
@@ -697,9 +761,15 @@ pub fn ask_each_line(
                     cancel.store(true, Ordering::Relaxed);
                     Event::Stopped
                 }
-                Some(Doing::Agreeing | Doing::Outside(_)) => Event::Stopped,
+                Some(Doing::Agreeing | Doing::Outside(_) | Doing::Pausing(_)) => Event::Stopped,
                 None => break,
             },
+            Next::Again => {
+                if matches!(doing, Some(Doing::Pausing(_))) {
+                    doing = Some(ask(&dialog, &allowed, last));
+                }
+                continue;
+            }
             // They may be for a question that was stopped.
             Next::Results(of, ..) | Next::Answered(of, _) if of != number || doing.is_none() => {
                 continue;
@@ -732,6 +802,7 @@ pub fn ask_each_line(
                                 };
                                 outcomes[place] = external::on_its_way(call);
                                 asked = Some(place);
+                                outside = true;
                                 eprintln!("[{}]", asks.doing());
                                 let send = send.clone();
                                 let report = move |outcome| {
@@ -773,7 +844,13 @@ pub fn ask_each_line(
                     }
                     continue;
                 }
-                for (call, outcome) in calls.drain(..).zip(outcomes.drain(..)) {
+                let limit = start.common.limit;
+                // Once, when it begins to be true.
+                let left = limit.left(steps).filter(|_| !last);
+                let left = left.filter(|_| steps == 1 || limit.left(steps - 1).is_none());
+                let (place, left) = (notes::place(outcomes.iter()), left.map(notes::left));
+                let results = calls.drain(..).zip(outcomes.drain(..)).enumerate();
+                for (i, (call, outcome)) in results {
                     if let Some(change) = &outcome.change {
                         let name = printable(&change.name);
                         match change.kind {
@@ -796,13 +873,17 @@ pub fn ask_each_line(
                         format!("{size} characters")
                     };
                     eprintln!("[{}: {what}]", printable(&outcome.label));
-                    dialog.push(outcome.message(&call));
+                    let told = left.as_deref().filter(|_| i == place);
+                    dialog.push(outcome.message(&call, told));
                 }
+                complete = dialog.len();
+                outside = false;
                 doing = Some(ask(&dialog, &allowed, last));
                 continue;
             }
             Next::Reply(event) => event,
         };
+        let by_user = event == Event::Stopped;
         let ended = match event {
             Event::Waiting(phase) => {
                 eprintln!("[{}]", phase_text(phase));
@@ -829,6 +910,7 @@ pub fn ask_each_line(
             }
             Event::Done(usage, ending) => {
                 used = usage;
+                tries = Tries::default();
                 let again = ending == Ending::Calls && !last;
                 if !again {
                     calls.clear();
@@ -850,7 +932,7 @@ pub fn ask_each_line(
                 } else {
                     writeln!(out)?;
                     eprintln!("[{count}]");
-                    last = !tools::may_go_on(steps);
+                    last = !start.common.limit.may_go_on(steps);
                     steps += 1;
                     let cancel = Arc::new(AtomicBool::new(false));
                     doing = Some(Doing::Running(Arc::clone(&cancel)));
@@ -875,16 +957,64 @@ pub fn ask_each_line(
                 }
             }
             Event::Stopped => "stopped".into(),
-            Event::Failed(why) => {
+            Event::Failed(failure) => {
+                let why = match tries.after(&failure, tries::PAUSE) {
+                    Ok(pause) if tries.time() + pause <= PATIENCE => {
+                        let seconds = pause.as_secs();
+                        let why = printable(&failure.why);
+                        eprintln!("\n[{why}. Trying again in {seconds} s]");
+                        reply.clear();
+                        thinking.clear();
+                        let (wake, woken) = channel();
+                        let send = send.clone();
+                        thread::spawn(move || {
+                            if woken.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
+                                let _ = send.send(Next::Again);
+                            }
+                        });
+                        doing = Some(Doing::Pausing(wake));
+                        continue;
+                    }
+                    Ok(_) => failure.why,
+                    Err(why) => why,
+                };
                 failed = true;
                 printable(&why)
             }
         };
         let replied =
             matches!(dialog.last(), Some(Message::Model { calls, .. }) if calls.is_empty());
-        if !replied {
-            // What has no whole reply is not part of the dialog.
-            dialog.truncate(begun);
+        // The last one only had its calls refused.
+        let limited = steps > 0 && !start.common.limit.may_go_on(steps - 1);
+        if replied {
+            note = limited.then(|| notes::limited(steps - 1));
+        } else {
+            if outside {
+                // The model has to know that it asked.
+                for (call, mut outcome) in calls.drain(..).zip(outcomes.drain(..)) {
+                    if outcome.change.is_some() {
+                        outcome.refuse(&call, "stopped before it was made");
+                    } else if outcome.asks.is_some() {
+                        outcome.refuse(&call, "stopped before it was sent");
+                    }
+                    dialog.push(outcome.message(&call, None));
+                }
+                complete = dialog.len();
+                outside = false;
+            }
+            // Its steps count, and a half reply does not.
+            dialog.truncate(complete);
+            let calls_made = |message: &&Message| matches!(message, Message::Model { .. });
+            let done = dialog[begun..].iter().filter(calls_made).count();
+            if limited && done > 0 {
+                note = Some(notes::limited(steps - 1));
+            } else if done > 0 {
+                note = Some(notes::interrupted(done, by_user));
+                eprintln!(
+                    "\n[{} kept for the next question]",
+                    count(done, "step is", "steps are")
+                );
+            }
             reply.clear();
             thinking.clear();
             calls.clear();
@@ -954,7 +1084,7 @@ mod tests {
         );
         let settings = Settings::parse("server = 'ollama'").unwrap();
         assert_eq!(settings.server, Kind::Ollama);
-        assert_eq!(settings.approval, Approval::Settings);
+        assert_eq!(settings.common, Common::default());
         assert_eq!(settings.email, None);
         let settings = Settings::parse("email = 'me+x@mail.example.com'").unwrap();
         assert_eq!(settings.email.as_deref(), Some("me+x@mail.example.com"));
@@ -982,11 +1112,31 @@ mod tests {
             ),
             ("[classifier]\nstand-in = 'refuse'", Ok(Approval::Settings)),
         ] {
-            assert_eq!(check(text), expected, "{text}");
+            assert_eq!(check(text).map(|set| set.approval), expected, "{text}");
+        }
+        let steps = |text: &str| check(text).map(|set| set.limit.most);
+        assert_eq!(steps(""), Ok(Some(20)));
+        assert_eq!(steps("max-steps = 1"), Ok(Some(1)));
+        assert_eq!(steps("max-steps = 5000"), Ok(Some(5000)));
+        assert_eq!(steps("max-steps = 'unlimited'"), Ok(None));
+        for wrong in ["0", "-1", "2.5", "true", "'20'", "'none'", "[1]"] {
+            let error = "max-steps must be a number from 1, or \"unlimited\"";
+            let found = steps(&format!("max-steps = {wrong}"));
+            assert_eq!(found, Err(error.into()), "{wrong}");
+        }
+        let warn = |text: &str| check(text).map(|set| set.limit.warn);
+        assert_eq!(warn(""), Ok(Some(5)));
+        assert_eq!(warn("warn-steps = 1"), Ok(Some(1)));
+        assert_eq!(warn("warn-steps = 'off'"), Ok(None));
+        for wrong in ["0", "-1", "true", "'none'"] {
+            let error = "warn-steps must be a number from 1, or \"off\"";
+            let found = warn(&format!("warn-steps = {wrong}"));
+            assert_eq!(found, Err(error.into()), "{wrong}");
         }
         for (text, expected) in [
             ("[ollama]\nx =", "line 2"),
             ("model = 'x'", "no setting \"model\""),
+            ("[ollama]\nmax-steps = 5", "no setting \"max-steps\""),
             ("approval = 'on'", "approval must be"),
             ("email = 1", "email must be"),
             ("[classifier]\nstand-in = 'yes'", "stand-in must be"),

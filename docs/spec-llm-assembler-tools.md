@@ -722,7 +722,7 @@ An example, after the workflow in the dialog. Each line is one step of the loop:
 - A model can stay with `source_code` and never touch the workspace. The user then takes the source from the reply.
 - The dialog's workflow begins with `generate_assembly`, which it never defines. No tool is needed: the model writes the text itself.
 - Its workflow checks the ABI before anything is assembled, but `abi_compliance_checker` needs a compiled file.
-- **20 steps for one question is too few for a debugger** that goes one instruction at a time. While a session is open, a question may have 100 [N]. This number is a guess, and a setting until it has been tested ([section 13](#13-trying-it-first)). `Esc` works as before, and the header shows the count. The other limits of the tools specification stay, also that on the size of what is sent.
+- **20 steps for one question is too few for a debugger** that goes one instruction at a time. The user can set more with `max-steps` in `llm.toml`, or no limit (TOOL-79). Whether 100 is enough has to be tested ([section 13](#13-trying-it-first)). `Esc` works as before, and the header shows the count. The other limits of the tools specification stay, also that on the size of what is sent.
 
 ## 8. Safety
 
@@ -905,7 +905,7 @@ Open. The text above assumes the recommendations.
 |---|---|---|
 | 1 | Is the box off until the user changes it? | **Yes,** as with edits at their start |
 | 2 | Is a shared kernel safe enough? | **On a machine of its own, yes,** which is the plan. On the user's own machine, only for programs that a model writes for its user |
-| 3 | How many steps may a question have while a session is open? | **To be found out** by research and tests ([section 13](#13-trying-it-first)). 100 is only the value to begin with |
+| 3 | Which `max-steps` should the README advise for debugging? | **To be found out** by research and tests ([section 13](#13-trying-it-first)). 100 is only the value to begin with |
 | 4 | Add `continue_execution`, `run_gdb_command` and `close_gdb_session`, which the dialog does not have? | **Yes.** Debugging does not work without the first. The second replaces a tool for each feature of GDB |
 | 5 | `source_path` for assemblers, and `source_code` for C? | **Yes, both** |
 | 6 | Link with `cc` if the C library is used, in a tool that is named after `ld`? | **Yes.** The description says so |

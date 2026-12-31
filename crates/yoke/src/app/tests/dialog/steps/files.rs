@@ -409,7 +409,7 @@ fn a_file_created_while_the_user_stops_stays_known() {
     run.go_to_dialog();
     run.press("esc");
     next.closed();
-    run.shows("[stopped: its changes were made");
+    run.shows("[stopped. 1 step is kept.");
     assert_eq!(run.there("b").unwrap(), "b");
     run.press("enter");
     assert_eq!(run.next(&asked).results(), ["created b"]);

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ureq::Agent;
 
 use crate::wire::{self, Part};
-use crate::{Call, Ending, Event, Kind, Phase, Request, Usage};
+use crate::{Again, Call, Ending, Event, Failure, Kind, Phase, Request, Usage};
 
 /// The longest line of a reply. Real ones are far shorter.
 const LONGEST: u64 = 16 << 20;
@@ -34,7 +34,7 @@ const LIMITS: Limits = Limits {
 enum Signal {
     Line(Vec<u8>),
     /// There are no more lines.
-    End(Result<(), String>),
+    End(Result<(), Failure>),
     /// What Ollama is doing, if it answered.
     Seen(Option<Phase>),
     Stop,
@@ -97,7 +97,10 @@ pub(crate) fn ask_within(
             let last = match receiver.recv_timeout(limits.quiet) {
                 Ok(Signal::Line(line)) => {
                     (alive, heard) = (Instant::now(), Instant::now());
-                    match wire::parts(server.kind(), &line) {
+                    let parts = wire::parts(server.kind(), &line);
+                    // The connection ended in the middle of it.
+                    let whole = line.ends_with(b"\n") || parts.is_ok();
+                    match parts {
                         Ok(parts) => {
                             let (events, last) = reply.take(parts);
                             if !events.is_empty() {
@@ -106,13 +109,15 @@ pub(crate) fn ask_within(
                             going = events.into_iter().all(&mut report);
                             last
                         }
-                        Err(error) => Some(Event::Failed(server.said(&error))),
+                        Err(_) if !whole => Some(early(&server)),
+                        Err(error) => {
+                            let failure = Failure::passing(server.said(&error));
+                            Some(Event::Failed(failure.begun()))
+                        }
                     }
                 }
-                Ok(Signal::End(Ok(()))) => {
-                    Some(Event::Failed(format!("{server} ended the reply early")))
-                }
-                Ok(Signal::End(Err(error))) => Some(Event::Failed(error)),
+                Ok(Signal::End(Ok(()))) => Some(early(&server)),
+                Ok(Signal::End(Err(failure))) => Some(Event::Failed(failure)),
                 Ok(Signal::Stop) => Some(Event::Stopped),
                 Ok(Signal::Seen(phase)) => {
                     asking = false;
@@ -140,16 +145,26 @@ pub(crate) fn ask_within(
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
             };
-            if let Some(last) = last {
+            let begun = waiting.is_none() || !reply.calls.is_empty();
+            if let Some(mut last) = last {
+                if let Event::Failed(failure) = &mut last {
+                    failure.begun |= begun;
+                }
                 report(last);
                 break;
             }
-            for (since, limit) in [(alive, limits.dead), (heard, limits.silent)] {
+            // A server that is alive, but writes nothing, will not do better.
+            let silences = [
+                (alive, limits.dead, Again::Later(None)),
+                (heard, limits.silent, Again::Never),
+            ];
+            for (since, limit, again) in silences {
                 if going && since.elapsed() >= limit {
                     let seconds = limit.as_secs();
-                    report(Event::Failed(format!(
-                        "lost the connection to {server}: nothing for {seconds} seconds"
-                    )));
+                    let why =
+                        format!("lost the connection to {server}: nothing for {seconds} seconds");
+                    let failure = Failure::new(again, why);
+                    report(Event::Failed(Failure { begun, ..failure }));
                     going = false;
                 }
             }
@@ -159,13 +174,17 @@ pub(crate) fn ask_within(
     stop
 }
 
+fn early(server: &crate::Server) -> Event {
+    Event::Failed(Failure::passing(format!("{server} ended the reply early")))
+}
+
 /// Sends the question, and passes on each line of the reply.
 fn read(
     agent: &Agent,
     server: &crate::Server,
     body: &str,
     mut line: impl FnMut(Vec<u8>) -> bool,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let url = server.url(wire::path(server.kind()));
     let mut request = agent.post(url).header("Content-Type", "application/json");
     if let Some(authorization) = server.authorization() {
@@ -216,9 +235,17 @@ impl Reply {
                         Some("stop") => Event::Done(self.usage, Ending::Whole),
                         Some("length") => Event::Done(self.usage, Ending::CutOff),
                         Some(reason) => {
-                            Event::Failed(format!("the server ended the reply: {reason}"))
+                            let again = match reason {
+                                "insufficient_system_resource" => Again::Later(None),
+                                _ => Again::Never,
+                            };
+                            let why = format!("the server ended the reply: {reason}");
+                            Event::Failed(Failure::new(again, why).begun())
                         }
-                        None => Event::Failed("the server ended the reply early".into()),
+                        None => {
+                            let why = "the server ended the reply early";
+                            Event::Failed(Failure::passing(why).begun())
+                        }
                     });
                 }
             }

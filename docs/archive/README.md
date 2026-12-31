@@ -28,5 +28,7 @@ Specifications, results and plans of finished work. They say why something was b
 | [spec-llm-export.md](spec-llm-export.md) | Dialogs as Markdown and as HTML | LLM-23 to LLM-34 | 31 December 2026 |
 | [spec-llm-pdf.md](spec-llm-pdf.md) | Reading PDF files, by a tool server | TOOL-62 to TOOL-68 | 31 December 2026 |
 | [spec-llm-fetch.md](spec-llm-fetch.md) | Searching the web and fetching pages, by a tool server | TOOL-70 to TOOL-78 | 31 December 2026 |
+| [spec-llm-tool-limit.md](spec-llm-tool-limit.md) | How many steps a question may have, or no limit | TOOL-79 to TOOL-83 | 31 December 2026 |
+| [spec-llm-recovery.md](spec-llm-recovery.md) | Interrupted questions, waiting for a server, and a warning before the limit. The trial with real models has not been held | LLM-41 to LLM-51, TOOL-84 to TOOL-86 | 31 December 2026 |
 
 When a feature is built, its requirements go into the specification, and its own document comes here.

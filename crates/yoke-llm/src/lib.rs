@@ -7,6 +7,7 @@ mod server;
 mod wire;
 
 use std::borrow::Cow;
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -75,7 +76,49 @@ pub enum Event {
     /// The last event is this, `Stopped` or `Failed`.
     Done(Usage, Ending),
     Stopped,
-    Failed(String),
+    Failed(Failure),
+}
+
+/// Why there is no whole reply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    /// For the user.
+    pub why: String,
+    pub again: Again,
+    /// Something of a reply had arrived, so the server may charge for it.
+    pub begun: bool,
+}
+
+/// When the same request can succeed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Again {
+    /// Not without a change to something.
+    Never,
+    WithAnotherKey,
+    /// Perhaps the server said how long to wait.
+    Later(Option<Duration>),
+}
+
+impl Failure {
+    fn new(again: Again, why: impl Into<String>) -> Self {
+        Self {
+            why: why.into(),
+            again,
+            begun: false,
+        }
+    }
+
+    fn passing(why: impl Into<String>) -> Self {
+        Self::new(Again::Later(None), why)
+    }
+
+    /// The reply had begun.
+    fn begun(self) -> Self {
+        Self {
+            begun: true,
+            ..self
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

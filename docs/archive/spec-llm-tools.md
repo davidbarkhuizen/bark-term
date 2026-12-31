@@ -176,7 +176,7 @@ The last request still lists the tools. Leaving them out would change the start 
 |---|---|
 | Whole, with calls | A step. The exchange goes on |
 | Cut off by a limit, with calls | The calls are dropped. The exchange ends as cut off |
-| Stopped, or failed, after some steps | As today: all of it stays on screen, marked, none of it is sent again, and the question returns to the box |
+| Stopped, or failed, after some steps | As today: all of it stays on screen, marked, none of it is sent again, and the question returns to the box. *Replaced on 31 December 2026, see [interruptions](spec-llm-recovery.md)* |
 
 The last row means that a server error in step 15 loses fourteen steps of work. Trying again costs less than it seems with DeepSeek, as most of the request may still be in its cache. Going on from the failed step would be better, but needs a command, a state and a rule for each error. It can come later, as the steps are in the file.
 

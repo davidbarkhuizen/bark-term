@@ -7,6 +7,25 @@ use crate::approval::By;
 use crate::dialogs::{Attachment, Exchange};
 use crate::tools::{self, Outcome};
 
+/// The most characters of a note in its row.
+const NOTE: usize = 50;
+
+/// After how many steps a question had to end, if it did for that reason. The
+/// limit may have been another one then, so the steps themselves have to tell.
+pub fn stopped_after(exchange: &Exchange) -> Option<usize> {
+    let (last, before) = exchange.steps.split_last()?;
+    let refused = |(_, outcome): &(Call, Outcome)| {
+        outcome.failed && outcome.result.strip_prefix("error: ") == Some(tools::NO_MORE)
+    };
+    (!last.calls.is_empty() && last.calls.iter().all(refused)).then_some(before.len())
+}
+
+/// The row for a note from yoke to the model.
+pub fn told(note: &str) -> String {
+    let words = note.trim_start_matches("[yoke: ").trim_end_matches(']');
+    format!("yoke told the model: {}", first_words(words, NOTE))
+}
+
 /// A call and what came of it, safe to show.
 pub fn row(call: &Call, outcome: &Outcome) -> String {
     let mut label = printable(&outcome.label);
@@ -41,6 +60,10 @@ pub fn size(bytes: u64) -> String {
         0..1_000_000 => format!("{} KB", bytes.div_ceil(1_000)),
         _ => format!("{:.1} MB", bytes as f64 / 1e6),
     }
+}
+
+pub fn count(number: usize, one: &str, many: &str) -> String {
+    format!("{number} {}", if number == 1 { one } else { many })
 }
 
 /// A number of tokens, in few characters.

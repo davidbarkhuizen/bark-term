@@ -355,7 +355,7 @@ PR 4 was built before PR 3. Later came showing past thinking (#42), keeping sing
 | 5 | Tools? | Not at first. They came before the release, with [a specification of their own](spec-llm-tools.md) |
 | 6 | What was left out after the review? | A header that can be clicked, copying single code blocks, and clearing one project's dialogs only |
 | 7 | What does `Enter` do in the box? | It sends. `Alt+Enter` adds a line without sending |
-| 8 | Is an exchange that was stopped or failed sent again as part of the dialog? | No, as in yoke-python-poc. It stays on screen, marked. If it changed files, it is sent: the model could otherwise change them again |
+| 8 | Is an exchange that was stopped or failed sent again as part of the dialog? | No, as in yoke-python-poc. It stays on screen, marked. If it changed files, it is sent: the model could otherwise change them again. *Replaced on 31 December 2026: completed steps are always kept, see [interruptions](spec-llm-recovery.md)* |
 | 9 | Which cryptography for TLS? | `ring`, for its size (section 9) |
 
 There are no open questions.

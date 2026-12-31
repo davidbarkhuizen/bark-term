@@ -20,7 +20,9 @@ use yoke_llm::{Call, Kind, Usage};
 use crate::approval::{By, Decision, Verdict};
 use crate::disk::Id;
 use crate::llm::{self, Tools};
+use crate::notes;
 use crate::tools::{Allowed, Asks, Boxes, Outcome, Served, is_edit};
+use crate::words::stopped_after;
 
 const EXTENSION: &str = "jsonl";
 
@@ -52,6 +54,11 @@ pub struct Exchange {
     /// It was asked in yolo mode, so the three above and the toolboxes are not
     /// what the user has set.
     pub yolo: bool,
+    /// Its steps count even if it is interrupted. Those from before yoke 0.2.5
+    /// do not have it, and what is sent of them stays the same.
+    pub keeps: bool,
+    /// What yoke told the model before the question.
+    pub note: Option<String>,
     /// The toolboxes when it was asked.
     pub boxes: Boxes,
     /// What tool servers have for this dialog. It counts from here on.
@@ -77,6 +84,8 @@ pub struct Step {
     pub usage: Usage,
     /// The model knows what came of the calls.
     pub sent: bool,
+    /// What yoke told the model below the results.
+    pub note: Option<String>,
 }
 
 fn call_to_json((call, outcome): &(Call, Outcome)) -> Value {
@@ -97,6 +106,13 @@ fn call_to_json((call, outcome): &(Call, Outcome)) -> Value {
 }
 
 impl Step {
+    /// The note below the result of the call with this place, if it is there.
+    pub fn note_at(&self, place: usize) -> Option<&str> {
+        let note = self.note.as_deref()?;
+        let outcomes = self.calls.iter().map(|(_, outcome)| outcome);
+        (notes::place(outcomes) == place).then_some(note)
+    }
+
     pub fn line(&self) -> String {
         let calls = self.calls.iter().map(call_to_json);
         let line = json!({
@@ -105,6 +121,7 @@ impl Step {
             "thinking": self.thinking,
             "text": self.text,
             "calls": calls.collect::<Vec<_>>(),
+            "note": self.note,
             "tokens_read": self.usage.read,
             "tokens_written": self.usage.written,
         });
@@ -166,6 +183,7 @@ impl Step {
                 written: line["tokens_written"].as_u64()?,
             },
             sent: true,
+            note: text(&line["note"]),
         })
     }
 }
@@ -209,6 +227,36 @@ impl Exchange {
         calls.any(|(call, outcome)| is_edit(call) && !outcome.failed)
     }
 
+    /// How many steps the model knows the results of. The one in which it was
+    /// told that there are no more does not count.
+    pub fn completed(&self) -> usize {
+        let sent = self.steps.iter().filter(|step| step.sent).count();
+        stopped_after(self).unwrap_or(sent)
+    }
+
+    pub fn is_replied(&self) -> bool {
+        matches!(self.end, Some(End::Whole | End::CutOff))
+    }
+
+    /// It was interrupted, but its steps count, and it can go on.
+    pub fn is_held(&self) -> bool {
+        let ended = self.end.is_some() && !self.is_replied();
+        ended && self.keeps && self.steps.iter().any(|step| step.sent)
+    }
+
+    /// Whether it goes with later questions. Without a reply, there are only
+    /// steps, and they need a model that may use tools.
+    pub fn counts(&self, tools: bool) -> bool {
+        // If it does not know what it changed, it may do that again.
+        self.is_replied() || (tools && (self.is_held() || self.made_changes()))
+    }
+
+    /// The question with what yoke says before it, which is about steps.
+    pub fn sent_with_note(&self, tools: bool) -> String {
+        let note = self.note.as_deref().filter(|_| tools);
+        notes::before(note, self.sent())
+    }
+
     /// The question as the model gets it, after what is attached.
     pub fn sent(&self) -> String {
         let mut sent = String::new();
@@ -234,6 +282,8 @@ impl Exchange {
             "tools": self.tools.name(),
             "edits": self.edits,
             "yolo": self.yolo,
+            "keeps": self.keeps,
+            "note": self.note,
             "boxes": self.boxes.to_json(),
             "system": self.system,
             "text": self.question,
@@ -294,6 +344,8 @@ impl Exchange {
             tools: Tools::parse(line["tools"].as_str()?)?,
             edits: line["edits"].as_bool().unwrap_or(false),
             yolo: line["yolo"].as_bool().unwrap_or(false),
+            keeps: line["keeps"].as_bool().unwrap_or(false),
+            note: line["note"].as_str().map(str::to_owned),
             boxes: Boxes::from_json(&line["boxes"]),
             served: Served::default(),
             system: line["system"].as_str().unwrap_or("").to_owned(),
@@ -517,11 +569,20 @@ impl Log {
         file.read_to_end(&mut bytes).map_err(failed)?;
         // The last line is cut off if the program or the computer failed.
         let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
-        let exchanges = parse(&bytes[..whole])?;
+        let mut exchanges = parse(&bytes[..whole])?;
         if whole < bytes.len() {
             file.set_len(whole as u64).map_err(failed)?;
         }
-        Ok((Self { file, path }, exchanges))
+        let mut log = Self { file, path };
+        // Something went to a third party, and then yoke ended. The model has
+        // to know that it asked.
+        if let Some(last) = exchanges.last_mut().filter(|last| last.keeps)
+            && let Some(step) = last.steps.last_mut().filter(|step| !step.sent)
+        {
+            step.sent = true;
+            log.add(&step.line()).map_err(failed)?;
+        }
+        Ok((log, exchanges))
     }
 }
 
@@ -552,6 +613,10 @@ fn parse(bytes: &[u8]) -> Result<Vec<Exchange>, String> {
                 // It has all that was asked in it.
                 last.steps.pop_if(|step| !step.sent);
                 last.steps.push(Step::read(&line).ok_or_else(bad)?);
+                // It went on after an interruption.
+                last.reply.clear();
+                last.thinking.clear();
+                last.usage = None;
             } else if line["from"] == "servers" {
                 last.served = Served::from_json(&line["servers"]).ok_or_else(bad)?;
             } else if line["from"] == "asked" {
@@ -667,6 +732,8 @@ mod tests {
             tools: Tools::Off,
             edits: false,
             yolo: false,
+            keeps: true,
+            note: Some("[yoke: before]".into()),
             boxes: Boxes::default(),
             served: Served::default(),
             system: "be kind".into(),
@@ -810,6 +877,7 @@ mod tests {
                 written: 4,
             },
             sent: true,
+            note: Some("[yoke: soon]".into()),
         };
         let mut one = exchange("a", "b", End::Whole);
         one.tools = Tools::Ask;
@@ -858,6 +926,7 @@ mod tests {
                 written: 4,
             },
             sent: false,
+            note: None,
         };
         let mut asked = exchange("a", "b", End::Whole);
         asked.tools = Tools::Ask;
@@ -876,10 +945,18 @@ mod tests {
             keeper.finish();
             exchange
         };
-        // It ended while the second one was on its way.
-        assert_eq!(read(1, "").steps, [step.clone()]);
-        // The step has both, and is not there twice.
+        // It ended while the second one was on its way. The step counts from
+        // now on, and is in the file.
         step.sent = true;
+        let after = read(1, "");
+        assert!(after.is_held());
+        assert_eq!(after.steps, [step.clone()]);
+        assert!(
+            fs::read_to_string(&file)
+                .unwrap()
+                .contains(r#""from":"step""#)
+        );
+        // The step has both, and is not there twice.
         asked.steps = vec![step.clone()];
         assert_eq!(read(2, &(step.line() + &asked.reply_line())), asked);
 
@@ -962,10 +1039,40 @@ mod tests {
         let name = "b.md".into();
         exchange.attached.push(Attachment { name, text });
         assert_eq!(
-            exchange.sent(),
-            "a.rs, line 2:\n```\nx\n```\n\n\
+            exchange.sent_with_note(true),
+            "[yoke: before]\n\na.rs, line 2:\n```\nx\n```\n\n\
              b.md:\n`````\n```\ncode\n````\n`````\n\nwhy?"
         );
+    }
+
+    #[test]
+    fn a_question_that_went_on_has_only_its_last_reply() {
+        let place = tempfile::tempdir().unwrap();
+        let keeper = keeper(place.path());
+        let mut one = exchange("a", "half", End::Failed("gone".into()));
+        one.tools = Tools::On;
+        let step = Step {
+            thinking: "hm".into(),
+            text: String::new(),
+            calls: Vec::new(),
+            usage: Usage::default(),
+            sent: true,
+            note: Some("[yoke: soon]".into()),
+        };
+        let head = "{\"yoke_dialog\":3,\"workspace\":\"/p\"}\n".to_owned();
+        let begun = head + &one.question_line() + &step.line() + &one.reply_line() + &step.line();
+        let file = place.path().join("a.jsonl");
+        // yoke ended after the second step.
+        fs::write(&file, &begun).unwrap();
+        let read = keeper.open(1, &file).unwrap().remove(0);
+        assert!(read.is_held() && read.steps.len() == 2);
+        assert_eq!((read.reply.as_str(), read.usage), ("", None));
+        keeper.0.send(Job::Close(1)).unwrap();
+        // It went on to its end.
+        (one.reply, one.end) = ("all".into(), Some(End::Whole));
+        fs::write(&file, begun + &one.reply_line()).unwrap();
+        one.steps = vec![step.clone(), step];
+        assert_eq!(keeper.open(2, &file).unwrap(), [one]);
     }
 
     #[test]

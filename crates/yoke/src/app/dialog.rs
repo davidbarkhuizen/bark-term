@@ -13,26 +13,29 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use yoke_core::{Buffer, Motion, Rope, Selection};
-use yoke_llm::{Call, Details, Kind, Model, models};
-use yoke_llm::{Ending, Event, Message, Usage};
+use yoke_llm::{Again, Ending, Event, Message, Usage};
+use yoke_llm::{Call, Details, Kind, Model, Server, models};
 use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, start_dialog};
 
 use self::edits::{Files, is_open};
 use self::steps::Running;
 use super::preview::Page;
-use super::workspace::count;
 use super::{App, Focus, Message as AppMessage, Wait, age, shown};
 use crate::approval::{Approval, Verdict};
 use crate::dialogs::{Attachment, Done, End, Entry, Exchange, Job, Step, now};
 use crate::disk::Id;
 use crate::document::Document;
-use crate::llm::{self, Start, Tools, Want, Wanted};
+use crate::llm::{self, Common, Start, Tools, Want, Wanted};
+use crate::notes;
 use crate::prompt::{Action, Item, List, Prompt};
 use crate::system;
 use crate::tools::servers::{self, Kept};
 use crate::tools::{self, Outcome, Seen, external, visible};
-use crate::words::{first_words, label, row, size, thought, tokens, total};
+use crate::tries::Tries;
+use crate::words::{
+    count, first_words, label, row, size, stopped_after, thought, tokens, told, total,
+};
 
 /// The most characters of the first message in the title.
 const TITLE: usize = 30;
@@ -52,7 +55,7 @@ pub enum Update {
     Ready(u64, Box<Result<Start, String>>),
     Details(u64, Details),
     Models(u64, Result<Vec<Model>, String>),
-    /// These six are for the request or the tools with this number.
+    /// These are for the request or the tools with this number.
     Reply(u64, Event),
     Results(u64, Vec<Outcome>),
     /// Files for changes that the user has agreed to.
@@ -60,13 +63,28 @@ pub enum Update {
     /// What a third party answered to the call with this place in the step.
     Answered(u64, usize, Box<Outcome>),
     /// Changes that were worked out again.
-    Again(u64, Vec<Outcome>),
+    WorkedOut(u64, Vec<Outcome>),
     /// What a classifier says about the last step.
     Decided(u64, Verdict),
     /// What tool servers have.
     Servers(u64, servers::Found),
+    /// The pause is over.
+    Again(u64),
+    /// The server with the key that is there now.
+    Server(u64, Option<Server>),
     Notice(&'static str),
     Sheet(Sheet),
+}
+
+/// What a part of a reply leads to.
+enum Next {
+    /// More of the reply.
+    Arrives,
+    /// The model wants to use tools.
+    Tools,
+    Ended,
+    /// The server is away for this reason, and is asked again after a pause.
+    Waits(String, Duration),
 }
 
 pub struct Dialog {
@@ -81,6 +99,8 @@ pub struct Dialog {
     question: u64,
     /// The model was changed, and may not have the same levels of thinking.
     new_model: bool,
+    /// The server refused the key, so it is read again for the next request.
+    wrong_key: bool,
     exchanges: Vec<Exchange>,
     /// Goes with the next message.
     attached: Vec<Attachment>,
@@ -141,9 +161,23 @@ impl Dialog {
         let server = start.server.to_string().replace("http://", "");
         let mut header = format!(" {server}{marks}{kept}");
         if let Some(running) = &self.running {
-            let seconds = running.since.elapsed().as_secs();
+            let seconds = match running.pause() {
+                // It ends at 0:00.
+                Some(rest) => rest.as_secs_f64().ceil() as u64,
+                None => running.since.elapsed().as_secs(),
+            };
             let (minutes, seconds) = (seconds / 60, seconds % 60);
             header += &format!("  {} {minutes}:{seconds:02}", running.what);
+            // The clock begins again with each request, so only this says how
+            // long a question has been going on.
+            let last = self.exchanges.last();
+            let done = last.map_or(0, |e| stopped_after(e).unwrap_or(e.steps.len()));
+            if done > 0 {
+                header += &match running.limit.most {
+                    Some(most) => format!("  {done} of {}", count(most, "step", "steps")),
+                    None => format!("  {}", count(done, "step", "steps")),
+                };
+            }
         } else if let Some(usage) = self.usage() {
             header += &match self.context() {
                 Some(size) => format!("  {} of {}", tokens(tools::used(usage)), tokens(size)),
@@ -181,8 +215,15 @@ impl Dialog {
 
     /// When the time in the header changes.
     pub fn due(&self) -> Option<Instant> {
-        let since = self.running.as_ref()?.since;
-        Some(since + Duration::from_secs(since.elapsed().as_secs() + 1))
+        let running = self.running.as_ref()?;
+        let to_next = match running.pause() {
+            Some(rest) => Duration::from_nanos((rest.subsec_nanos() + 1).into()),
+            None => {
+                Duration::from_secs(1)
+                    - Duration::from_nanos(running.since.elapsed().subsec_nanos().into())
+            }
+        };
+        Some(Instant::now() + to_next)
     }
 
     /// The header, the messages, the line below them and the message box.
@@ -232,8 +273,8 @@ impl Dialog {
         self.at_end = self.page.is_at_end();
     }
 
-    /// What is sent: only what has a reply or has changed files, and then the
-    /// new question. Earlier steps go with it if the model may use tools.
+    /// What is sent: what has a reply or steps that count, and then the new
+    /// question. Earlier steps go with it if the model may use tools.
     fn messages(&self) -> Vec<Message> {
         let Some((question, before)) = self.exchanges.split_last() else {
             return Vec::new();
@@ -241,17 +282,15 @@ impl Dialog {
         let tools = question.tools != Tools::Off;
         let mut messages = Vec::new();
         for exchange in before {
-            let replied = matches!(exchange.end, Some(End::Whole | End::CutOff));
-            // If it does not know what it changed, it may do that again.
-            if !replied && !(tools && exchange.made_changes()) {
+            if !exchange.counts(tools) {
                 continue;
             }
-            messages.push(Message::User(exchange.sent()));
+            messages.push(Message::User(exchange.sent_with_note(tools)));
             if tools {
                 let steps = exchange.steps.iter().filter(|step| step.sent);
                 messages.extend(steps.flat_map(step_messages));
             }
-            if !replied {
+            if !exchange.is_replied() {
                 continue;
             }
             messages.push(Message::Model {
@@ -260,7 +299,7 @@ impl Dialog {
                 calls: Vec::new(),
             });
         }
-        messages.push(Message::User(question.sent()));
+        messages.push(Message::User(question.sent_with_note(tools)));
         messages.extend(question.steps.iter().flat_map(step_messages));
         messages
     }
@@ -289,18 +328,24 @@ impl Dialog {
         let mut parts = Vec::new();
         let mut rows = 0;
         // `opened` rows are open until the user folds them.
-        let mut fold = |parts: &mut Vec<Part>, row: String, opened: bool, inside: Vec<Part>| {
+        // What is inside is worked out only for them, as there can be many.
+        type Inside<'a> = &'a dyn Fn() -> Vec<Part>;
+        let mut fold = |parts: &mut Vec<Part>, row: String, opened: bool, inside: Inside| {
             let open = self.unfolded.contains(&rows) != opened;
             let mark = if open { '▾' } else { '▸' };
             parts.push(part(Show::Fold(rows), &format!("{mark} {row}")));
             if open {
-                parts.extend(inside);
+                parts.extend(inside());
             }
             rows += 1;
         };
 
-        for exchange in &self.exchanges {
+        let newest = self.exchanges.len().saturating_sub(1);
+        for (i, exchange) in self.exchanges.iter().enumerate() {
             parts.push(part(Show::Name, "You"));
+            if let Some(note) = &exchange.note {
+                fold(&mut parts, told(note), false, &|| dim(note));
+            }
             parts.push(part(Show::Plain, &exchange.question));
             for attachment in &exchange.attached {
                 parts.push(part(
@@ -311,55 +356,64 @@ impl Dialog {
             parts.push(part(Show::Name, &exchange.model));
             for step in &exchange.steps {
                 if !step.thinking.is_empty() {
-                    fold(
-                        &mut parts,
-                        thought(&step.thinking),
-                        false,
-                        dim(&step.thinking),
-                    );
+                    fold(&mut parts, thought(&step.thinking), false, &|| {
+                        dim(&step.thinking)
+                    });
                 }
                 parts.push(part(Show::Markdown, &step.text));
-                for (call, outcome) in &step.calls {
+                for (i, (call, outcome)) in step.calls.iter().enumerate() {
                     let opened = is_open(outcome, step.sent);
-                    let mut inside = change(call, outcome, opened);
-                    inside.extend(asked(call, outcome));
-                    // Before it is made, that is not true yet.
-                    if !opened {
-                        inside.extend(dim(&outcome.result));
-                    }
-                    fold(&mut parts, row(call, outcome), opened, inside);
+                    let inside = || {
+                        let mut inside = change(call, outcome, opened);
+                        inside.extend(asked(call, outcome));
+                        // Before it is made, that is not true yet.
+                        if !opened {
+                            inside.extend(dim(&notes::below(&outcome.result, step.note_at(i))));
+                        }
+                        inside
+                    };
+                    fold(&mut parts, row(call, outcome), opened, &inside);
                 }
             }
             let arriving = exchange.end.is_none();
             if arriving && exchange.reply.is_empty() {
                 parts.push(part(Show::Dim, &exchange.thinking));
             } else if !exchange.thinking.is_empty() {
-                fold(
-                    &mut parts,
-                    thought(&exchange.thinking),
-                    false,
-                    dim(&exchange.thinking),
-                );
+                fold(&mut parts, thought(&exchange.thinking), false, &|| {
+                    dim(&exchange.thinking)
+                });
             }
             parts.push(part(Show::Markdown, &exchange.reply));
-            let not_sent = if exchange.made_changes() {
-                "its changes were made, and it is part of what is sent next"
-            } else {
-                "not part of what is sent next"
-            };
             let steps = exchange.steps.len();
+            let done = count(exchange.completed(), "step", "steps");
+            let limited = stopped_after(exchange).is_some();
+            let ended = |why: &str| self.ended(exchange, why, i == newest);
             let end = match &exchange.end {
-                None => continue,
-                Some(End::Whole) if steps > tools::STEPS => {
-                    format!("[stopped after {} steps]", tools::STEPS)
+                None => match self.running.as_ref().and_then(|r| r.waits_because()) {
+                    Some((why, tries)) => {
+                        let tries = count(tries, "try", "tries");
+                        let why = printable(why);
+                        let kept = match exchange.completed() {
+                            0 => tries,
+                            done => {
+                                format!("{tries}, {} kept", count(done, "step is", "steps are"))
+                            }
+                        };
+                        format!("[{why}. {kept}. Enter in the empty box tries now, Esc stops]")
+                    }
+                    None => continue,
+                },
+                Some(End::Whole) if limited && i == newest => {
+                    format!("[stopped after {done}. Enter goes on, or write what to do next]")
                 }
+                Some(End::Whole) if limited => format!("[stopped after {done}]"),
                 Some(End::Whole) if steps > 0 && exchange.reply.is_empty() => {
                     "[the model gave no answer]".into()
                 }
                 Some(End::Whole) => String::new(),
                 Some(End::CutOff) => "[cut off by a limit on its length]".into(),
-                Some(End::Stopped) => format!("[stopped: {not_sent}]"),
-                Some(End::Failed(why)) => format!("[{}: {not_sent}]", printable(why)),
+                Some(End::Stopped) => ended("stopped"),
+                Some(End::Failed(why)) => ended(&printable(why)),
             };
             if !end.is_empty() {
                 parts.push(part(Show::Dim, &end));
@@ -370,6 +424,46 @@ impl Dialog {
             }
         }
         parts
+    }
+
+    /// What the end of a question without a reply means for what is sent next.
+    fn ended(&self, exchange: &Exchange, why: &str, newest: bool) -> String {
+        if !exchange.is_held() {
+            return if exchange.made_changes() && self.wants_tools() {
+                format!("[{why}: its changes were made, and it is part of what is sent next]")
+            } else {
+                format!("[{why}: not part of what is sent next]")
+            };
+        }
+        let done = exchange.completed();
+        let steps = count(done, "step is", "steps are");
+        let kept = if !self.wants_tools() {
+            "kept, but not sent while tools are off"
+        } else if newest {
+            "kept. Enter goes on, or write what to do instead"
+        } else {
+            "kept"
+        };
+        format!("[{why}. {steps} {kept}]")
+    }
+
+    /// Whether the next question can have tools, as far as is known.
+    fn wants_tools(&self) -> bool {
+        let able = self.details.as_ref().and_then(|details| details.tools);
+        let off = matches!(&self.start, Some(Ok(start)) if start.tools == Tools::Off);
+        able != Some(false) && (self.is_yolo() || !off)
+    }
+
+    /// Whether the model can go on without a new message from the user.
+    fn can_go_on(&self) -> bool {
+        let last = self.exchanges.last();
+        last.is_some_and(|e| e.is_held() || (e.is_replied() && stopped_after(e).is_some()))
+    }
+
+    /// What yoke has to say before the next question.
+    fn note(&self) -> Option<String> {
+        let mut before = self.exchanges.iter().rev();
+        before.find(|e| e.counts(true)).and_then(notes::after)
     }
 
     pub fn exchanges(&self) -> &[Exchange] {
@@ -389,11 +483,11 @@ impl Dialog {
         format!("─ attached: {} ", labels.join("; "))
     }
 
-    /// Takes in an event. Returns true if the model wants to use tools.
-    fn reply(&mut self, event: Event) -> bool {
+    /// Takes in an event. `pause` is the first one before asking again.
+    fn reply(&mut self, event: Event, pause: Duration) -> Next {
         self.version += 1;
         let (Some(exchange), Some(running)) = (self.exchanges.last_mut(), &mut self.running) else {
-            return false;
+            return Next::Arrives;
         };
         let doing = match event {
             Event::Waiting(phase) => llm::phase_text(phase),
@@ -407,13 +501,14 @@ impl Dialog {
             }
             Event::Call(call) => {
                 running.calls.push(call);
-                return false;
+                return Next::Arrives;
             }
             Event::Done(usage, ending) => {
+                running.tries = Tries::default();
                 let offered = exchange.tools != Tools::Off;
                 if ending == Ending::Calls && offered && running.may_go_on() {
                     running.usage = usage;
-                    return true;
+                    return Next::Tools;
                 }
                 exchange.usage = Some(usage);
                 self.end(match ending {
@@ -421,19 +516,29 @@ impl Dialog {
                     Ending::Whole | Ending::Calls => End::Whole,
                     Ending::CutOff => End::CutOff,
                 });
-                return false;
+                return Next::Ended;
             }
             Event::Stopped => {
                 self.end(End::Stopped);
-                return false;
+                return Next::Ended;
             }
-            Event::Failed(why) => {
-                self.end(End::Failed(why));
-                return false;
+            Event::Failed(failure) => {
+                if running.stopping {
+                    self.end(End::Stopped);
+                    return Next::Ended;
+                }
+                match running.tries.after(&failure, pause) {
+                    Ok(pause) => return Next::Waits(failure.why, pause),
+                    Err(why) => {
+                        self.wrong_key = failure.again == Again::WithAnotherKey;
+                        self.end(End::Failed(why));
+                        return Next::Ended;
+                    }
+                }
             }
         };
         running.is_now(doing);
-        false
+        Next::Arrives
     }
 
     fn end(&mut self, end: End) {
@@ -456,8 +561,8 @@ fn step_messages(step: &Step) -> impl Iterator<Item = Message> {
         thinking: step.thinking.clone(),
         calls: calls.collect(),
     };
-    let results = step.calls.iter();
-    let results = results.map(|(call, outcome)| outcome.message(call));
+    let results = step.calls.iter().enumerate();
+    let results = results.map(|(i, (call, outcome))| outcome.message(call, step.note_at(i)));
     [model].into_iter().chain(results)
 }
 
@@ -567,6 +672,7 @@ impl App {
             details: None,
             question: 0,
             new_model: false,
+            wrong_key: false,
             exchanges,
             attached: Vec::new(),
             not_kept: self.dialogs.is_none(),
@@ -757,8 +863,8 @@ impl App {
     }
 
     /// Dialogs that have not begun, or cannot go on, use the new settings.
-    pub(super) fn llm_settings_saved(&mut self, approval: Approval) {
-        self.approval_is_set(approval);
+    pub(super) fn llm_settings_saved(&mut self, common: Common) {
+        self.common_is_set(common);
         let waiting = self.documents.iter().filter(|document| {
             let dialog = document.dialog.as_ref();
             dialog.is_some_and(|d| d.exchanges.is_empty() || matches!(d.start, Some(Err(_))))
@@ -770,6 +876,7 @@ impl App {
     }
 
     pub(super) fn dialog_update(&mut self, id: Id, update: Update) {
+        let pause = self.pause;
         let Some(index) = self.index(id) else { return };
         let document = &mut self.documents[index];
         let Some(dialog) = &mut document.dialog else {
@@ -779,10 +886,12 @@ impl App {
             Update::Ready(number, _) | Update::Details(number, _) | Update::Models(number, _)
                 if number != dialog.question => {}
             Update::Ready(_, start) => {
-                let approval = (*start).as_ref().ok().map(|start| start.approval);
+                let common = (*start).as_ref().ok().map(|start| start.common);
                 dialog.start = Some(*start);
-                if let Some(approval) = approval {
-                    self.approval_is_set(approval);
+                // What is said about steps depends on it.
+                dialog.version += 1;
+                if let Some(common) = common {
+                    self.common_is_set(common);
                 }
             }
             Update::Details(_, details) => {
@@ -794,7 +903,11 @@ impl App {
                     start.think = None;
                 }
                 dialog.new_model = false;
+                if let Some(running) = &mut dialog.running {
+                    running.now_known(&details, &dialog.start);
+                }
                 dialog.details = Some(details);
+                dialog.version += 1;
             }
             Update::Models(_, models) => {
                 if index == self.current && matches!(self.wait, Some(Wait::Models)) {
@@ -818,21 +931,34 @@ impl App {
             | Update::Results(number, _)
             | Update::Loaded(number, _)
             | Update::Answered(number, ..)
-            | Update::Again(number, _)
+            | Update::WorkedOut(number, _)
+            | Update::Again(number)
+            | Update::Server(number, _)
             | Update::Decided(number, _)
             | Update::Servers(number, _)
                 if dialog.is_late(number) => {}
             Update::Reply(_, event) => {
-                if dialog.reply(event) {
-                    self.run_tools(id);
-                } else if dialog.running.is_none() {
-                    self.exchange_ended(id);
+                let whole = matches!(event, Event::Done(..));
+                let next = dialog.reply(event, pause);
+                if whole && dialog.details.is_none() {
+                    self.ask_for_details(id);
                 }
+                match next {
+                    Next::Arrives => {}
+                    Next::Tools => self.run_tools(id),
+                    Next::Ended => self.exchange_ended(id),
+                    Next::Waits(why, pause) => self.wait_for_server(id, why, pause),
+                }
+            }
+            Update::Again(_) => self.ask_again(id),
+            Update::Server(_, server) => {
+                dialog.use_server(server);
+                self.find_servers(id);
             }
             Update::Results(_, outcomes) => self.tools_ran(id, outcomes),
             Update::Answered(_, place, outcome) => self.answered(id, place, *outcome),
             Update::Loaded(_, files) => self.make_changes(id, files),
-            Update::Again(_, outcomes) => self.worked_out_again(id, outcomes),
+            Update::WorkedOut(_, outcomes) => self.worked_out_again(id, outcomes),
             Update::Decided(_, verdict) => self.decided(id, verdict),
             Update::Servers(_, found) => self.servers_found(id, found),
         }
@@ -849,8 +975,8 @@ impl App {
             return;
         };
         let line = last.reply_line();
-        let replied = matches!(last.end, Some(End::Whole | End::CutOff));
-        if !replied && document.buffer.rope().len_chars() == 0 {
+        let done = last.is_replied() || last.is_held();
+        if !done && document.buffer.rope().len_chars() == 0 {
             // To change it, or to try again.
             let question = last.question.clone();
             if dialog.attached.is_empty() {
@@ -865,6 +991,7 @@ impl App {
     }
 
     pub(super) fn send_message(&mut self) {
+        let limit = self.limit;
         let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
         let document = self.document();
         let id = document.id;
@@ -877,11 +1004,21 @@ impl App {
             self.ask_about_tools(true);
             return;
         }
-        let question = document.buffer.rope().to_string();
-        if question.trim().is_empty() {
-            if !dialog.attached.is_empty() {
-                self.notice = "write a message to go with what is attached".into();
+        let mut question = document.buffer.rope().to_string();
+        let goes_on = question.trim().is_empty();
+        if dialog.is_paused() {
+            if goes_on {
+                self.ask_again(id);
+            } else {
+                self.notice = "still waiting for the server: Esc stops it".into();
             }
+            return;
+        }
+        if goes_on && !dialog.attached.is_empty() {
+            self.notice = "write a message to go with what is attached".into();
+            return;
+        }
+        if goes_on && !dialog.can_go_on() {
             return;
         }
         if dialog.running.is_some() {
@@ -907,6 +1044,21 @@ impl App {
         };
         let boxes = dialog.boxes(workspace.as_deref());
         let tools = dialog.tools(&boxes);
+        let running = Running::new(start.clone(), dialog.context(), dialog.approval, limit);
+        if goes_on {
+            if tools == Tools::Off {
+                self.notice = "turn on tools to go on: the work so far is made of them".into();
+                return;
+            }
+            if dialog.is_same_round(&start, &boxes) {
+                dialog.resume(running);
+                document.start_again("");
+                self.focus = Focus::Editor;
+                self.begin(id);
+                return;
+            }
+            question = notes::GO_ON.into();
+        }
         let same = dialog.exchanges.last().map(|e| &e.model) == Some(&start.model);
         let system = if same {
             String::new()
@@ -927,6 +1079,8 @@ impl App {
             tools,
             edits: start.edits || dialog.is_yolo(),
             yolo: dialog.is_yolo(),
+            keeps: true,
+            note: dialog.note().filter(|_| tools != Tools::Off),
             boxes,
             served: dialog.served(),
             system,
@@ -936,7 +1090,7 @@ impl App {
             usage: None,
             end: None,
         };
-        dialog.running = Some(Running::new(start, dialog.context(), dialog.approval));
+        dialog.running = Some(running);
         let line = exchange.question_line();
         dialog.exchanges.push(exchange);
         dialog.version += 1;
@@ -949,7 +1103,47 @@ impl App {
         if begins && tools != Tools::Off {
             self.warn_without_git(id);
         }
-        self.find_servers(id);
+        self.begin(id);
+    }
+
+    /// The question is ready. If the key was wrong, the user may have changed
+    /// it meanwhile.
+    fn begin(&mut self, id: Id) {
+        let wrong = self.dialog(id).filter(|dialog| dialog.wrong_key);
+        let kind = wrong.and_then(|dialog| Some(dialog.exchanges.last()?.kind));
+        let folder = self.files.folder.clone();
+        let (Some(kind), Some(folder)) = (kind, folder) else {
+            self.find_servers(id);
+            return;
+        };
+        let Some(number) = self.does(id, "reading the key") else {
+            return;
+        };
+        self.ask_server(id, move |send| {
+            let start = llm::start(&folder, Some((kind, None)));
+            send(Update::Server(number, start.ok().map(|start| start.server)));
+        });
+    }
+
+    /// The server did not answer when the dialog was opened. Without the size
+    /// of the context, nothing keeps it from overflowing.
+    fn ask_for_details(&mut self, id: Id) {
+        let Some(dialog) = self.dialog(id) else {
+            return;
+        };
+        let number = dialog.question;
+        let known = dialog.running.as_mut();
+        if known.is_some_and(|running| std::mem::replace(&mut running.asked_details, true)) {
+            return;
+        }
+        let Some(Ok(start)) = dialog.start.clone() else {
+            return;
+        };
+        self.ask_server(id, move |send| {
+            if let Some(details) = start.details() {
+                send(Update::Details(number, details));
+            }
+        });
     }
 
     // ---- attachments and replies ----
@@ -1090,9 +1284,12 @@ impl App {
             return;
         };
         if dialog.running.is_some() {
+            let step = dialog.close_step();
             dialog.end(End::Stopped);
             let line = dialog.exchanges.last().map(Exchange::reply_line);
-            self.add_to_file(id, line.unwrap_or_default());
+            for line in step.into_iter().chain(line) {
+                self.add_to_file(id, line);
+            }
         }
         self.keep_dialogs(Job::Close(id));
     }

@@ -16,6 +16,7 @@ use super::{App, Focus, Message};
 use crate::command::Command;
 use crate::disk::Job;
 use crate::prompt::{Action, Prompt};
+use crate::words::count;
 
 pub struct Results {
     pub number: u64,
@@ -127,10 +128,6 @@ impl Results {
         }
         title
     }
-}
-
-pub fn count(number: usize, one: &str, many: &str) -> String {
-    format!("{number} {}", if number == 1 { one } else { many })
 }
 
 impl App {

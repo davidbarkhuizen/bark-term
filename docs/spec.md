@@ -285,6 +285,24 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | LLM-21 | The user can see exactly what is sent |
 | LLM-22 | It is the same for every server, except for that name |
 
+### Interruptions
+
+LLM-35 to LLM-40 are kept free for a proposal about the size of the context.
+
+| ID | Requirement |
+|---|---|
+| LLM-41 | A completed step is never lost: not by an error, `Esc`, quitting, a crash, or a change of server or model. Whether it changed a file makes no difference |
+| LLM-42 | `Enter` in the empty box goes on with an interrupted question that has completed steps, in the same round and with the same earlier messages, also after the dialog is opened again. If the settings of the question have changed, it begins a new round |
+| LLM-43 | If the user writes something else instead, the completed steps go with it. The model is told that they are its own, why it was interrupted, and that they still count |
+| LLM-44 | What yoke tells the model by itself is shown to the user, and stays the same in later requests |
+| LLM-45 | A question without a completed step comes back to the box |
+| LLM-46 | If the server cannot be reached, breaks off or is busy, yoke waits and asks again by itself. No tool is run again for that |
+| LLM-47 | A failure that waiting cannot heal ends the round at once, and says why. After a wrong key, the key is read again for the next request |
+| LLM-48 | Of a reply that broke off, nothing is sent and no call is run |
+| LLM-49 | While yoke waits, the dialog says why, how often it has tried, and when it tries next. The user can try at once, or stop. The editor stays usable |
+| LLM-50 | Waiting has no end of its own, but after 5 replies in a row that broke off, yoke stops, as each may cost money |
+| LLM-51 | All servers are treated the same. `--ask` waits too, for up to 10 minutes |
+
 ### Exporting
 
 | ID | Requirement |
@@ -302,7 +320,7 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | LLM-33 | Nothing that a message contains is lost in the HTML. What cannot be shown as meant, such as a formula or a diagram, is shown as its source |
 | LLM-34 | **Copy LLM Dialog** copies the text of the Markdown summary. While a reply arrives, it has what is there so far, marked as still arriving |
 
-The details and reasons are in the specifications of [dialogs](archive/spec-llm-dialog.md), [the system prompt](archive/spec-llm-system-prompt.md) and [the export](archive/spec-llm-export.md).
+The details and reasons are in the specifications of [dialogs](archive/spec-llm-dialog.md), [the system prompt](archive/spec-llm-system-prompt.md), [interruptions](archive/spec-llm-recovery.md) and [the export](archive/spec-llm-export.md).
 
 ## Tools of a model
 
@@ -317,7 +335,7 @@ Tools let the model read the workspace, and propose changes to it.
 | TOOL-5 | The dialog shows each call, what it was for, how much it returned and, unfolded, exactly what was sent |
 | TOOL-6 | `Esc` stops at once, also while a tool runs. The editor stays usable meanwhile |
 | TOOL-7 | A call that fails, or makes no sense, gives the model an error that it can act on |
-| TOOL-8 | A question ends by itself after a fixed number of steps, and before the context overflows |
+| TOOL-8 | A question ends by itself after a number of steps that the user can set (TOOL-79), and before the context overflows |
 | TOOL-9 | Tools work the same with Ollama and DeepSeek, and a dialog can still change server or model |
 | TOOL-10 | Calls and results are kept in the dialog's file, and a dialog that is opened again goes on with them |
 | TOOL-11 | A model can propose to replace a piece of a file in the workspace, if the user has allowed changes in that dialog. They are not allowed unless `llm.toml` says so. The same holds for [creating files and replacing all of one](archive/spec-llm-create-file.md), which has TOOL-45 to TOOL-56 |
@@ -326,7 +344,7 @@ Tools let the model read the workspace, and propose changes to it.
 | TOOL-14 | A change is made only to the text that it was shown for. If that has changed, the change is worked out and shown again, or fails |
 | TOOL-15 | All changes of a step are made, or none |
 | TOOL-16 | What the tools for reading cannot reach cannot be changed, and neither can the rules that say what that is |
-| TOOL-17 | The model is told of every change that was made, also after its exchange was stopped or failed, while tools are on |
+| TOOL-17 | The model is told of every change that was made, also after its exchange was stopped or failed, while tools are on. This is part of LLM-41 |
 | TOOL-29 | Every tool is in one toolbox. A model gets only the tools of open boxes |
 | TOOL-30 | Each box is `off`, `offer` or `open`, in general and for single workspaces. Unless the user changes it, `workspace` is open, `time` is on offer, and all that need another program are off |
 | TOOL-31 | The boxes of a dialog are those of the settings when it began. They cannot be chosen for a single dialog |
@@ -376,6 +394,14 @@ Tools let the model read the workspace, and propose changes to it.
 | TOOL-76 | If the service does not run or fails, the model and the user are told why, and the dialog goes on |
 | TOOL-77 | Each page names the address that it came from, so that the model can cite it |
 | TOOL-78 | If the box `web` is off, it stays off in yolo mode |
+| TOOL-79 | The user can set in `llm.toml` how many steps a question may have. It is 20 unless they do. It is the same for all servers and workspaces, and `--ask` uses it too |
+| TOOL-80 | The user can set that there is no limit. yoke then has no limit on the count at all, and says nothing of one |
+| TOOL-81 | A change counts for all dialogs, from their next question. A question that has begun keeps the limit that it began with |
+| TOOL-82 | While a question runs, the header says how many steps it has made, and of how many if there is a limit |
+| TOOL-83 | A dialog and its exports say after how many steps a question was stopped. This stays true when the setting changes, and when the dialog is opened again |
+| TOOL-84 | The model is told once, a number of steps before the limit, how many are left. The user can set the number, which is 5 unless they do, or turn it off |
+| TOOL-85 | The notice says that it is from yoke. Imitating it changes nothing that yoke does |
+| TOOL-86 | After the limit, the model is told with the next message that it can use tools again |
 
 ### Tool servers
 

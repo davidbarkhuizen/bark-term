@@ -10,7 +10,10 @@ use ureq::http::{Response, Uri};
 use ureq::tls::TlsConfig;
 use ureq::{Agent, Body, Error};
 
-use crate::wire;
+use crate::{Again, Failure, wire};
+
+/// How the standard library begins when a name has no address.
+const NO_ADDRESS: &str = "failed to lookup address";
 
 const DEEPSEEK: &str = "https://api.deepseek.com";
 
@@ -19,6 +22,9 @@ const CONNECT: Duration = Duration::from_secs(10);
 
 /// For an answer that needs no model.
 pub(crate) const QUICK: Duration = Duration::from_secs(10);
+
+/// The longest wait that a server can ask for.
+const LONGEST_WAIT: u64 = 3600;
 
 /// The most of an error message to read, and to show.
 const ERROR_READ: u64 = 64 << 10;
@@ -171,35 +177,47 @@ impl Server {
     }
 
     fn answer(&self, response: Result<Response<Body>, Error>) -> Result<Value, String> {
-        let mut response = response.map_err(|e| self.explain(&e))?;
-        self.check(&mut response)?;
+        let mut response = response.map_err(|e| self.explain(&e).why)?;
+        self.check(&mut response).map_err(|failure| failure.why)?;
         let text = response.body_mut().read_to_string();
-        let text = text.map_err(|e| self.explain(&e))?;
+        let text = text.map_err(|e| self.explain(&e).why)?;
         serde_json::from_str(&text).map_err(|_| format!("{self} sent something unexpected"))
     }
 
     /// Turns an error status into words.
-    pub(crate) fn check(&self, response: &mut Response<Body>) -> Result<(), String> {
+    pub(crate) fn check(&self, response: &mut Response<Body>) -> Result<(), Failure> {
         let status = response.status();
         if status.is_success() {
             return Ok(());
         }
+        let again = match status.as_u16() {
+            401 if self.key.is_some() => Again::WithAnotherKey,
+            408 | 429 | 500.. => {
+                // A date there is ignored.
+                let wait = response.headers().get("Retry-After");
+                let wait = wait.and_then(|wait| wait.to_str().ok()?.trim().parse().ok());
+                let wait = wait.map(|wait: u64| Duration::from_secs(wait.min(LONGEST_WAIT)));
+                Again::Later(wait)
+            }
+            _ => Again::Never,
+        };
         let known = match (self.kind, status.as_u16()) {
             (Kind::DeepSeek, 401) => "the API key is wrong",
             (Kind::DeepSeek, 402) => "there is no credit left",
-            (Kind::DeepSeek, 429) => "too many requests: try again later",
-            (Kind::DeepSeek, 500) => "the server has failed: try again later",
-            (Kind::DeepSeek, 503) => "the server is busy: try again later",
+            (Kind::DeepSeek, 429) => "too many requests",
+            (Kind::DeepSeek, 500) => "the server has failed",
+            (Kind::DeepSeek, 503) => "the server is busy",
             _ => "",
         };
         if !known.is_empty() {
-            return Err(format!("{self}: {known}"));
+            return Err(Failure::new(again, format!("{self}: {known}")));
         }
         let body = response.body_mut().with_config().limit(ERROR_READ);
         let body = body.read_to_string().unwrap_or_default();
         let said = serde_json::from_str(&body).ok();
         let said = said.as_ref().and_then(wire::error).unwrap_or(&body);
-        Err(self.said(&format!("status {}: {said}", status.as_u16())))
+        let why = self.said(&format!("status {}: {said}", status.as_u16()));
+        Err(Failure::new(again, why))
     }
 
     /// An error in the server's words, which are cut short and never hold the key.
@@ -212,7 +230,7 @@ impl Server {
         format!("{self}: {text}")
     }
 
-    pub(crate) fn explain(&self, error: &Error) -> String {
+    pub(crate) fn explain(&self, error: &Error) -> Failure {
         use std::io::ErrorKind::{ConnectionRefused, HostUnreachable, NetworkUnreachable};
         let unreached = match error {
             Error::HostNotFound | Error::ConnectionFailed => true,
@@ -225,11 +243,20 @@ impl Server {
             ),
             _ => false,
         };
-        if unreached {
+        // It has no kind of its own.
+        let unknown = matches!(error, Error::Io(e) if e.to_string().starts_with(NO_ADDRESS));
+        let why = if unknown || matches!(error, Error::HostNotFound) {
+            format!("cannot reach {self}: name not found")
+        } else if unreached {
             format!("cannot reach {self}")
         } else {
             format!("lost the connection to {self}: {error}")
-        }
+        };
+        let again = match error {
+            Error::BadUri(_) | Error::Http(_) => Again::Never,
+            _ => Again::Later(None),
+        };
+        Failure::new(again, why)
     }
 }
 

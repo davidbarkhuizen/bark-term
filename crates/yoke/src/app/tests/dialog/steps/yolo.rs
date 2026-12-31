@@ -14,11 +14,11 @@ fn edit(path: &str, old: &str, new: &str) -> String {
 }
 
 impl Run {
-    fn yolo(&mut self) {
+    pub(super) fn yolo(&mut self) {
         self.app.run_command(Command::ToggleYolo);
     }
 
-    fn on_disk(&self, name: &str) -> String {
+    pub(super) fn on_disk(&self, name: &str) -> String {
         fs::read_to_string(self.path(name)).unwrap()
     }
 
@@ -299,7 +299,7 @@ fn stopping_while_a_change_is_saved_does_not_hide_it() {
     run.until("saving", |app| front(app).is_running("saving"));
     run.press("esc");
     run.until("stopped", |app| !front(app).is_replying());
-    run.shows("[stopped: its changes were made");
+    run.shows("[stopped. 1 step is kept.");
     assert_eq!(run.on_disk("a.txt"), "words\n");
     let kept = run.kept();
     let step = kept.iter().find(|line| line["from"] == "step").unwrap();

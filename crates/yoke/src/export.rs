@@ -13,8 +13,9 @@ use yoke_syntax::markdown::{apart, quoted};
 use yoke_tui::{copyable, printable};
 
 use crate::dialogs::{End, Exchange};
+use crate::notes;
 use crate::tools::{self, Outcome};
-use crate::words::{first_words, row, size, total};
+use crate::words::{first_words, row, size, stopped_after, told, total};
 
 /// The most characters of the first question in the title and in the name.
 const TITLE: usize = 50;
@@ -40,6 +41,8 @@ enum Piece {
     System(String),
     /// Who says what follows. None is the user.
     Speaker(Option<String>),
+    /// What yoke told the model, for the detail.
+    Note(String),
     Question(String),
     /// Its name and size, and its text for the detail.
     Attached(String, String, Option<String>),
@@ -142,6 +145,10 @@ impl Export {
                     (part, false)
                 }
                 Piece::Thinking(text) => (format!("*Thinking*\n\n{}", block("text", text)), false),
+                Piece::Note(note) => (
+                    format!("*{}*\n\n{}", escaped(&told(note)), block("text", note)),
+                    false,
+                ),
                 Piece::Reply(reply) => (apart(reply.trim_end()), false),
                 Piece::Tool(row, None) => (format!("- {}", code(row)), true),
                 Piece::Tool(row, Some(inside)) => {
@@ -179,6 +186,9 @@ fn add(pieces: &mut Vec<Piece>, exchange: &Exchange, detail: bool) {
         pieces.push(Piece::System(copyable(&exchange.system)));
     }
     pieces.push(Piece::Speaker(None));
+    if let Some(note) = exchange.note.as_ref().filter(|_| detail) {
+        pieces.push(Piece::Note(copyable(note)));
+    }
     pieces.push(Piece::Question(copyable(&exchange.question)));
     for attachment in &exchange.attached {
         pieces.push(Piece::Attached(
@@ -191,8 +201,8 @@ fn add(pieces: &mut Vec<Piece>, exchange: &Exchange, detail: bool) {
     for step in &exchange.steps {
         pieces.extend(thinking(&step.thinking));
         pieces.extend(reply(&step.text));
-        for (call, outcome) in &step.calls {
-            let inside = detail.then(|| inside(call, outcome));
+        for (i, (call, outcome)) in step.calls.iter().enumerate() {
+            let inside = detail.then(|| inside(call, outcome, step.note_at(i)));
             pieces.push(Piece::Tool(row(call, outcome), inside));
         }
     }
@@ -204,7 +214,7 @@ fn add(pieces: &mut Vec<Piece>, exchange: &Exchange, detail: bool) {
     }
 }
 
-fn inside(call: &Call, outcome: &Outcome) -> Inside {
+fn inside(call: &Call, outcome: &Outcome, note: Option<&str>) -> Inside {
     // From the call, as a dialog that was opened again has nothing else.
     let change = Some(call).filter(|call| tools::is_edit(call));
     let asked = match change.and_then(tools::asked) {
@@ -217,16 +227,18 @@ fn inside(call: &Call, outcome: &Outcome) -> Inside {
     };
     Inside {
         asked,
-        found: copyable(&outcome.result),
+        found: copyable(&notes::below(&outcome.result, note)),
     }
 }
 
 fn end(exchange: &Exchange) -> Option<String> {
-    let steps = exchange.steps.len();
     Some(match &exchange.end {
         None => "still arriving".into(),
-        Some(End::Whole) if steps > tools::STEPS => {
-            format!("stopped after {} steps", tools::STEPS)
+        Some(End::Whole) if let Some(done) = stopped_after(exchange) => {
+            format!(
+                "stopped after {done} {}",
+                if done == 1 { "step" } else { "steps" }
+            )
         }
         Some(End::Whole) if exchange.reply.trim().is_empty() => "the model gave no answer".into(),
         Some(End::Whole) => return None,

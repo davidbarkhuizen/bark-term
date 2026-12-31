@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::ask::{Limits, ask_within};
-use crate::{Call, Details, Stop, Tool, details, models};
+use crate::{Again, Call, Details, Failure, Stop, Tool, details, models};
 use crate::{Ending, Event, Key, Kind, Message, Model, Phase, Request, Server, Usage};
 
 const BOTH: [Kind; 2] = [Kind::Ollama, Kind::DeepSeek];
@@ -226,7 +226,7 @@ fn play(kind: Kind, script: Vec<Step>) -> Vec<Event> {
 
 fn failure(events: &[Event]) -> &str {
     match events.last() {
-        Some(Event::Failed(why)) => why,
+        Some(Event::Failed(Failure { why, .. })) => why,
         other => panic!("did not fail: {other:?}"),
     }
 }
@@ -591,6 +591,66 @@ fn servers_that_cannot_be_reached_are_named() {
         failure(&events),
         format!("cannot reach Ollama at {address}")
     );
+}
+
+#[test]
+fn each_failure_says_whether_to_try_again() {
+    let last = |events: Vec<Event>| match events.into_iter().last() {
+        Some(Event::Failed(Failure { again, begun, .. })) => (again, begun),
+        other => panic!("did not fail: {other:?}"),
+    };
+    let later = |seconds| Again::Later(Some(Duration::from_secs(seconds)));
+    for kind in BOTH {
+        let status = |status| last(play(kind, vec![Send(whole(status, "{}"))]));
+        for passing in [408, 429, 500, 502, 503, 504, 529] {
+            assert_eq!(status(passing), (Again::Later(None), false), "{passing}");
+        }
+        for lasting in [400, 402, 403, 404, 413, 422] {
+            assert_eq!(status(lasting), (Again::Never, false), "{lasting}");
+        }
+        let key = match kind {
+            Kind::Ollama => Again::Never,
+            Kind::DeepSeek => Again::WithAnotherKey,
+        };
+        assert_eq!(status(401), (key, false));
+
+        for (wait, expected) in [
+            ("7", later(7)),
+            ("100000", later(3600)),
+            ("Fri, 01 Jan 2027 00:00:00 GMT", Again::Later(None)),
+            ("-1", Again::Later(None)),
+        ] {
+            let heading = format!("HTTP/1.1 429 X\r\nRetry-After: {wait}\r\n");
+            let answer = heading + "Content-Length: 0\r\n\r\n";
+            let events = play(kind, vec![Send(answer.into_bytes())]);
+            assert_eq!(last(events), (expected, false), "{wait}");
+        }
+
+        // Replies that break off, or never begin.
+        let part = || vec![start(), Send(text(kind, "a"))];
+        let with = |more: Vec<u8>| last(play(kind, [part(), vec![Send(more)]].concat()));
+        assert_eq!(last(play(kind, Vec::new())), (Again::Later(None), false));
+        assert_eq!(last(play(kind, vec![start()])), (Again::Later(None), false));
+        assert_eq!(last(play(kind, part())), (Again::Later(None), true));
+        let mut half = text(kind, "more");
+        half.truncate(20);
+        let events = play(kind, [part(), vec![Send(half)]].concat());
+        assert!(failure(&events).contains("ended the reply early"));
+        assert_eq!(last(events), (Again::Later(None), true));
+        let error = line(kind, &json!({ "error": "out of memory" }));
+        assert_eq!(with(error), (Again::Later(None), true));
+        let busy = "insufficient_system_resource";
+        assert_eq!(with(end(kind, busy)), (Again::Later(None), true));
+        assert_eq!(with(end(kind, "content_filter")), (Again::Never, true));
+    }
+    let nowhere = "http://no-such-host.invalid";
+    let (_stop, events) = ask(PATIENT, request(Kind::Ollama, nowhere));
+    let events = rest(&events);
+    assert_eq!(
+        failure(&events),
+        format!("cannot reach Ollama at {nowhere}: name not found")
+    );
+    assert_eq!(last(events), (Again::Later(None), false));
 }
 
 #[test]

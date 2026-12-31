@@ -5,7 +5,7 @@ use crate::document::Document;
 
 const DONE: &str = "changed a.txt at line 1, and saved it";
 
-fn edit(path: &str, old: &str, new: &str) -> String {
+pub(super) fn edit(path: &str, old: &str, new: &str) -> String {
     json!({ "path": path, "old_text": old, "new_text": new }).to_string()
 }
 
@@ -285,7 +285,7 @@ fn a_change_that_was_not_made_never_looks_made() {
     run.asks_to_change(question);
     run.press("esc");
     run.app.use_tools(Tools::Off);
-    assert_eq!(run.next(&asked).results(), ["error: the user refused"]);
+    assert_eq!(run.next(&asked).results()[2], "error: the user refused");
     assert_eq!(
         (run.tabs(), fs::read_to_string(run.path("a.txt")).unwrap()),
         (1, "text\n".into())
@@ -303,9 +303,9 @@ fn a_question_after_a_stopped_change_knows_of_it() {
     let second = run.next(&asked);
     run.press("esc");
     second.closed();
-    run.shows("[stopped: its changes were made");
+    run.shows("[stopped. 1 step is kept.");
     assert_eq!(run.tab_text("a.txt"), "text\nmore\n");
-    run.press("enter");
+    run.send("go on");
     let body = run.next(&asked).json();
     let messages = body["messages"].as_array().unwrap();
     assert_eq!(messages[2]["role"], "tool");
@@ -315,7 +315,7 @@ fn a_question_after_a_stopped_change_knows_of_it() {
             .unwrap()
             .starts_with("changed a.txt at line 2")
     );
-    assert_eq!(messages[3]["content"], "fix");
+    assert!(messages[3]["content"].as_str().unwrap().ends_with("go on"));
 }
 
 #[test]
