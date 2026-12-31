@@ -75,9 +75,7 @@ impl Run {
 
     /// The lines of the only dialog's file.
     fn kept(&self) -> Vec<Value> {
-        let (send, done) = channel();
-        self.app.keep_dialogs(crate::dialogs::Job::Finish(send));
-        done.recv_timeout(Duration::from_secs(10)).unwrap();
+        self.finish_files();
         let mut files = fs::read_dir(self.path("state/dialogs")).unwrap();
         let text = fs::read_to_string(files.next().unwrap().unwrap().path()).unwrap();
         let lines = text.lines().map(|line| serde_json::from_str(line).unwrap());

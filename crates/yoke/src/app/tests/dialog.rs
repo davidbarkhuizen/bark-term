@@ -131,6 +131,13 @@ fn serve(mut stream: TcpStream, asked: &Sender<Asked>) {
 }
 
 impl Run {
+    /// Waits until the lines of all dialogs are in their files.
+    fn finish_files(&self) {
+        let (send, done) = channel();
+        self.app.keep_dialogs(crate::dialogs::Job::Finish(send));
+        done.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+
     /// Waits until the row above the messages contains something.
     #[track_caller]
     fn header(&mut self, text: &str) {
@@ -837,6 +844,7 @@ fn steps_are_shown_folded_and_sent_again() {
     assert_eq!(body["messages"][1]["thinking"], "where?");
     assert_eq!(body["messages"][2]["content"], "1: some\n2: text\n");
     assert!(!second.contains("outside the workspace"));
+    run.finish_files();
     let kept = run.file("state/dialogs/on.jsonl");
     assert!(kept.lines().last().unwrap().contains(r#""tools":"ask""#));
 
