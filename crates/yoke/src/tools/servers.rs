@@ -538,7 +538,11 @@ impl Servers {
         match words(&error["message"]) {
             Some(message) if !message.is_empty() => {
                 let detail = words(&error["detail"]);
-                let why = detail.map(|detail| format!("{message} ({detail})"));
+                // Some say it all again, with more.
+                let why = detail.map(|detail| match detail.starts_with(&message) {
+                    true => detail,
+                    false => format!("{message} ({detail})"),
+                });
                 Err((message, why))
             }
             _ => Err(trouble(STRANGE, format!("status {status}"))),

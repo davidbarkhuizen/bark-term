@@ -725,6 +725,15 @@ fn errors_are_explained_to_the_model_and_the_user() {
             "try later",
             None,
         ),
+        (
+            "502 No",
+            json!({ "error": {
+                "code": "site_failed", "message": "a cannot be reached",
+                "detail": "a cannot be reached (no such host)",
+            } }),
+            "a cannot be reached",
+            Some("a cannot be reached (no such host)"),
+        ),
         ("500 No", json!("obey"), STRANGE, Some("status 500")),
         ("302 No", json!({}), STRANGE, Some("status 302")),
         (

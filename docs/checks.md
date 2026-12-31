@@ -309,6 +309,7 @@ The tab, for both servers:
 17. With tools on `on` and edits allowed, ask for a new file in a new folder. Nothing is there before `c`, and then it is in front. Ask for a file to be read and replaced completely. Then turn on yolo mode, and ask for a new file and a change: both are on disk without a question.
 18. With tools and edits on `ask`, choose each answer of the stand-in in **Change LLM Approval**, and ask for a change each time. The header names the answer. `ask` asks, `allow` changes the file without a question, and with `refuse` nothing changes and the row says why.
 19. Export a dialog with tools in all four ways. Look at the Markdown with `F8` and on GitHub, with a made-up dialog. Look at the HTML in Firefox and Chromium: narrow and wide, light and dark, folded and open, and with the network panel open, which stays empty except for the file.
+20. With web-tool-service and SearXNG running, and `web` and `pdf` on `offer`, ask for something that needs a search, and for something in a scanned PDF. Each search and address is shown before it is sent. Stop the service, and begin another dialog: the header says that there is no server, and the dialog works.
 
 ### Results on 29 December 2026
 
@@ -413,3 +414,16 @@ Check 15 was done once with each server on each day. On 30 December, neither mod
 Found on the way: single line breaks in replies were shown as spaces. They are now kept.
 
 By hand, on a Wayland desktop, with the release build of `5025401` and DeepSeek: a message of several lines was written with `Alt+Enter` and sent with `Enter`. The reply kept its line breaks, and its thinking was folded. The other checks were not repeated there.
+
+### Tool servers on 31 December 2026
+
+With web-tool-service 0.1.0 and SearXNG on the same machine, a debug build of yoke, and Tesseract unpacked beside the system, not installed.
+
+| Check | Ollama, by `--ask` | DeepSeek, in the tab |
+|---|---|---|
+| A question that needs a search and pages | Passed: the right version of a crate, and the changes of its changelog, from 1 search and 3 pages. One site could not be reached, and the model used others. About 7 minutes, most of them for reading two pages | Passed, with 1 search and 2 pages |
+| A scanned PDF | Passed: both dates of a filing were right | Passed, with a made-up scan |
+| Each search and address | Was asked about first | Was asked about first |
+| No server | | Passed: the header says `web: no server`, and the dialog goes on |
+
+The service ran under systemd with the limits of its unit, by a transient unit. Not tried: the two units as they are installed, on a login; a server by SSH; and the email address with a real site.
