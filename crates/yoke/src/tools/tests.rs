@@ -407,6 +407,41 @@ fn a_search_says_what_it_left_out() {
 }
 
 #[test]
+fn a_search_says_which_lines_have_more_matches() {
+    let far = format!("{}one", "x".repeat(400));
+    let mut files = vec![
+        ("near", "one one\n".to_owned()),
+        ("wide", format!("a\none one{far}{far}\none\n")),
+        ("wide2", format!("one{far}")),
+        ("whole", "z".repeat(400)),
+    ];
+    let search = |files: &[(&str, String)], arguments| {
+        let files: Vec<_> = files.iter().map(|(n, t)| (*n, t.as_bytes())).collect();
+        Place::new(&files).good("search_files", arguments)
+    };
+    // What the line shows is not counted.
+    let found = search(&files, r#"{"pattern":"one"}"#);
+    let (lines, note) = found.split_once("[only").unwrap();
+    assert_eq!(lines.lines().count(), 4);
+    assert_eq!(
+        note,
+        " the first match in a long line is shown: wide:2 (2 more), wide2:1 (1 more). Call \
+         read_file with first_line and first_character to see more of it]\n"
+    );
+    // One match that is longer than what is shown is no other one.
+    let found = search(&files, r#"{"pattern":"z+","regex":true}"#);
+    assert!(!found.contains("[only"), "{found}");
+
+    let names: Vec<_> = (0..NAMED + 2).map(|i| format!("wide{i:02}")).collect();
+    files = names.iter().map(|n| (&**n, format!("one{far}"))).collect();
+    let found = search(&files, r#"{"pattern":"one"}"#);
+    assert!(
+        found.contains("wide09:1 (1 more) and 2 more. Call"),
+        "{found}"
+    );
+}
+
+#[test]
 fn calls_have_short_labels() {
     let label = |name: &str, arguments: &str| {
         label(&Call {
