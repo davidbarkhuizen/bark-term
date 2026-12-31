@@ -859,7 +859,8 @@ pub fn ask_each_line(
                         }
                         picture(change, &mut changed, &mut gone);
                     }
-                    let why = outcome.why.as_ref().map(|why| format!(" ({why})"));
+                    let why = outcome.why.as_deref().map(printable);
+                    let why = why.map(|why| format!(" ({why})"));
                     let size = outcome.result.chars().count();
                     let what = if outcome.failed {
                         printable(outcome.result.trim_end()) + &why.unwrap_or_default()
