@@ -459,6 +459,7 @@ fn results_must_leave_room_in_the_context() {
         tells: false,
         change: None,
         asks: None,
+        harmless: false,
         by: None,
         verdict: None,
     };
@@ -689,7 +690,7 @@ fn edits_are_only_offered_if_they_are_allowed() {
         Allowed::workspace(edits)
             .tools()
             .iter()
-            .map(|tool| tool.name)
+            .map(|tool| tool.name.to_string())
             .collect::<Vec<_>>()
     };
     assert_eq!(names(false), ["list_files", "read_file", "search_files"]);
@@ -716,13 +717,23 @@ fn call(name: &str, arguments: &str) -> Call {
     }
 }
 
-fn names(allowed: &Allowed) -> Vec<&'static str> {
-    allowed.tools().iter().map(|tool| tool.name).collect()
+fn names(allowed: &Allowed) -> Vec<String> {
+    allowed
+        .tools()
+        .iter()
+        .map(|tool| tool.name.to_string())
+        .collect()
 }
 
 /// Without a workspace.
 fn step(allowed: &mut Allowed, calls: &[Call]) -> Vec<String> {
-    let outcomes = run(None, allowed, calls, &AtomicBool::new(false));
+    let outcomes = run(
+        None,
+        &Servers::default(),
+        allowed,
+        calls,
+        &AtomicBool::new(false),
+    );
     outcomes.into_iter().map(|o| o.result).collect()
 }
 
@@ -753,7 +764,7 @@ fn a_box_on_offer_is_opened_by_the_model() {
     assert_eq!(step(&mut allowed, &calls), [first, opened, "Wednesday"]);
     let after = names(&allowed);
     assert_eq!(after.len(), 9);
-    assert!(!after.contains(&"open_toolbox"));
+    assert!(!after.contains(&"open_toolbox".to_owned()));
     let again = step(&mut allowed, &[call("open_toolbox", TIME)]);
     assert!(again[0].starts_with("time is open already. Its tools: get_current_date"));
 }
@@ -800,7 +811,13 @@ fn an_opened_box_is_known_also_if_nothing_else_fits() {
     let mut allowed = Allowed::default();
     allowed.set(Toolbox::Time, State::Offer);
     let calls = [call("open_toolbox", TIME), call("get_day_of_week", DAY)];
-    let outcomes = run(None, &mut allowed, &calls, &AtomicBool::new(false));
+    let outcomes = run(
+        None,
+        &Servers::default(),
+        &mut allowed,
+        &calls,
+        &AtomicBool::new(false),
+    );
     let outcomes = refuse_found(&calls, outcomes, FULL);
     assert!(outcomes[0].result.starts_with("Opened time."));
     assert_eq!(outcomes[1].result, format!("error: {FULL}"));

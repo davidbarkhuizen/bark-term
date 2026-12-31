@@ -49,6 +49,16 @@ The cost is that yoke maintains its own language rules, and colours do not depen
 
 In a file and in a workspace, the same `grep-regex` matcher is used, so both accept the same patterns and give the same results. In a file it runs line by line on a background snapshot, which avoids copying the whole file. This is why a pattern cannot span lines.
 
+## Tool servers
+
+Tools that need more than the workspace are not in yoke, but in [servers of their own](spec-tool-servers.md), with HTTP on `127.0.0.1`. The reasons:
+
+- **They read what strangers wrote.** Pages and PDF files are taken apart in another process, and PDF files in a sandbox, and never in the one with your files and keys
+- **They need much that an editor does not:** a parser for HTML, Poppler, Tesseract, a search engine. yoke stays one small program
+- **Other programs can use them,** and they can change without a new yoke
+
+yoke keeps what must not be left to a server: it asks the user, reads the files, cuts long results, and marks what is by a stranger. `tools/servers/info.rs` decides what of a server is offered, and `tools/servers.rs` finds and calls it. A server says itself what a tool does with data. yoke cannot check that, so a server is trusted like any program that the user installs, but only its boxes that the user turned on.
+
 ## Dependencies
 
 The versions are in `Cargo.toml` and `Cargo.lock`. The minimum Rust version is 1.96, which the ripgrep libraries require.
@@ -69,7 +79,7 @@ The versions are in `Cargo.toml` and `Cargo.lock`. The minimum Rust version is 1
 | Temporary files | `tempfile` | |
 | Settings files | `toml` | |
 | Signals | `signal-hook` | Handling signals needs `unsafe` code, which ours cannot have |
-| Asking servers of language models | `ureq`, `rustls` | `rustls` with `ring`, as its default makes the program 2 MB larger |
+| Asking servers of language models, and tool servers | `ureq`, `rustls` | `rustls` with `ring`, as its default makes the program 2 MB larger |
 | Messages and files of dialogs | `serde_json` | |
 | Dates and time zones | `jiff` | |
 

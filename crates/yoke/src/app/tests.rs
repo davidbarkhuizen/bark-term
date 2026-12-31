@@ -45,6 +45,7 @@ fn start_at(folder: &Path, open: &[&str]) -> Run {
             settings: Some(path("config/settings.toml")),
             keys: Some(path("config/keys.toml")),
             themes: Some(path("config/themes")),
+            servers: Some(path("tool-servers")),
         },
         settings_text: config::read(&path("config/settings.toml")),
         keys_text: Ok(None),

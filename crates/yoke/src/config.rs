@@ -1,5 +1,6 @@
 //! Settings and key bindings, kept in TOML files.
 
+use std::env;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -130,6 +131,8 @@ pub struct Files {
     pub keys: Option<PathBuf>,
     /// The folder of the user's own themes.
     pub themes: Option<PathBuf>,
+    /// Where tool servers say that they are there.
+    pub servers: Option<PathBuf>,
 }
 
 impl Files {
@@ -142,8 +145,15 @@ impl Files {
             themes: file("themes"),
             llm: file("llm.toml"),
             folder: folder.clone(),
+            servers: servers(),
         }
     }
+}
+
+/// Where tool servers say that they are there. It is empty after a restart.
+pub fn servers() -> Option<PathBuf> {
+    let folder = PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?);
+    folder.is_absolute().then(|| folder.join("tool-servers"))
 }
 
 /// Creates the settings file, unless there is one.

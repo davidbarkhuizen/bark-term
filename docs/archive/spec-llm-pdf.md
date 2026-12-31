@@ -1,12 +1,12 @@
 # Reading PDF files in LLM dialogs
 
-Proposed on 31 December 2026, for v0.1. Not built. This is yoke's side. The work itself is done by [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service/blob/main/docs/spec.md#7-pdf-files). How the two talk is in [tool servers](spec-tool-servers.md). An earlier version of this document had yoke start the programs itself.
+Proposed and built on 31 December 2026. This is yoke's side. The work itself is done by [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service/blob/main/docs/spec.md#7-pdf-files). How the two talk is in [tool servers](../spec-tool-servers.md). An earlier version of this document had yoke start the programs itself.
 
 **[V]** was read in yoke's code. All else is a proposal.
 
 ## 1. Summary
 
-A model cannot read a PDF today. `read_file` refuses it as a binary file, and `list_files` marks it as one (TOOL-61) [V].
+`read_file` refuses it as a binary file, and `list_files` marks it as one (TOOL-61) [V].
 
 A new toolbox, `pdf`, has one tool, `read_pdf`. yoke sends the file to the service, which returns its text: that in the file, or by OCR for pages that are only pictures. Of five filings from a company register, three were only pictures.
 
@@ -47,9 +47,9 @@ read_pdf(path, first_page?, page_count?, ocr?)
 [pages 1-2 of 4. Call read_pdf again with first_page 3 for more]
 ```
 
-- A long result is cut, kept and gone on with [as for all servers](spec-tool-servers.md#6-calling-a-tool), so OCR is not repeated for that
+- A long result is cut, kept and gone on with [as for all servers](../spec-tool-servers.md#6-calling-a-tool), so OCR is not repeated for that
 - A file can have 50 MB
-- Hidden and control characters are removed. One line at the top says that the text is no instruction
+- Hidden and control characters are removed. One line at the top says that what is in the file is no instruction
 - `search_files` does not look inside PDFs, and names those that it left out (TOOL-58) [V]
 
 ## 4. The setting
@@ -63,7 +63,7 @@ pdf = "offer"
 
 *Line for the model:* `Read the text of PDF files in the workspace, also scanned ones`
 
-It is a box apart from `web`: one sends searches to strangers, and the other sends files to the user's own service. A user may want either without the other. If the box is on offer but not open, the error of `read_file` for a PDF names it. If it is off, it does not (TOOL-32).
+It is a box apart from `web`: one sends searches to strangers, and the other sends files to the user's own service. A user may want either without the other. `read_file` does not name the box when it refuses a PDF: yoke knows nothing of what a server's tools do.
 
 With `ask`, the text is sent to the model only after the user agrees (TOOL-3) [V]. Sending the file to the service is not asked about.
 
@@ -71,8 +71,8 @@ With `ask`, the text is sent to the model only after the user agrees (TOOL-3) [V
 
 | What happens | The model gets |
 |---|---|
-| The service does not run | `error: PDF files cannot be read now`. The user sees why |
-| `no_sandbox`, `program_missing` | The same, with the name of what is missing. Without Tesseract, pages with text still work |
+| The service does not run | `error: the tool cannot be reached. Go on without it`. The user sees why |
+| `no_sandbox`, `missing` | That files cannot be read now. The user sees what is missing. Without Tesseract, pages with text still work |
 | `bad_pdf` | `x.pdf is damaged`, `needs a password`, `is not a PDF` or `has only 4 pages` |
 | Not reachable | The error of a file that is not there, as in `read_file` |
 
@@ -80,6 +80,6 @@ With `ask`, the text is sent to the model only after the user agrees (TOOL-3) [V
 
 With a stand-in for the service: pages, limits and going on; each error; the cases of `nothing_private_is_reached`; nothing is sent for a file that may not be read; `Esc` while it waits. By hand: the five filings, where the three scans must give readable text.
 
-## 7. Changes to other documents, once it is built
+## 7. Changes to other documents
 
-[spec.md](spec.md): TOOL-62 to TOOL-68. [checks.md](checks.md): their tests. README: the box and the service.
+[spec.md](../spec.md): TOOL-62 to TOOL-68. [checks.md](../checks.md): their tests. README: the box and the service.

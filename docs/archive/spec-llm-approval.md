@@ -49,7 +49,7 @@ What has nothing of the user's in it, such as the time, is not decided, as today
 **Turn Yolo Mode On or Off** in the palette. It has no default key.
 
 - **It is global:** for every dialog in this yoke, also those opened later. It lasts until it is turned off or yoke ends. To have it always, `approval = "yolo"` in `llm.toml`.
-- **It opens everything.** Tools and changes are on, also where the settings say `off`. Toolboxes that are `off` are on offer.
+- **It opens everything.** Tools and changes are on, also where the settings say `off`. Toolboxes that are `off` are on offer, but not those of [tool servers](../spec-tool-servers.md) (TOOL-78).
 - **A question that waits is answered** with yes when it is turned on. After it is turned off, the next action is asked about again.
 - **Changes are saved at once.** Otherwise the user would still have to act before anything else sees them. Each stays one step for `Ctrl+Z`. A file in which the user has unsaved text of their own is changed but not saved, as that text is theirs to save.
 - **New files are created at once** too, with the folders that they need. Their tabs open behind the one in front, and the cursor stays where it is: the user may be typing, and has not asked for the file. All rules for [where a file can be created](spec-llm-create-file.md#4-where-a-file-can-be-created) hold.

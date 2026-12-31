@@ -8,7 +8,7 @@ use super::*;
 use crate::approval::By;
 use crate::dialogs::{Attachment, Step};
 use crate::llm::Tools;
-use crate::tools::Boxes;
+use crate::tools::{Boxes, Served};
 
 fn exchange(question: &str, reply: &str, end: Option<End>) -> Exchange {
     Exchange {
@@ -23,6 +23,7 @@ fn exchange(question: &str, reply: &str, end: Option<End>) -> Exchange {
         edits: false,
         yolo: false,
         boxes: Boxes::default(),
+        served: Served::default(),
         system: String::new(),
         steps: Vec::new(),
         thinking: String::new(),

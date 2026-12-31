@@ -1,6 +1,6 @@
 # Tool servers: the common interface
 
-Proposed on 31 December 2026, for v0.1, and reviewed on the same day ([section 11](#11-the-review)). Not built.
+Proposed and [reviewed](#11-the-review) on 31 December 2026. **Built on the same day, except for `runs` and a state for a dialog** (`context`, [section 7](#7-a-state-for-a-dialog)). They come with the first server that needs them. Until then, yoke does not offer such a tool or server, and says so.
 
 A **tool server** is a program of its own that has tools for a language model, over HTTP. This document says how yoke and such a server talk, so that **a new server needs no new code in yoke.** What a single server does is in its own specification.
 
@@ -109,7 +109,7 @@ A server can have more, for other clients. yoke uses only these.
 | Field | Means | What yoke does |
 |---|---|---|
 | `sends_to` | What is in the arguments goes to this third party | Shows all arguments whole and asks each time, as for `external-llm` (TOOL-41). They have at most 1,000 characters together. Hidden characters are removed before they are shown, and what is sent is exactly what was shown. Long parts that look like keys are marked. The header names the party (TOOL-42) |
-| `runs` | `true`: the call can run programs that a model has written | Asks once for each dialog, unless it already did (TOOL-19) |
+| `runs` | `true`: the call can run programs that a model has written | Asks once for each dialog, unless it already did (TOOL-19). Not built yet, so the tool is not offered |
 | `files` | These arguments are paths of files in the workspace, or lists of them | Checks each by the rules of `read_file`, and sends the content |
 | `returns` | `"stranger"`: text that anybody could have written. `"public"`: nothing of the user's, and no stranger's. `"private"`: may have something of the user's | `stranger`: says so above the result, and sends it without a question. `public`: sends it without a question. `private`: with `ask`, asks before the model gets it (TOOL-3) |
 
@@ -127,9 +127,9 @@ A server can have more, for other clients. yoke uses only these.
 
 ### What a dialog keeps
 
-yoke asks for `info` when the first question of a dialog is sent and a box is on that yoke does not have itself. **The descriptions go into the dialog's file, and count for as long as the dialog does** (SRV-10): a server that reads the start of a dialog again for each change would be slow, and a new description must not change what a user has agreed to. If the server no longer has a tool, or now has other `uses` for it, the call gives an error.
+yoke asks for `info` when a question is sent and a box is on that neither yoke nor the dialog has. That is at the first question, or later if the server did not run then. **The descriptions go into the dialog's file, and count for as long as the dialog does** (SRV-10): a server that reads the start of a dialog again for each change would be slow, and a new description must not change what a user has agreed to. If the server no longer has a tool, or now has other `uses` for it, the call gives an error.
 
-If the server does not run then, the box is left out, and the header says `web: no server`.
+If the server does not run, the box is left out, and the header says `web: no server`. Before the first question, nobody knows, and it says only `web`. Before each call, yoke reads `info` again to compare, which takes milliseconds on the same machine.
 
 ## 6. Calling a tool
 
@@ -170,7 +170,7 @@ If the server does not run then, the box is left out, and the header says `web: 
 …
 ```
 
-What yoke and the server say comes first, and the text last. Otherwise a page could end with a line that looks like one of theirs.
+The line about a stranger is there only for `stranger`. What yoke and the server say comes first, and the text last. Otherwise a page could end with a line that looks like one of theirs.
 
 **Long results are yoke's task.** yoke adds an argument, `first_character`, to every tool of a server, and keeps the last 10 long results of a dialog in memory. Going on reads from there: nothing is sent, and nobody is asked. If the result is not there any more, the model is told to call the tool anew. A server so never has to cut or to remember, and may not have an argument of that name.
 
@@ -237,7 +237,7 @@ folder = "~/code/secret-project"
 web = "off"
 ```
 
-**One rule changes:** yoke refuses a name that it does not know there today. It then cannot tell a spelling mistake from a box of a server that does not run. So an unknown box is accepted, and the header of a dialog says `web: no server`.
+**One rule changes:** yoke used to refuse a name that it does not know there. But it cannot tell a spelling mistake from a box of a server that does not run. So an unknown box is accepted, and the header of a dialog says `web: no server`. **A name that looks like a slip in one of yoke's own is still refused:** with `workspce = "off"`, the files would stay open to the model.
 
 **Yolo mode** offers yoke's own boxes that are off, as today. **It never offers one of a server that is off** (TOOL-78, for all servers).
 
@@ -254,9 +254,9 @@ web = "off"
 
 ## 10. Order of work
 
-1. The tool `fetch_url` in web-tool-service, with sections 3 to 6
-2. yoke's side, for any server. `web` works then
-3. Search and PDF: only in the server
+1. The tool `fetch_url` in web-tool-service, with sections 3 to 6. **Built**
+2. yoke's side, for any server. **Built,** in `tools/servers.rs`
+3. Search and PDF: only in the server. **Built**
 4. `yoke-query-proxy` moves to this interface, and `external-llm` leaves yoke's code
 5. `debug-sandbox-service`, with section 7
 

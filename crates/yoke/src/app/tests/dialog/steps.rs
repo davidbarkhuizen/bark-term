@@ -4,6 +4,7 @@ mod classifier;
 mod edits;
 mod external;
 mod files;
+mod servers;
 mod yolo;
 
 use serde_json::{Value, json};

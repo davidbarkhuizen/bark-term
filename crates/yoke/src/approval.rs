@@ -152,7 +152,7 @@ pub enum Action {
     },
     AskOutside {
         question: String,
-        to: &'static str,
+        to: String,
     },
     /// All changes of a step, in order.
     Change {
@@ -282,7 +282,7 @@ mod tests {
     fn whatever_goes_wrong_the_user_is_asked() {
         let action = || Action::AskOutside {
             question: "which?".into(),
-            to: "somebody",
+            to: "somebody".into(),
         };
         let stand_in = Classifier::StandIn(Decision::Allow);
         let long = Duration::from_secs(10);

@@ -26,5 +26,7 @@ Specifications, results and plans of finished work. They say why something was b
 | [spec-llm-create-file.md](spec-llm-create-file.md) | Creating files, and replacing all of one | TOOL-45 to TOOL-56 | 31 December 2026 |
 | [spec-llm-classifier.md](spec-llm-classifier.md) | The wiring for an approval classifier, with a stand-in. A real one is not built | APPR-8 to APPR-17 | 31 December 2026 |
 | [spec-llm-export.md](spec-llm-export.md) | Dialogs as Markdown and as HTML | LLM-23 to LLM-34 | 31 December 2026 |
+| [spec-llm-pdf.md](spec-llm-pdf.md) | Reading PDF files, by a tool server | TOOL-62 to TOOL-68 | 31 December 2026 |
+| [spec-llm-fetch.md](spec-llm-fetch.md) | Searching the web and fetching pages, by a tool server | TOOL-70 to TOOL-78 | 31 December 2026 |
 
 When a feature is built, its requirements go into the specification, and its own document comes here.

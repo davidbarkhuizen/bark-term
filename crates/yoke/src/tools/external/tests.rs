@@ -4,7 +4,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 
 use super::*;
-use crate::tools::{Allowed, State, Toolbox, run};
+use crate::tools::{Allowed, Servers, State, Toolbox, run};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -86,7 +86,18 @@ fn prepared(question: &str) -> Outcome {
     let mut allowed = Allowed::default();
     allowed.set(Toolbox::ExternalLlm, State::Open);
     let calls = [call(question)];
-    run(None, &mut allowed, &calls, &AtomicBool::new(false)).remove(0)
+    run(
+        None,
+        &Servers::default(),
+        &mut allowed,
+        &calls,
+        &AtomicBool::new(false),
+    )
+    .remove(0)
+}
+
+fn text(outcome: &Outcome) -> Option<&str> {
+    outcome.asks.as_ref().map(|asks| &*asks.text)
 }
 
 /// What comes of a question, if the proxy does this with it.
@@ -112,14 +123,14 @@ fn a_question_is_cleaned_and_waits_for_the_user() {
         ("Où est le café à 東京? 🙂", "Où est le café à 東京? 🙂"),
     ] {
         let outcome = prepared(question);
-        assert_eq!(outcome.asks.as_deref(), Some(expected));
+        assert_eq!(text(&outcome), Some(expected));
         assert_eq!(super::question(&call(question)).as_deref(), Some(expected));
         assert_eq!(outcome.result, "error: not sent");
     }
     assert_eq!(prepared("why").label, "query_external_llm why");
 
     let longest = "é".repeat(QUESTION);
-    assert_eq!(prepared(&longest).asks, Some(longest.clone()));
+    assert_eq!(text(&prepared(&longest)), Some(&*longest));
     for (question, error) in [
         (longest + "é", "error: at most 1000 characters"),
         (" \u{200b}\n".into(), "error: question is missing"),
@@ -130,7 +141,17 @@ fn a_question_is_cleaned_and_waits_for_the_user() {
     }
     let key = "k".repeat(31);
     let question = format!("is {key} or {} a key?", &key[1..]);
-    assert_eq!(long_words(&question), [key]);
+    assert_eq!(long_words(&question), [&*key]);
+    // Of an address, only the part that could be one.
+    let article = "https://example.com/2026/a-long-title-of-an-article_with-many-words?id=20261231";
+    assert_eq!(long_words(article), [""; 0]);
+    let address = format!("{article}&key={key}&more=x");
+    assert_eq!(long_words(&address), [&*key]);
+    let encoded = "c2VjcmV0IHRleHQgb2YgdGhlIHVzZXIgaW4gYW4";
+    assert_eq!(
+        long_words(&format!("https://a.example/{encoded}/b")),
+        [encoded]
+    );
 }
 
 #[test]

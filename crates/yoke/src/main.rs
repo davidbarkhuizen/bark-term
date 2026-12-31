@@ -43,8 +43,8 @@ An LLM-integrated work environment for the terminal.
        --edits                 it may also change them, but only in memory: the
                                changes are shown and not saved
        --boxes NAME,...        open these toolboxes: workspace, time,
-                               external-llm. You agree to each question that
-                               goes to an external model, in the terminal
+                               external-llm, or one of a tool server. You
+                               agree in the terminal to whatever goes to others
        --offer NAME,...        let the model open these itself
        --prompt FILE           replace the system prompt by the text of a file
   yoke --version
@@ -121,12 +121,10 @@ fn allowed<'a>(folder: bool, options: &[&'a str]) -> Result<(Allowed, Option<&'a
         let names = options.next();
         let names = names.ok_or_else(|| format!("{option} needs the names of toolboxes"))?;
         for name in names.split(',') {
-            let toolbox = Toolbox::named(name);
-            let toolbox = toolbox.ok_or_else(|| format!("there is no toolbox {name}"))?;
-            if toolbox == Toolbox::Workspace && !folder {
+            if Toolbox::named(name) == Some(Toolbox::Workspace) && !folder {
                 return Err("the toolbox workspace needs a folder".into());
             }
-            allowed.set(toolbox, state);
+            allowed.boxes.set_named(name, state);
         }
     }
     Ok((allowed, prompt))
