@@ -171,7 +171,11 @@ impl Servers {
             match self.once(&mut call, &mut context, left.max(local::CONNECT)) {
                 End::Answered(answer) => return answer,
                 End::Gone => {
-                    *context = Context::default();
+                    *context = Context {
+                        // Nobody hears it from this call.
+                        lost: stopped.load(Ordering::Relaxed),
+                        ..Context::default()
+                    };
                     let error = if before { GONE_MEANWHILE } else { GONE };
                     return Err(trouble(error, why("does not have the state any more")));
                 }
