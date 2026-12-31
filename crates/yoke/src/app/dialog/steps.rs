@@ -6,7 +6,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use yoke_llm::{Call, Details, Server, Stop, ask};
@@ -168,7 +167,28 @@ impl Running {
     }
 }
 
+/// The last step of the last exchange.
+fn last_step(exchanges: &mut [Exchange]) -> Option<&mut Step> {
+    exchanges.last_mut()?.steps.last_mut()
+}
+
 impl Dialog {
+    pub(super) fn step(&self) -> Option<&Step> {
+        self.exchanges.last()?.steps.last()
+    }
+
+    pub(super) fn step_mut(&mut self) -> Option<&mut Step> {
+        last_step(&mut self.exchanges)
+    }
+
+    /// The number of a new request, or of something else for the last step. What
+    /// comes with another one is late.
+    fn next_run(&mut self) -> Option<u64> {
+        self.runs += 1;
+        self.running.as_mut()?.number = self.runs;
+        Some(self.runs)
+    }
+
     fn waits_for(&self) -> Option<About> {
         match self.running.as_ref()?.doing {
             Doing::Waiting { about, .. } => Some(about),
@@ -280,14 +300,13 @@ impl Dialog {
 
     /// What is to go to a third party next in the last step.
     fn asks(&self) -> Option<Asks> {
-        let calls = &self.exchanges.last()?.steps.last()?.calls;
+        let calls = &self.step()?.calls;
         calls.iter().find_map(|(_, outcome)| outcome.asks.clone())
     }
 
     /// What one decision is about, in the last step.
     fn decided_about(&mut self, about: About) -> Vec<&mut Outcome> {
-        let step = self.exchanges.last_mut().and_then(|e| e.steps.last_mut());
-        let calls = step.into_iter().flat_map(|step| &mut step.calls);
+        let calls = self.step_mut().into_iter().flat_map(|step| &mut step.calls);
         let one = |(_, outcome): &&mut (Call, Outcome)| match about {
             About::Results => outcome.is_found(),
             About::Question => outcome.asks.is_some(),
@@ -312,7 +331,7 @@ impl Dialog {
 
     /// The same for a classifier.
     fn action(&self, about: About) -> Option<approval::Action> {
-        let calls = &self.exchanges.last()?.steps.last()?.calls;
+        let calls = &self.step()?.calls;
         Some(match about {
             About::Results => approval::Action::Send {
                 results: calls
@@ -344,25 +363,33 @@ impl Dialog {
 
     /// Whether the model may use tools for the next question.
     pub(super) fn tools(&self, boxes: &Boxes) -> Tools {
-        let able = self.details.as_ref().and_then(|details| details.tools);
+        if *boxes == Boxes::NONE || !self.is_able() {
+            return Tools::Off;
+        }
+        self.wanted()
+    }
+
+    /// What the user wants of tools, whether the model can use them or not. They
+    /// are off while the settings cannot be read.
+    pub(super) fn wanted(&self) -> Tools {
         match &self.start {
-            Some(Ok(_)) if *boxes == Boxes::NONE || able == Some(false) => Tools::Off,
             Some(Ok(_)) if self.is_yolo() => Tools::On,
             Some(Ok(start)) => start.tools,
             _ => Tools::Off,
         }
     }
 
+    /// Whether the model can use tools, as far as is known.
+    pub(super) fn is_able(&self) -> bool {
+        self.details.as_ref().and_then(|details| details.tools) != Some(false)
+    }
+
     /// What the header says about tools, or nothing if they are off.
     pub(super) fn tools_shown(&self, workspace: Option<&Path>) -> String {
-        let wanted = match &self.start {
-            Some(Ok(_)) if self.is_yolo() => Tools::On,
-            Some(Ok(start)) => start.tools,
-            _ => Tools::Off,
-        };
+        let wanted = self.wanted();
         if wanted == Tools::Off {
             String::new()
-        } else if self.details.as_ref().and_then(|d| d.tools) == Some(false) {
+        } else if !self.is_able() {
             "no tools".into()
         } else {
             let boxes = self.boxes(workspace);
@@ -489,19 +516,21 @@ impl Dialog {
     /// went to a third party, it counts, and this returns its line.
     pub(super) fn close_step(&mut self) -> Option<String> {
         let outside = self.running.as_ref().is_some_and(|r| r.went_outside);
-        let step = self.exchanges.last_mut().and_then(|e| e.steps.last_mut());
-        let step = step.filter(|step| !step.sent)?;
+        let step = self.step_mut().filter(|step| !step.sent)?;
         for (call, outcome) in &mut step.calls {
             outcome.stop(call);
         }
         step.sent = outside;
         self.tell_the_limit();
-        let step = self.exchanges.last()?.steps.last()?;
-        outside.then(|| step.line())
+        self.step().filter(|_| outside).map(Step::line)
     }
 }
 
 impl App {
+    pub(super) fn dialog_of(&self, id: Id) -> Option<&Dialog> {
+        self.documents[self.index(id)?].dialog.as_deref()
+    }
+
     pub(super) fn dialog(&mut self, id: Id) -> Option<&mut Dialog> {
         let index = self.index(id)?;
         self.documents[index].dialog.as_deref_mut()
@@ -534,7 +563,7 @@ impl App {
         let Some(number) = self.does(id, "looking for tool servers") else {
             return;
         };
-        self.ask_server(id, move |send| {
+        self.in_background(id, move |send| {
             send(Update::Servers(number, servers.find(&missing, &served)));
         });
     }
@@ -561,8 +590,9 @@ impl App {
             return;
         };
         dialog.version += 1;
-        dialog.runs += 1;
-        let number = dialog.runs;
+        let Some(number) = dialog.next_run() else {
+            return;
+        };
         let messages = dialog.messages();
         let offered = dialog.exchanges.last().filter(|e| e.tools != Tools::Off);
         let offered = offered.map(Exchange::allowed);
@@ -573,7 +603,6 @@ impl App {
         let (system, last) = (system.unwrap_or_default(), running.round.last);
         let start = &running.start;
         let request = start.request(system, messages, offered.as_ref(), last);
-        running.number = number;
         let stop = ask(request, move |event| {
             let update = Update::Reply(number, event);
             sender.send(AppMessage::Dialog(id, update)).is_ok()
@@ -616,23 +645,19 @@ impl App {
     pub(super) fn run_tools(&mut self, id: Id) {
         let workspace = self.workspace_for_edits(id);
         let servers = self.servers(id);
-        let sender = self.sender.clone();
         let Some(dialog) = self.dialog(id) else {
             return;
         };
         let last = dialog.exchanges.last();
         let steps = last.map_or(0, |exchange| exchange.steps.len());
         let mut allowed = last.map(Exchange::allowed).unwrap_or_default();
-        dialog.runs += 1;
-        let number = dialog.runs;
-        let Some(running) = &mut dialog.running else {
+        let (Some(number), Some(running)) = (dialog.next_run(), &mut dialog.running) else {
             return;
         };
         if running.stopping {
             self.stop_exchange(id);
             return;
         }
-        running.number = number;
         let why = if !running.round.may_run(steps) {
             Some(tools::NO_MORE)
         } else if running.decides(About::Results) == Ruling::Refuse {
@@ -658,11 +683,10 @@ impl App {
         let cancel = Arc::new(AtomicBool::new(false));
         let _cancel = Cancel(Arc::clone(&cancel));
         running.does(Doing::Working { _cancel }, what);
-        thread::spawn(move || {
+        self.in_background(id, move |send| {
             let workspace = workspace();
             let outcomes = tools::run(workspace.as_ref(), &servers, &mut allowed, &calls, &cancel);
-            let update = Update::Results(number, outcomes);
-            let _ = sender.send(AppMessage::Dialog(id, update));
+            send(Update::Results(number, outcomes));
         });
     }
 
@@ -686,37 +710,46 @@ impl App {
             note: None,
         });
         dialog.version += 1;
-        self.ask_about_results(id);
+        self.rule(id, About::Results);
     }
 
-    fn ask_about_results(&mut self, id: Id) {
+    /// Decides about what waits in the last step: first what was found, then the
+    /// questions for third parties, one after the other. Changes come last, so
+    /// that nothing can say afterwards that they were not made.
+    pub(super) fn rule(&mut self, id: Id, about: About) {
         let Some(dialog) = self.dialog(id) else {
             return;
         };
-        let Some(ruling) = dialog.running.as_ref().map(|r| r.decides(About::Results)) else {
+        let Some(ruling) = dialog.running.as_ref().map(|r| r.decides(about)) else {
             return;
         };
-        let step = dialog.exchanges.last().and_then(|e| e.steps.last());
-        let found = step.is_some_and(|step| step.calls.iter().any(|(_, o)| o.is_found()));
-        match ruling {
-            Ruling::Refuse => self.refuse(id),
-            Ruling::Allow(by) => self.send_results(id, by),
-            _ if !found => self.ask_outside(id),
-            Ruling::Ask => self.wait_for_user(id, About::Results),
-            Ruling::Classify(classifier) => self.classify(id, About::Results, classifier),
+        let waits = !dialog.decided_about(about).is_empty();
+        match (ruling, about) {
+            // The user has turned off tools or edits meanwhile. Without tools,
+            // nothing else of the step counts either.
+            (Ruling::Refuse, About::Results) => self.refuse(id),
+            (_, About::Results) if !waits => self.rule(id, About::Question),
+            (_, About::Question) if !waits => self.rule(id, About::Changes),
+            (_, About::Changes) if !waits => self.send_step(id),
+            (Ruling::Refuse, About::Question) => self.refuse(id),
+            (Ruling::Refuse, About::Changes) => self.refuse_changes(id, REFUSED),
+            (Ruling::Allow(by), _) => {
+                self.wait_for_user(id, about);
+                self.allow(id, by);
+            }
+            (Ruling::Ask, _) => self.wait_for_user(id, about),
+            (Ruling::Classify(classifier), _) => self.classify(id, about, classifier),
         }
     }
 
     /// The model may have what the tools found.
     fn send_results(&mut self, id: Id, by: By) {
-        let step = self
-            .dialog(id)
-            .and_then(|dialog| dialog.exchanges.last_mut()?.steps.last_mut());
+        let step = self.dialog(id).and_then(Dialog::step_mut);
         let calls = step.into_iter().flat_map(|step| &mut step.calls);
         for (_, outcome) in calls.filter(|(_, outcome)| outcome.is_found()) {
             outcome.by = Some(by);
         }
-        self.ask_outside(id);
+        self.rule(id, About::Question);
     }
 
     pub(super) fn wait_for_user(&mut self, id: Id, about: About) {
@@ -729,34 +762,9 @@ impl App {
     /// Starts something else for the last step. Returns its number.
     pub(super) fn does(&mut self, id: Id, what: &'static str) -> Option<u64> {
         let dialog = self.dialog(id)?;
-        dialog.runs += 1;
-        let running = dialog.running.as_mut()?;
-        running.number = dialog.runs;
-        running.does(Doing::Changing, what);
-        Some(running.number)
-    }
-
-    /// Goes on with the questions for a third party, one after the other.
-    fn ask_outside(&mut self, id: Id) {
-        let Some(dialog) = self.dialog(id) else {
-            return;
-        };
-        let ruling = dialog.running.as_ref().map(|r| r.decides(About::Question));
-        let step = dialog.exchanges.last().and_then(|e| e.steps.last());
-        if !step.is_some_and(|step| step.calls.iter().any(|(_, o)| o.asks.is_some())) {
-            self.ask_for_changes(id);
-            return;
-        }
-        match ruling {
-            // The user has turned off tools meanwhile.
-            Some(Ruling::Refuse) => self.refuse(id),
-            Some(Ruling::Allow(by)) => {
-                self.wait_for_user(id, About::Question);
-                self.allow(id, by);
-            }
-            Some(Ruling::Classify(classifier)) => self.classify(id, About::Question, classifier),
-            _ => self.wait_for_user(id, About::Question),
-        }
+        let number = dialog.next_run()?;
+        dialog.running.as_mut()?.does(Doing::Changing, what);
+        Some(number)
     }
 
     /// `asks` is what the user saw.
@@ -774,8 +782,15 @@ impl App {
         else {
             return;
         };
+        if dialog.asks().as_ref() != Some(asks) {
+            return;
+        }
         let served = dialog.served();
-        let step = dialog.exchanges.last_mut().and_then(|e| e.steps.last_mut());
+        dialog.version += 1;
+        let Some(number) = dialog.next_run() else {
+            return;
+        };
+        let step = last_step(&mut dialog.exchanges);
         let (Some(step), Some(running)) = (step, &mut dialog.running) else {
             return;
         };
@@ -784,18 +799,11 @@ impl App {
             return;
         };
         let (call, outcome) = &mut step.calls[place];
-        if outcome.asks.as_ref() != Some(asks) {
-            return;
-        }
-        dialog.version += 1;
         if by.is_none() {
             outcome.refuse(call, asks.refused());
-            self.ask_outside(id);
+            self.rule(id, About::Question);
             return;
         }
-        dialog.runs += 1;
-        let number = dialog.runs;
-        running.number = number;
         let report = move |outcome| {
             let update = Update::Answered(number, place, Box::new(outcome));
             let _ = sender.send(AppMessage::Dialog(id, update));
@@ -803,7 +811,7 @@ impl App {
         let external = &running.start.external;
         let asking = tools::send(call, outcome, asks, &served, &servers, external, report);
         let Some(_asking) = asking else {
-            self.ask_outside(id);
+            self.rule(id, About::Question);
             return;
         };
         outcome.by = by;
@@ -819,7 +827,7 @@ impl App {
         let Some(dialog) = self.dialog(id) else {
             return;
         };
-        let step = dialog.exchanges.last_mut().and_then(|e| e.steps.last_mut());
+        let step = last_step(&mut dialog.exchanges);
         let (Some(step), Some(running)) = (step, &mut dialog.running) else {
             return;
         };
@@ -839,31 +847,7 @@ impl App {
             step.calls[place].1 = full;
         }
         dialog.version += 1;
-        self.ask_outside(id);
-    }
-
-    /// Changes come last, so that nothing can say afterwards that they were
-    /// not made.
-    pub(super) fn ask_for_changes(&mut self, id: Id) {
-        let Some(dialog) = self.dialog(id) else {
-            return;
-        };
-        let ruling = dialog.running.as_ref().map(|r| r.decides(About::Changes));
-        let step = dialog.exchanges.last().and_then(|e| e.steps.last());
-        if !step.is_some_and(|step| step.calls.iter().any(|(_, o)| o.change.is_some())) {
-            self.send_step(id);
-            return;
-        }
-        match ruling {
-            // The user has stopped edits meanwhile.
-            None | Some(Ruling::Refuse) => self.refuse_changes(id, REFUSED),
-            Some(Ruling::Allow(by)) => {
-                self.wait_for_user(id, About::Changes);
-                self.allow(id, by);
-            }
-            Some(Ruling::Classify(classifier)) => self.classify(id, About::Changes, classifier),
-            _ => self.wait_for_user(id, About::Changes),
-        }
+        self.rule(id, About::Question);
     }
 
     /// Answers yes to what waits for the user, in their place.
@@ -887,7 +871,7 @@ impl App {
 
     /// Has the classifier look at what the last step wants to do.
     fn classify(&mut self, id: Id, about: About, classifier: Classifier) {
-        let (sender, judge, patience) = (self.sender.clone(), self.judge.clone(), self.patience);
+        let (judge, patience) = (self.judge.clone(), self.patience);
         let Some(action) = self.dialog(id).and_then(|dialog| dialog.action(about)) else {
             return;
         };
@@ -897,10 +881,9 @@ impl App {
         if let Some(running) = self.dialog(id).and_then(|dialog| dialog.running.as_mut()) {
             running.doing = Doing::Deciding(about);
         }
-        thread::spawn(move || {
+        self.in_background(id, move |send| {
             let verdict = approval::verdict(judge, classifier, action, patience);
-            let update = Update::Decided(number, verdict);
-            let _ = sender.send(AppMessage::Dialog(id, update));
+            send(Update::Decided(number, verdict));
         });
     }
 
@@ -914,7 +897,7 @@ impl App {
         let ruling = dialog.running.as_ref().map(|r| r.decides(about));
         if !matches!(ruling, Some(Ruling::Classify(_))) {
             // The user has changed the settings meanwhile.
-            self.decide_again(id, about);
+            self.rule(id, about);
             return;
         }
         let answer = verdict.answer;
@@ -935,14 +918,6 @@ impl App {
         }
     }
 
-    fn decide_again(&mut self, id: Id, about: About) {
-        match about {
-            About::Results => self.ask_about_results(id),
-            About::Question => self.ask_outside(id),
-            About::Changes => self.ask_for_changes(id),
-        }
-    }
-
     /// The changes of the last step are in their tabs, and are being saved.
     pub(super) fn is_saving(&mut self, id: Id) -> Option<u64> {
         let number = self.does(id, "saving")?;
@@ -957,13 +932,11 @@ impl App {
         let Some(dialog) = self.dialog(id) else {
             return;
         };
-        let step = dialog.exchanges.last_mut();
-        if let Some(step) = step.and_then(|e| e.steps.last_mut()) {
+        if let Some(step) = dialog.step_mut() {
             step.sent = true;
         }
         dialog.tell_the_limit();
-        let step = dialog.exchanges.last().and_then(|e| e.steps.last());
-        if let Some(line) = step.map(Step::line) {
+        if let Some(line) = dialog.step().map(Step::line) {
             self.add_to_file(id, line);
         }
         let running = self.dialog(id).and_then(|dialog| dialog.running.as_ref());
@@ -982,8 +955,11 @@ impl App {
             running.round.last |= running.start.tools == Tools::Off;
         }
         let all = dialog.running.as_ref().is_some_and(|r| r.round.last);
-        let step = dialog.exchanges.last_mut().and_then(|e| e.steps.last_mut());
-        for (call, outcome) in step.into_iter().flat_map(|step| &mut step.calls) {
+        for (call, outcome) in dialog
+            .step_mut()
+            .into_iter()
+            .flat_map(|step| &mut step.calls)
+        {
             // About changes, and about questions for others, there is another
             // question. What was answered already is not lost.
             let own = outcome.change.is_some() || outcome.asks.is_some();
@@ -992,7 +968,7 @@ impl App {
                 outcome.refuse(call, REFUSED);
             }
         }
-        self.ask_outside(id);
+        self.rule(id, About::Question);
     }
 
     /// The question about what the tools found, unless it was closed to look
@@ -1008,7 +984,7 @@ impl App {
         };
         let because = dialog.waits_for().map(|about| dialog.asks_because(about));
         let because = because.unwrap_or_default();
-        let step = dialog.exchanges.last().and_then(|e| e.steps.last());
+        let step = last_step(&mut dialog.exchanges);
         let (Some(step), Some(running)) = (step, &mut dialog.running) else {
             return;
         };
@@ -1177,7 +1153,7 @@ impl App {
             }
         }
         for (id, about) in deciding {
-            self.decide_again(id, about);
+            self.rule(id, about);
         }
         if approval != Approval::Yolo {
             return;
@@ -1233,9 +1209,8 @@ impl App {
         let Some(start) = self.llm_start() else {
             return;
         };
-        let details = self.document().dialog.as_ref();
-        let details = details.and_then(|dialog| dialog.details.as_ref());
-        if details.is_some_and(|details| details.tools == Some(false)) {
+        let dialog = self.document().dialog.as_ref();
+        if dialog.is_some_and(|dialog| !dialog.is_able()) {
             self.notice = "this model cannot use tools".into();
             return;
         }
@@ -1288,7 +1263,7 @@ impl App {
         let Some(root) = self.tree.as_ref().map(|tree| tree.root.clone()) else {
             return;
         };
-        self.ask_server(id, move |send| {
+        self.in_background(id, move |send| {
             let root = root.canonicalize().unwrap_or(root);
             if !root.ancestors().any(|folder| folder.join(".git").exists()) {
                 send(Update::Notice(NO_GIT));

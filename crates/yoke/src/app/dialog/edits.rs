@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::thread;
 
 use yoke_core::{Format, Selection};
 use yoke_llm::Call;
@@ -13,7 +12,7 @@ use yoke_tui::printable;
 use yoke_workspace::{Fingerprint, LoadError, Loaded, is_free};
 
 use super::steps::{REFUSED, UNTIL_THEN};
-use super::{App, AppMessage, Update};
+use super::{App, Dialog, Update};
 use crate::app::Focus;
 use crate::approval::{About, Approval, By};
 use crate::disk::{Id, Job, Made, NotSaved, Save, SaveAll, SavedFile, load};
@@ -33,10 +32,7 @@ type Options = Vec<(char, &'static str, Action)>;
 impl App {
     /// The changes of the last step, for each file in order.
     fn changes(&self, id: Id) -> Vec<(PathBuf, Vec<Change>)> {
-        let dialog = self
-            .index(id)
-            .and_then(|i| self.documents[i].dialog.as_ref());
-        let step = dialog.and_then(|d| d.exchanges.last()?.steps.last());
+        let step = self.dialog_of(id).and_then(Dialog::step);
         let outcomes = step.into_iter().flat_map(|step| &step.calls);
         let mut files: Vec<(PathBuf, Vec<Change>)> = Vec::new();
         for change in outcomes.filter_map(|(_, outcome)| outcome.change.clone()) {
@@ -110,7 +106,7 @@ impl App {
 
     /// Refused if nobody has allowed them.
     pub(super) fn decide_changes(&mut self, id: Id, by: Option<By>) {
-        let waiting = |dialog: &&mut super::Dialog| dialog.is_waiting_for_changes();
+        let waiting = |dialog: &&mut Dialog| dialog.is_waiting_for_changes();
         if self.dialog(id).filter(waiting).is_none() {
             return;
         }
@@ -128,11 +124,10 @@ impl App {
             self.make_changes(id, Files::new());
             return;
         }
-        let sender = self.sender.clone();
         let Some(number) = self.does(id, "changing") else {
             return;
         };
-        thread::spawn(move || {
+        self.in_background(id, move |send| {
             let files = closed.into_iter().map(|(path, new)| {
                 let loaded = if new && !is_free(&path) {
                     Err(io::Error::from(io::ErrorKind::AlreadyExists).into())
@@ -141,8 +136,7 @@ impl App {
                 };
                 (path, loaded)
             });
-            let update = Update::Loaded(number, files.collect());
-            let _ = sender.send(AppMessage::Dialog(id, update));
+            send(Update::Loaded(number, files.collect()));
         });
     }
 
@@ -399,16 +393,14 @@ impl App {
         let Some(number) = self.does(id, "changing") else {
             return;
         };
-        let sender = self.sender.clone();
         let workspace = self.workspace_for_edits(id);
         let calls: Vec<Call> = self.edits(id).map(|(call, _)| call.clone()).collect();
-        thread::spawn(move || {
+        self.in_background(id, move |send| {
             let outcomes = match workspace() {
                 Some(workspace) => workspace.run(&calls, &AtomicBool::new(false)),
                 None => Vec::new(),
             };
-            let update = Update::WorkedOut(number, outcomes);
-            let _ = sender.send(AppMessage::Dialog(id, update));
+            send(Update::WorkedOut(number, outcomes));
         });
     }
 
@@ -438,7 +430,7 @@ impl App {
         for ((_, before), outcome) in self.edits(id).zip(outcomes) {
             *before = outcome;
         }
-        self.ask_for_changes(id);
+        self.rule(id, About::Changes);
         if self.dialog(id).is_some_and(|d| d.is_waiting_for_changes()) {
             self.notice = "the text has changed: look at the changes again".into();
         }
@@ -448,7 +440,7 @@ impl App {
     fn edits(&mut self, id: Id) -> impl Iterator<Item = &mut (Call, Outcome)> {
         let step = self.dialog(id).and_then(|dialog| {
             dialog.version += 1;
-            dialog.exchanges.last_mut()?.steps.last_mut()
+            dialog.step_mut()
         });
         let calls = step.into_iter().flat_map(|step| &mut step.calls);
         calls.filter(|(_, outcome)| outcome.change.is_some())
@@ -472,9 +464,7 @@ impl App {
         let unsaved = copies
             .filter_map(|copy| copy.details.path.clone())
             .collect();
-        let dialog = self.index(id).map(|index| &self.documents[index]);
-        let dialog = dialog.and_then(|document| document.dialog.as_ref());
-        let messages = dialog.map_or(Vec::new(), |dialog| dialog.messages());
+        let messages = self.dialog_of(id).map_or(Vec::new(), Dialog::messages);
         move || {
             let workspace = Workspace::new(&root?, &private, open).ok()?;
             let workspace = workspace.with_known(Known::of(&messages));

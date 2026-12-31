@@ -178,6 +178,20 @@ fn after_the_limit_the_model_is_told_that_it_can_go_on() {
 }
 
 #[test]
+fn tools_are_off_while_the_settings_have_a_mistake() {
+    let (mut run, asked) = workspace("tools = 'on'");
+    run.send("one");
+    run.next(&asked).call(&[READ]);
+    run.next(&asked);
+    run.press("esc");
+    run.shows("1 step is kept. Enter goes on");
+    fs::write(run.path("config/llm.toml"), "server = 'x'").unwrap();
+    run.app.use_server(yoke_llm::Kind::Ollama);
+    run.header("llm.toml: server must be");
+    run.shows("1 step is kept, but not sent while tools are off]");
+}
+
+#[test]
 fn going_on_needs_what_the_steps_are_made_of() {
     let (mut run, asked) = workspace("tools = 'on'");
     // Nothing to go on with.

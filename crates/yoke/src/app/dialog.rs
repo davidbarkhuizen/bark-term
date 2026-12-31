@@ -443,9 +443,7 @@ impl Dialog {
 
     /// Whether the next question can have tools, as far as is known.
     fn wants_tools(&self) -> bool {
-        let able = self.details.as_ref().and_then(|details| details.tools);
-        let off = matches!(&self.start, Some(Ok(start)) if start.tools == Tools::Off);
-        able != Some(false) && (self.is_yolo() || !off)
+        self.is_able() && self.wanted() != Tools::Off
     }
 
     /// Whether the model can go on without a new message from the user.
@@ -698,7 +696,7 @@ impl App {
         }) else {
             return;
         };
-        self.ask_server(id, move |send| {
+        self.in_background(id, move |send| {
             let start = folder.ok_or("there is no home folder for llm.toml".to_owned());
             let start = start.and_then(|folder| llm::start(&folder, want));
             send(Update::Ready(number, Box::new(start.clone())));
@@ -711,16 +709,16 @@ impl App {
 
     /// Makes the answers to earlier questions count no more.
     fn new_question<T>(&mut self, id: Id, set: impl FnOnce(&mut Dialog) -> T) -> Option<(T, u64)> {
-        let index = self.index(id)?;
-        let dialog = self.documents[index].dialog.as_mut()?;
+        let dialog = self.dialog(id)?;
         dialog.question += 1;
         Some((set(dialog), dialog.question))
     }
 
-    fn ask_server(&self, id: Id, ask: impl FnOnce(&dyn Fn(Update)) + Send + 'static) {
+    /// Does something slow for a dialog on another thread, which sends updates.
+    fn in_background(&self, id: Id, work: impl FnOnce(&dyn Fn(Update)) + Send + 'static) {
         let sender = self.sender.clone();
         thread::spawn(move || {
-            ask(&|update| {
+            work(&|update| {
                 let _ = sender.send(AppMessage::Dialog(id, update));
             });
         });
@@ -778,7 +776,7 @@ impl App {
         let id = self.document().id;
         let number = self.document().dialog.as_ref().map_or(0, |d| d.question);
         self.wait = Some(Wait::Models);
-        self.ask_server(id, move |send| {
+        self.in_background(id, move |send| {
             send(Update::Models(number, models(&start.server)));
         });
     }
@@ -818,7 +816,7 @@ impl App {
             Some(start.clone())
         });
         if let Some((Some(start), number)) = asked {
-            self.ask_server(id, move |send| {
+            self.in_background(id, move |send| {
                 if let Some(details) = start.details() {
                     send(Update::Details(number, details));
                 }
@@ -1114,7 +1112,7 @@ impl App {
         let Some(number) = self.does(id, "reading the key") else {
             return;
         };
-        self.ask_server(id, move |send| {
+        self.in_background(id, move |send| {
             let start = llm::start(&folder, Some((kind, None)));
             send(Update::Server(number, start.ok().map(|start| start.server)));
         });
@@ -1135,7 +1133,7 @@ impl App {
         let Some(Ok(start)) = dialog.start.clone() else {
             return;
         };
-        self.ask_server(id, move |send| {
+        self.in_background(id, move |send| {
             if let Some(details) = start.details() {
                 send(Update::Details(number, details));
             }
@@ -1316,8 +1314,7 @@ impl App {
                     self.wait = Some(Wait::Dialogs);
                 }
                 self.notice = format!("this dialog is not being kept: {error}");
-                let index = self.index(id);
-                if let Some(dialog) = index.and_then(|i| self.documents[i].dialog.as_mut()) {
+                if let Some(dialog) = self.dialog(id) {
                     dialog.not_kept = true;
                 }
             }
