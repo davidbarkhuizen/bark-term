@@ -2,10 +2,10 @@ mod dialog;
 
 use super::*;
 use crate::prompt::Naming;
-use crate::tools::tests::http::WAIT;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use yoke_syntax::Kind;
+use yoke_test::WAIT;
 use yoke_tui::ratatui::Terminal;
 use yoke_tui::ratatui::backend::TestBackend;
 use yoke_tui::ratatui::style::Color;
@@ -28,11 +28,7 @@ fn copies(state: &Path) -> usize {
 }
 
 fn start(files: &[(&str, &str)], open: &[&str]) -> Run {
-    let folder = tempfile::tempdir().unwrap();
-    for (name, text) in files {
-        fs::write(folder.path().join(name), text).unwrap();
-    }
-    start_in(folder, open)
+    start_in(yoke_test::folder(files), open)
 }
 
 fn start_in(folder: tempfile::TempDir, open: &[&str]) -> Run {
@@ -1201,11 +1197,7 @@ fn a_read_only_buffer_is_searched_but_not_replaced() {
 
 fn workspace(files: &[(&str, &str)]) -> Run {
     let folder = tempfile::tempdir().unwrap();
-    for (name, text) in files {
-        let path = folder.path().join("workspace").join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
+    yoke_test::fill(&folder.path().join("workspace"), files);
     let mut run = start_in(folder, &["workspace"]);
     run.until("tree", |app| {
         app.tree.as_ref().is_some_and(|t| !t.rows.is_empty())

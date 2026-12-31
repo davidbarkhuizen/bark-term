@@ -10,13 +10,13 @@ mod servers;
 mod yolo;
 
 use serde_json::{Value, json};
+use yoke_test::{Query, query_proxy};
 
 use super::*;
 use crate::app::dialog::Update;
 use crate::document::Document;
 use crate::llm::Tools;
 use crate::tools;
-use crate::tools::external::tests::{Put, fake};
 use crate::tools::tests::{edit, whole};
 
 const SAVED: &str = "changed a.txt at line 1, and saved it";
@@ -60,8 +60,8 @@ fn in_workspace((mut run, asked): (Run, Receiver<Asked>)) -> (Run, Receiver<Aske
 }
 
 /// The same, with the box for the external model open, and what it is asked.
-fn with_box(more: &str) -> (Run, Receiver<Asked>, Receiver<Put>) {
-    let (address, put) = fake();
+fn with_box(more: &str) -> (Run, Receiver<Asked>, Receiver<Query>) {
+    let (address, put) = query_proxy();
     let (run, asked) = in_workspace(dialog_set(&format!(
         "{more}\n[toolboxes]\ntime = 'off'\nexternal-llm = 'open'\n\
          [external-llm]\naddress = '{address}'"

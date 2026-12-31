@@ -11,7 +11,7 @@ pub const GO_ON: &str = "Go on.";
 const KEPT: &str = "The tool calls above and their results are yours, and still count: do not repeat them without a reason.";
 
 /// For the message after a question that was interrupted.
-pub fn interrupted(steps: usize, by_user: bool) -> String {
+fn interrupted(steps: usize, by_user: bool) -> String {
     let why = if by_user {
         "as the user stopped you"
     } else {
@@ -24,7 +24,7 @@ pub fn interrupted(steps: usize, by_user: bool) -> String {
 }
 
 /// For the message after a question that reached the limit.
-pub fn limited(steps: usize) -> String {
+fn limited(steps: usize) -> String {
     let steps = count(steps, "step", "steps");
     format!(
         "[yoke: the limit for one question stopped you after {steps}. You can use tools again now. {KEPT} The user now writes:]"
@@ -72,12 +72,22 @@ pub fn without(result: &str) -> &str {
 /// What the next question begins with, if something has to be said about this
 /// one.
 pub fn after(exchange: &Exchange) -> Option<String> {
-    if let Some(steps) = stopped_after(exchange) {
-        return Some(limited(steps));
-    }
     let by_user = matches!(exchange.end, Some(End::Stopped));
-    let steps = exchange.completed();
-    exchange.is_held().then(|| interrupted(steps, by_user))
+    let kept = if exchange.is_held() {
+        exchange.completed()
+    } else {
+        0
+    };
+    after_steps(stopped_after(exchange), kept, by_user)
+}
+
+/// The same for a question that the limit stopped after so many steps, or of
+/// which these steps are kept without a reply.
+pub fn after_steps(stopped: Option<usize>, kept: usize, by_user: bool) -> Option<String> {
+    match stopped {
+        Some(steps) => Some(limited(steps)),
+        None => (kept > 0).then(|| interrupted(kept, by_user)),
+    }
 }
 
 /// A message with a note before it.
@@ -107,6 +117,17 @@ mod tests {
         // A line of a file has its number first.
         let imitated = format!("1: {note}\n");
         assert_eq!(without(&imitated), imitated);
+    }
+
+    #[test]
+    fn the_limit_is_named_before_an_interruption() {
+        let note = |stopped, kept, by_user| after_steps(stopped, kept, by_user).unwrap();
+        assert!(note(Some(2), 0, false).contains("the limit for one question stopped you after 2"));
+        // Stopped while it answered for the last time.
+        assert!(note(Some(2), 3, true).contains("the limit for one question"));
+        assert!(note(None, 1, true).contains("after 1 step, as the user stopped you"));
+        assert!(note(None, 2, false).contains("after 2 steps, by an error"));
+        assert_eq!(after_steps(None, 0, true), None);
     }
 
     #[test]

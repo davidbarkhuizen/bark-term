@@ -385,6 +385,7 @@ The code is a Cargo workspace, with these folders in `crates/`. The package in `
 | `yoke-syntax` | Syntax highlighting and reading Markdown |
 | `yoke-tui` | The terminal: input, drawing, themes and the clipboard |
 | `yoke-llm` | Talking to Ollama and DeepSeek |
+| `yoke-test` | What the tests of several crates have in common. It is not in the program |
 
 These are the checks that CI runs, besides building with the oldest supported Rust and checking the dependencies with `cargo deny`:
 

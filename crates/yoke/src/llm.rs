@@ -443,11 +443,8 @@ pub fn kind_name(kind: Kind) -> &'static str {
 }
 
 pub fn kind(name: &str) -> Option<Kind> {
-    match name {
-        "ollama" => Some(Kind::Ollama),
-        "deepseek" => Some(Kind::DeepSeek),
-        _ => None,
-    }
+    let mut kinds = [Kind::Ollama, Kind::DeepSeek].into_iter();
+    kinds.find(|kind| kind_name(*kind) == name)
 }
 
 /// A number of steps, or a word for no limit.
@@ -859,7 +856,8 @@ pub fn ask_each_line(
                         }
                         picture(change, &mut changed, &mut gone);
                     }
-                    let why = outcome.why.as_ref().map(|why| format!(" ({why})"));
+                    let why = outcome.why.as_deref().map(printable);
+                    let why = why.map(|why| format!(" ({why})"));
                     let size = outcome.result.chars().count();
                     let what = if outcome.failed {
                         printable(outcome.result.trim_end()) + &why.unwrap_or_default()
@@ -979,9 +977,9 @@ pub fn ask_each_line(
             matches!(dialog.last(), Some(Message::Model { calls, .. }) if calls.is_empty());
         // The last one only had its calls refused.
         let limited = steps > 0 && !start.common.limit.may_go_on(steps - 1);
-        if replied {
-            note = limited.then(|| notes::limited(steps - 1));
-        } else {
+        let limited = limited.then(|| steps - 1);
+        let mut done = 0;
+        if !replied {
             if outside {
                 // The model has to know that it asked.
                 for (call, outcome) in calls.iter().zip(&mut outcomes) {
@@ -995,17 +993,19 @@ pub fn ask_each_line(
             // Its steps count, and a half reply does not.
             dialog.truncate(complete);
             let calls_made = |message: &&Message| matches!(message, Message::Model { .. });
-            let done = dialog[begun..].iter().filter(calls_made).count();
-            if limited && done > 0 {
-                note = Some(notes::limited(steps - 1));
-            } else if done > 0 {
-                note = Some(notes::interrupted(done, by_user));
+            done = dialog[begun..].iter().filter(calls_made).count();
+            if limited.is_none() && done > 0 {
                 eprintln!("\n[{} for the next question]", kept(done));
             }
             reply.clear();
             thinking.clear();
             calls.clear();
             outcomes.clear();
+        }
+        // Otherwise nothing of it is sent, and the note is still about the one
+        // before it.
+        if replied || done > 0 {
+            note = notes::after_steps(limited, done, by_user);
         }
         writeln!(out)?;
         eprintln!("[{ended}]");

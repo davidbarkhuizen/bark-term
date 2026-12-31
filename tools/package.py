@@ -68,7 +68,7 @@ def main():
     third = os.path.join(folder, "THIRD-PARTY-LICENCES")
     with open(third, "w", encoding="utf-8") as f:
         f.write(text)
-    name = f"yoke-{version}-x86_64-linux"
+    name = f"yoke-{version}-{TARGET.split('-')[0]}-linux"
     archive = os.path.join(folder, name + ".tar.gz")
     with tarfile.open(archive, "w:gz") as tar:
         for path in ["target/release/yoke", "README.md", "LICENSE", third]:

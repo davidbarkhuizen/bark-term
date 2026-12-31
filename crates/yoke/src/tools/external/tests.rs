@@ -1,61 +1,11 @@
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 
 use super::*;
-use crate::tools::tests::http::{Request, WAIT, closed, respond};
 use crate::tools::tests::{self, outcomes};
 use crate::tools::{Allowed, State, Toolbox};
-
-/// A question that arrived at the proxy.
-pub struct Put {
-    pub uuid: String,
-    pub query: String,
-    stream: TcpStream,
-}
-
-impl Put {
-    pub fn answer(self, answer: &str) {
-        let body = json!({ "uuid": self.uuid, "answer": answer });
-        self.respond("200 OK", &body.to_string());
-    }
-
-    pub fn respond(mut self, status: &str, body: &str) {
-        respond(&mut self.stream, status, body).unwrap();
-    }
-
-    pub fn closed(self) {
-        closed(self.stream);
-    }
-}
-
-/// Something in place of yoke-query-proxy, and its address.
-pub fn fake() -> (String, Receiver<Put>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    let (send, put) = channel();
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let stream = stream.unwrap();
-            let request = Request::read(&stream);
-            assert_eq!(request.line, "POST /query-external-llm HTTP/1.1");
-            let body = request.json();
-            let text = |name: &str| body[name].as_str().unwrap().to_owned();
-            let (uuid, query) = (text("uuid"), text("query"));
-            if send
-                .send(Put {
-                    uuid,
-                    query,
-                    stream,
-                })
-                .is_err()
-            {
-                return;
-            }
-        }
-    });
-    (address, put)
-}
+use yoke_test::{Query, WAIT, query_proxy};
 
 fn call(question: &str) -> Call {
     tests::call(QUERY, &json!({ "question": question }).to_string())
@@ -72,7 +22,7 @@ fn text(outcome: &Outcome) -> Option<&str> {
 }
 
 /// What comes of a question, if the proxy does this with it.
-fn after(proxy: &Proxy, put: &Receiver<Put>, respond: impl FnOnce(Put)) -> Outcome {
+fn after(proxy: &Proxy, put: &Receiver<Query>, respond: impl FnOnce(Query)) -> Outcome {
     let (send, outcome) = channel();
     let report = move |outcome| drop(send.send(outcome));
     let _asking = proxy.ask(&call("why?"), "why?".into(), report);
@@ -127,7 +77,7 @@ fn a_question_is_cleaned_and_waits_for_the_user() {
 
 #[test]
 fn an_answer_is_text_from_a_stranger() {
-    let (address, put) = fake();
+    let (address, put) = query_proxy();
     let proxy = Proxy::at(&address).unwrap();
     let outcome = after(&proxy, &put, |put| {
         assert_eq!((put.query.as_str(), put.uuid.len()), ("why?", 32));
@@ -145,7 +95,7 @@ fn an_answer_is_text_from_a_stranger() {
 
 #[test]
 fn what_goes_wrong_is_explained() {
-    let (address, put) = fake();
+    let (address, put) = query_proxy();
     let proxy = Proxy::at(&address).unwrap();
     let at = proxy.to_string();
     let strange = "the external model gave an answer that yoke does not understand";
@@ -232,8 +182,8 @@ fn a_question_goes_nowhere_else() {
     }
 
     // Not even if the proxy says so.
-    let (other, put_there) = fake();
-    let (address, put) = fake();
+    let (other, put_there) = query_proxy();
+    let (address, put) = query_proxy();
     let outcome = after(&Proxy::at(&address).unwrap(), &put, |put| {
         let place = format!("307 No\r\nLocation: {other}/query-external-llm");
         put.respond(&place, "");
@@ -244,7 +194,7 @@ fn a_question_goes_nowhere_else() {
 
 #[test]
 fn there_is_one_question_at_a_time() {
-    let (address, put) = fake();
+    let (address, put) = query_proxy();
     let proxy = Proxy::at(&address).unwrap();
     let (send, outcomes) = channel();
     let ask = |question: &str| {

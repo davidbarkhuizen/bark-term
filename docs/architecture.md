@@ -13,6 +13,7 @@ A Cargo workspace separates editing logic from the interface:
 | `yoke-syntax` | Highlighting, the parsed Markdown model, and Markdown and HTML for exports |
 | `yoke-tui` | Terminal input, drawing, panels, preview, the messages of a dialog |
 | `yoke-llm` | Asking language models |
+| `yoke-test` | What the tests of several crates have in common: files, requests and a query proxy. It is not in the program |
 | `yoke` | The program: configuration, commands, dialogs, tools and wiring |
 
 Four rules hold the design together:

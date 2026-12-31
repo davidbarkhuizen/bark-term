@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, Signal, kill_process};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{LocalModes, Winsize, tcgetattr, tcsetwinsize};
+use yoke_test::folder;
 
 struct Screen {
     parser: vt100::Parser,
@@ -196,16 +197,6 @@ impl Drop for Editor {
     }
 }
 
-fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
-    let folder = tempfile::tempdir().unwrap();
-    for (name, text) in files {
-        let path = folder.path().join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-    folder
-}
-
 fn copies(folder: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(folder.join("state/yoke"));
     let paths = entries.into_iter().flatten().map(|e| e.unwrap().path());
@@ -277,7 +268,7 @@ fn the_last_location_opens_again_also_from_the_launcher() {
 
 #[test]
 fn the_first_start_creates_settings_and_quitting_keeps_a_change() {
-    let folder = folder(&[]);
+    let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("config/yoke/settings.toml");
     let mut editor = Editor::start(folder.path(), &[]);
     editor.shows("untitled");
@@ -527,7 +518,7 @@ fn alt_and_a_letter_never_silences_the_keyboard() {
 
 #[test]
 fn deleting_in_the_tree_uses_the_trash() {
-    let folder = folder(&[]);
+    let folder = tempfile::tempdir().unwrap();
     fs::create_dir(folder.path().join("workspace")).unwrap();
     fs::write(folder.path().join("workspace/a.txt"), "text").unwrap();
     let mut editor = Editor::start(folder.path(), &["workspace"]);
@@ -543,7 +534,7 @@ fn deleting_in_the_tree_uses_the_trash() {
 
 #[test]
 fn web_links_open_in_the_browser_or_show_their_address() {
-    let folder = folder(&[]);
+    let folder = tempfile::tempdir().unwrap();
     fs::write(
         folder.path().join("a.md"),
         "[link](https://example.org/x?a=b)",

@@ -885,6 +885,25 @@ pub mod tests {
     }
 
     #[test]
+    fn every_end_comes_back() {
+        let place = tempfile::tempdir().unwrap();
+        let keeper = keeper(place.path());
+        let ends = [
+            End::Whole,
+            End::CutOff,
+            End::Stopped,
+            End::Failed("why".into()),
+        ];
+        let all = ends.map(|end| exchange("a", "b", end));
+        for one in &all {
+            keeper.add(1, one);
+        }
+        keeper.0.send(Job::Close(1)).unwrap();
+        let file = files(place.path()).remove(0);
+        assert_eq!(keeper.open(2, &file).unwrap(), all);
+    }
+
+    #[test]
     fn a_question_for_others_is_known_even_if_nothing_came_of_it() {
         let place = tempfile::tempdir().unwrap();
         let keeper = keeper(place.path());

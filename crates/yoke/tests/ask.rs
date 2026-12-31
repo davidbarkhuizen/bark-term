@@ -10,13 +10,7 @@ use std::thread;
 
 use rustix::process::{Pid, Signal, kill_process};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-
-use http::{Request, WAIT, respond};
-
-// Also for the tests inside the program, which use all of it.
-#[allow(dead_code)]
-#[path = "../src/tools/tests/http.rs"]
-mod http;
+use yoke_test::{Request, WAIT, query_proxy, respond};
 
 /// Nothing is there, so going through it would fail.
 const NOWHERE: &str = "http://127.0.0.1:1";
@@ -50,7 +44,7 @@ fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
     let has = |text| dialog.contains(text);
     let wait = has("wait");
     // What the model can do. This is not a question.
-    if !request.line.starts_with("POST /api/chat ") {
+    if !request.line().starts_with("POST /api/chat ") {
         let shown = r#"{"capabilities":["tools"],"serving_context_length":100000}"#;
         let _ = respond(&mut stream, "200 OK", shown);
         return;
@@ -365,24 +359,6 @@ fn the_terminal_waits_for_a_server_that_is_away() {
     assert!(child.wait().unwrap().success());
 }
 
-/// Answers a question for the external model, and passes it on.
-fn query_proxy() -> (String, Receiver<String>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    let (send, sent) = channel();
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let body = Request::read(&stream).json();
-            send.send(body["query"].as_str().unwrap().to_owned())
-                .unwrap();
-            let answer = serde_json::json!({ "uuid": body["uuid"], "answer": "seven" });
-            respond(&mut stream, "200 OK", &answer.to_string()).unwrap();
-        }
-    });
-    (address, sent)
-}
-
 /// Asks the questions in the file `questions`, in a session of its own, so that
 /// the terminal of whoever runs the test is not asked. Also returns both ends of
 /// its terminal, if it has one. The one inside must stay open.
@@ -448,10 +424,15 @@ fn a_question_for_the_external_model_is_agreed_to_in_the_terminal() {
             assert!(questions.try_recv().is_err());
             terminal.write_all(typed.as_bytes()).unwrap();
         }
+        if let Some(put) = put {
+            let question = questions.recv_timeout(WAIT).unwrap();
+            assert_eq!(question.query, put);
+            question.answer("seven");
+        }
         let output = child.wait_with_output().unwrap();
         let errors = String::from_utf8(output.stderr).unwrap();
         assert!(output.status.success(), "{errors}");
-        assert_eq!(questions.try_recv().ok().as_deref(), put);
+        assert!(questions.try_recv().is_err());
         let sent: Vec<String> = sent.try_iter().collect();
         assert_eq!(sent.len(), 2, "{errors}");
         assert!(sent[1].contains(result), "{}", sent[1]);

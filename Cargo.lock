@@ -2847,6 +2847,7 @@ dependencies = [
  "yoke-core",
  "yoke-llm",
  "yoke-syntax",
+ "yoke-test",
  "yoke-tui",
  "yoke-workspace",
 ]
@@ -2858,6 +2859,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "ureq",
+ "yoke-test",
 ]
 
 [[package]]
@@ -2866,6 +2868,14 @@ version = "0.6.0"
 dependencies = [
  "pulldown-cmark",
  "yoke-core",
+]
+
+[[package]]
+name = "yoke-test"
+version = "0.6.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2894,6 +2904,7 @@ dependencies = [
  "tempfile",
  "trash",
  "yoke-core",
+ "yoke-test",
 ]
 
 [[package]]
