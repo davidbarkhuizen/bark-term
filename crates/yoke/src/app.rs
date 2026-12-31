@@ -35,7 +35,7 @@ use yoke_workspace::{
 
 use crate::approval::{self, Approval, Judge};
 use crate::command::{Command, Key, Keymap, Movement, page};
-use crate::config::{self, Files, Settings};
+use crate::config::{self, Files, Settings, expand};
 use crate::dialogs;
 use crate::disk::{self, Done, Id, Job, Keep, Opened, Save, Watched};
 use crate::document::Document;
@@ -49,7 +49,7 @@ pub use edges::{Edges, Side, tree_moves};
 use find::{Edits, Find, Key as FindKey};
 pub use preview::{Page, Preview};
 use settings::ConfigFile;
-pub use tree::Tree;
+pub use tree::{Tree, below};
 pub use workspace::{Results, Row};
 
 /// How long to wait for the desktop's clipboard.
@@ -90,6 +90,8 @@ pub enum Message {
 const WHEEL: isize = 3;
 
 const SAVING: &str = "still saving: try again";
+const NO_WRITER: &str = "the part of yoke that writes files has failed";
+const NO_HOME: &str = "there is no home folder for settings";
 
 /// Where key presses go, unless a prompt is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -418,7 +420,7 @@ impl App {
         let summary = self.find_summary();
         let drag = self.tree.as_ref().and_then(Tree::drag_status);
         let notice = drag.unwrap_or(&self.notice).to_owned();
-        let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
+        let workspace = self.root();
         self.places = draw(
             frame,
             Scene {
@@ -581,6 +583,17 @@ impl App {
 
     fn index(&self, id: Id) -> Option<usize> {
         self.documents.iter().position(|d| d.id == id)
+    }
+
+    /// The tab of a file, if it is open.
+    fn index_of(&self, path: &Path) -> Option<usize> {
+        let mut all = self.documents.iter();
+        all.position(|d| d.path.as_deref() == Some(path))
+    }
+
+    /// The workspace's folder, if one is open.
+    fn root(&self) -> Option<PathBuf> {
+        self.tree.as_ref().map(|tree| tree.root.clone())
     }
 
     fn send(&self, job: Job) {
@@ -803,13 +816,7 @@ impl App {
                 found,
             } => self.checked(id, &path, known, found),
             Done::Completed { typed, names } => {
-                if let Some(
-                    Prompt::Open(path)
-                    | Prompt::SaveAs(_, path)
-                    | Prompt::ExportTo(_, path)
-                    | Prompt::Move(_, path),
-                ) = &mut self.prompt
-                {
+                if let Some(path) = self.prompt.as_mut().and_then(Prompt::path_mut) {
                     if names.is_empty() {
                         self.notice = "nothing to complete".into();
                     }
@@ -914,8 +921,7 @@ impl App {
         match result {
             Opened::Folder => self.open_folder(path),
             Opened::Already => {
-                let same = |d: &Document| d.path.as_ref() == Some(&path);
-                if let Some(index) = self.documents.iter().position(same) {
+                if let Some(index) = self.index_of(&path) {
                     self.show(index);
                     self.focus = Focus::Editor;
                     self.arrive();
@@ -936,11 +942,7 @@ impl App {
                 copies,
                 template,
             } => {
-                if self
-                    .documents
-                    .iter()
-                    .any(|d| d.path.as_ref() == Some(&path))
-                {
+                if self.index_of(&path).is_some() {
                     // A model has changed it meanwhile.
                     self.opened(path, Opened::Already);
                     return;
@@ -1039,12 +1041,8 @@ impl App {
             Some(path) => Item {
                 title: shown(path),
                 note: age(copy.written),
-                action: match self
-                    .documents
-                    .iter()
-                    .find(|d| d.path.as_ref() == Some(path))
-                {
-                    Some(document) => Action::Restore(Some(document.id), copy.clone()),
+                action: match self.index_of(path) {
+                    Some(index) => Action::Restore(Some(self.documents[index].id), copy.clone()),
                     // The copy is offered again once its file is open.
                     None => Action::OpenFile(path.clone()),
                 },
@@ -1077,8 +1075,7 @@ impl App {
             return;
         }
         if found == Fingerprint::Absent {
-            document.file_deleted(Instant::now());
-            self.notice = format!("{} was deleted on disk", document.name());
+            self.file_deleted(index);
             return;
         }
         let contents = document.buffer.contents();
@@ -1088,6 +1085,12 @@ impl App {
             document.conflict = true;
             document.gone = false;
         }
+    }
+
+    fn file_deleted(&mut self, index: usize) {
+        let document = &mut self.documents[index];
+        document.file_deleted(Instant::now());
+        self.notice = format!("{} was deleted on disk", document.name());
     }
 
     fn reload(&mut self, index: usize) {
@@ -1138,8 +1141,7 @@ impl App {
             return;
         }
         if loaded.print == Fingerprint::Absent {
-            document.file_deleted(Instant::now());
-            self.notice = format!("{name} was deleted on disk");
+            self.file_deleted(index);
             return;
         }
         document.buffer.replace_all(&loaded.text);
@@ -1187,7 +1189,7 @@ impl App {
 
     fn start_save(&mut self, index: usize, path: PathBuf, expected: Fingerprint, save_as: bool) {
         let others = save_as.then(|| self.other_paths(Some(self.documents[index].id)));
-        let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
+        let workspace = self.root();
         let document = &mut self.documents[index];
         // Undo can then come back to exactly what was saved.
         document.buffer.end_step();
@@ -1207,9 +1209,29 @@ impl App {
         });
         if self.disk.send(job).is_err() {
             document.saving = None;
-            self.flow = None;
-            self.notice = "NOT saved: the part of yoke that writes files has failed".into();
+            self.cannot_write();
         }
+    }
+
+    /// The file that the user has typed, or says why it cannot be one.
+    fn named(&mut self, path: &PathField) -> Option<PathBuf> {
+        let text = path.field.text();
+        if text.is_empty() || text.ends_with('/') {
+            self.notice = "not saved: the file needs a name".into();
+            self.flow = None;
+            return None;
+        }
+        Some(expand(&text))
+    }
+
+    fn not_saved(&mut self, path: &Path, error: &SaveError) {
+        self.flow = None;
+        self.notice = format!("NOT saved: {}: {error}", shown(path));
+    }
+
+    fn cannot_write(&mut self) {
+        self.flow = None;
+        self.notice = format!("NOT saved: {NO_WRITER}");
     }
 
     fn ask_where(&mut self) {
@@ -1288,10 +1310,7 @@ impl App {
                 };
                 self.ask(question, options);
             }
-            Err(error) => {
-                self.flow = None;
-                self.notice = format!("NOT saved: {}: {error}", shown(&path));
-            }
+            Err(error) => self.not_saved(&path, &error),
         }
     }
 
@@ -1863,11 +1882,7 @@ impl App {
             Command::Open => {
                 let path = self.document().path.clone();
                 let folder = path.as_deref().and_then(Path::parent).map(Path::to_owned);
-                let workspace = || self.tree.as_ref().map(|tree| tree.root.clone());
-                let folder = folder.or_else(workspace);
-                let folder = folder
-                    .or_else(|| env::current_dir().ok())
-                    .unwrap_or_default();
+                let folder = folder.unwrap_or_else(|| self.workspace_folder());
                 let field = PathField::new("Open", &shown_folder(&folder));
                 self.prompt = Some(Prompt::Open(field));
             }
@@ -1988,7 +2003,7 @@ impl App {
     fn open_config(&mut self, file: Option<PathBuf>) {
         match file {
             Some(path) => self.open(path, false),
-            None => self.notice = "there is no home folder for settings".into(),
+            None => self.notice = NO_HOME.into(),
         }
     }
 
@@ -2278,16 +2293,11 @@ impl App {
 
     /// The text of the prompt is different now.
     fn field_changed(&mut self) {
+        if let Some(path) = self.prompt.as_mut().and_then(Prompt::path_mut) {
+            path.names.clear();
+        }
         match &mut self.prompt {
             Some(Prompt::List(list)) => list.typed(),
-            Some(
-                Prompt::Open(path)
-                | Prompt::SaveAs(_, path)
-                | Prompt::ExportTo(_, path)
-                | Prompt::Move(_, path),
-            ) => {
-                path.names.clear();
-            }
             Some(Prompt::Find(bar)) => {
                 if bar.second {
                     let template = bar.replacement.as_ref().map(Field::text);
@@ -2314,28 +2324,18 @@ impl App {
                 }
             }
             Some(Prompt::SaveAs(id, path)) => {
-                let text = path.field.text();
-                match self.index(id) {
-                    Some(index) if !text.is_empty() && !text.ends_with('/') => {
-                        if self.documents[index].saving.is_some() {
-                            self.notice = SAVING.into();
-                            self.flow = None;
-                            return;
-                        }
-                        self.start_save(index, expand(&text), Fingerprint::Absent, true);
-                    }
-                    _ => {
-                        self.notice = "not saved: the file needs a name".into();
+                if let (Some(path), Some(index)) = (self.named(&path), self.index(id)) {
+                    if self.documents[index].saving.is_some() {
+                        self.notice = SAVING.into();
                         self.flow = None;
+                        return;
                     }
+                    self.start_save(index, path, Fingerprint::Absent, true);
                 }
             }
             Some(Prompt::ExportTo(text, path)) => {
-                let path = path.field.text();
-                if path.is_empty() || path.ends_with('/') {
-                    self.notice = "not saved: the file needs a name".into();
-                } else {
-                    self.save_export(expand(&path), Fingerprint::Absent, text);
+                if let Some(path) = self.named(&path) {
+                    self.save_export(path, Fingerprint::Absent, text);
                 }
             }
             Some(Prompt::Line(field)) => match parse_line(&field.text()) {
@@ -2462,14 +2462,6 @@ fn field(prompt: &mut Prompt) -> Option<&mut Field> {
 
 fn home() -> Option<PathBuf> {
     absolute_var("HOME")
-}
-
-/// A typed path, where `~` may stand for the home folder.
-fn expand(text: &str) -> PathBuf {
-    match (text.strip_prefix("~/"), home()) {
-        (Some(rest), Some(home)) => home.join(rest),
-        _ => PathBuf::from(text),
-    }
 }
 
 /// A path as the user would write it.

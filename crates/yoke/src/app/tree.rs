@@ -10,8 +10,9 @@ use yoke_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use yoke_tui::{Field, printable};
 use yoke_workspace::tree::{Entry, Kind, real};
 
-use super::{App, Focus, SAVING, WHEEL, expand, shown, shown_folder};
+use super::{App, Focus, SAVING, WHEEL, shown, shown_folder};
 use crate::command::{Command, Movement};
+use crate::config::expand;
 use crate::disk::{Job, TreeJob};
 use crate::prompt::{Action, Menu, MenuItem, Naming, PathField, Prompt};
 
@@ -79,10 +80,7 @@ impl Tree {
 
     /// A path as it is in the workspace.
     fn relative(&self, path: &Path) -> String {
-        match path.strip_prefix(&self.root) {
-            Ok(rest) => printable(&rest.to_string_lossy()),
-            Err(_) => shown(path),
-        }
+        below(&self.root, path)
     }
 
     pub fn folders(&self) -> HashSet<PathBuf> {
@@ -194,6 +192,20 @@ fn moved(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
     })
 }
 
+/// A path as it is in a folder.
+pub fn below(folder: &Path, path: &Path) -> String {
+    match path.strip_prefix(folder) {
+        Ok(rest) => printable(&rest.to_string_lossy()),
+        Err(_) => shown(path),
+    }
+}
+
+const LOOP: &str = "this link leads back to a folder above it";
+
+fn no_longer_there(path: &Path) -> String {
+    format!("{} is no longer there", shown(path))
+}
+
 impl App {
     pub(super) fn open_folder(&mut self, root: PathBuf) {
         self.notice = format!("opened {}", shown(&root));
@@ -210,7 +222,7 @@ impl App {
             let open = Command::Open.title();
             self.notice = format!("no workspace: open a folder with {open}");
         }
-        Some(self.tree.as_ref()?.root.clone())
+        self.root()
     }
 
     /// What a command in the tree is for. If there is nothing, says so.
@@ -372,7 +384,7 @@ impl App {
                     self.send(Job::List(path));
                 }
             }
-            Kind::Loop => self.notice = "this link leads back to a folder above it".into(),
+            Kind::Loop => self.notice = LOOP.into(),
             Kind::Other => self.notice = "this is not a regular file".into(),
         }
     }
@@ -415,7 +427,7 @@ impl App {
     pub(super) fn act_on_clicked(&mut self, command: Command, path: PathBuf, kind: Kind) {
         let Some(tree) = &self.tree else { return };
         if path != tree.root && !tree.rows.iter().any(|row| row.path == path) {
-            self.notice = format!("{} is no longer there", shown(&path));
+            self.notice = no_longer_there(&path);
             return;
         }
         let target = Some((path, kind));
@@ -525,7 +537,7 @@ impl App {
             }
             Some(Some(row)) => match row.kind {
                 Kind::Folder => Some(Ok(row.path.clone())),
-                Kind::Loop => Some(Err("this link leads back to a folder above it".to_owned())),
+                Kind::Loop => Some(Err(LOOP.to_owned())),
                 Kind::File | Kind::Other => row.path.parent().map(|p| Ok(p.to_owned())),
             },
             Some(None) => Some(Ok(tree.root.clone())),
@@ -630,7 +642,7 @@ impl App {
     fn check_move(&self, from: &Path, folder: &Path) -> Result<(), String> {
         let real_folder = folder.canonicalize().ok().filter(|f| f.is_dir());
         let Some(real_folder) = real_folder else {
-            return Err(format!("{} is no longer there", shown(folder)));
+            return Err(no_longer_there(folder));
         };
         let real_from = real(from);
         if real_from.parent() == Some(&real_folder) {

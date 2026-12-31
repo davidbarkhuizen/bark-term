@@ -738,9 +738,25 @@ impl App {
         None
     }
 
-    pub(super) fn change_server(&mut self) {
-        let Some(dialog) = &self.document().dialog else {
+    /// The dialog in front. If there is none, says so.
+    pub(super) fn need_dialog(&mut self) -> Option<&mut Dialog> {
+        if self.document().dialog.is_none() {
             self.notice = ONLY_IN_DIALOG.into();
+        }
+        self.document().dialog.as_deref_mut()
+    }
+
+    /// The same for one that has messages.
+    pub(super) fn need_messages(&mut self) -> Option<&mut Dialog> {
+        if self.need_dialog()?.is_empty() {
+            self.notice = "there is nothing in this dialog yet".into();
+            return None;
+        }
+        self.need_dialog()
+    }
+
+    pub(super) fn change_server(&mut self) {
+        let Some(dialog) = self.need_dialog() else {
             return;
         };
         let begun = !dialog.exchanges.is_empty();
@@ -985,7 +1001,7 @@ impl App {
 
     pub(super) fn send_message(&mut self) {
         let limit = self.limit;
-        let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
+        let workspace = self.root();
         let document = self.document();
         let id = document.id;
         let Some(dialog) = &mut document.dialog else {
@@ -1015,7 +1031,7 @@ impl App {
             return;
         }
         if dialog.running.is_some() {
-            self.notice = "a reply is still arriving: wait for it, or stop it".into();
+            self.notice = STILL_ARRIVING.into();
             return;
         }
         let start = match &dialog.start {
@@ -1220,11 +1236,10 @@ impl App {
         dialog.is_some_and(|dialog| dialog.attached.pop().is_some())
     }
 
-    /// The last reply in the dialog in front, or says why there is none.
     /// What the model is told before the dialog, or will be told.
     pub(super) fn system_prompt(&mut self) -> Option<String> {
         let start = self.llm_start()?;
-        let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
+        let workspace = self.root();
         let dialog = self.document().dialog.as_ref()?;
         let system = dialog.system(&start, workspace.as_deref());
         if system.is_empty() {
@@ -1234,11 +1249,9 @@ impl App {
         Some(system)
     }
 
+    /// The last reply in the dialog in front, or says why there is none.
     pub(super) fn last_reply(&mut self) -> Option<String> {
-        let Some(dialog) = &self.document().dialog else {
-            self.notice = ONLY_IN_DIALOG.into();
-            return None;
-        };
+        let dialog = self.need_dialog()?;
         let mut replies = dialog.exchanges.iter().rev().map(|e| &e.reply);
         let reply = replies.find(|reply| !reply.is_empty()).cloned();
         if reply.is_none() {
@@ -1266,7 +1279,7 @@ impl App {
 
     /// The folder in the workspace tree, or else the one yoke started in.
     pub(super) fn workspace_folder(&self) -> PathBuf {
-        let root = self.tree.as_ref().map(|tree| tree.root.clone());
+        let root = self.root();
         root.or_else(|| env::current_dir().ok()).unwrap_or_default()
     }
 
@@ -1396,11 +1409,9 @@ impl App {
     }
 
     pub(super) fn add_line(&mut self) {
-        if self.document().dialog.is_some() {
+        if self.need_dialog().is_some() {
             self.document().follow = true;
             self.document().new_line();
-        } else {
-            self.notice = ONLY_IN_DIALOG.into();
         }
     }
 
@@ -1429,7 +1440,8 @@ impl App {
     }
 }
 
-pub(super) const ONLY_IN_DIALOG: &str = "only in an LLM dialog";
+const ONLY_IN_DIALOG: &str = "only in an LLM dialog";
+const STILL_ARRIVING: &str = "a reply is still arriving: wait for it, or stop it";
 
 impl Document {
     /// Replaces the message. Undo does not bring back what was sent.

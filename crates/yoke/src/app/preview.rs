@@ -170,7 +170,7 @@ impl App {
             return;
         }
         if document.buffer.rope().len_bytes() > LARGEST {
-            self.notice = "no preview: the text is over 10 MB".into();
+            self.notice = format!("no preview: the text is over {} MB", LARGEST >> 20);
             return;
         }
         if document.preview.is_none() {
@@ -206,7 +206,7 @@ impl App {
         if rope.len_bytes() > LARGEST {
             document.preview = None;
             self.focus = Focus::Editor;
-            self.notice = "preview closed: the text is over 10 MB".into();
+            self.notice = format!("preview closed: the text is over {} MB", LARGEST >> 20);
             return;
         }
         preview.asked = Some(wanted);
@@ -296,7 +296,7 @@ impl App {
             return;
         }
         let (folder, why) = if self.document().dialog.is_some() {
-            let root = self.tree.as_ref().map(|tree| tree.root.clone());
+            let root = self.root();
             (root, "open a workspace to follow links to its files")
         } else {
             let path = self.document().path.as_ref();

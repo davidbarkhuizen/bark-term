@@ -13,7 +13,7 @@ use yoke_tui::ratatui::style::Modifier;
 use yoke_workspace::LineMatch;
 use yoke_workspace::tree::Kind;
 
-use crate::app::{Dialog, Edges, Focus, Page, Results, Row, Side, Tree, tree_moves};
+use crate::app::{Dialog, Edges, Focus, Page, Results, Row, Side, Tree, below, tree_moves};
 use crate::document::Document;
 use crate::prompt::{FindBar, Menu, Prompt};
 
@@ -363,16 +363,7 @@ fn draw_find(
         message += "  ";
         message += notice;
     }
-    let width = (message.width() as u16 + 2).min(first.width / 2);
-    let left = Rect {
-        width: first.width - width,
-        ..first
-    };
-    let right = Rect {
-        x: left.right(),
-        width,
-        ..first
-    };
+    let (left, right) = split_for(&message, first);
     let mut cursor = bar.pattern.draw(screen, left, theme);
     fill(screen, right, &format!(" {message}"), theme.bar);
     if let Some(field) = &mut bar.replacement {
@@ -470,9 +461,7 @@ fn draw_results(
         match results.row(row) {
             Some(Row::File(index)) => {
                 let file = &results.files[index];
-                let path = &file.found.path;
-                let path = path.strip_prefix(&results.folder).unwrap_or(path);
-                let path = printable(&path.to_string_lossy());
+                let path = below(&results.folder, &file.found.path);
                 let count = file.found.matches.len();
                 let tick = tick(file.excluded.len() < count);
                 let style = style.add_modifier(Modifier::BOLD);
@@ -652,6 +641,34 @@ fn draw_tabs(
     places
 }
 
+/// Leaves room for a message at the right end of a row, but not more than half.
+fn split_for(message: &str, row: Rect) -> (Rect, Rect) {
+    let width = (message.width() as u16 + 2).min(row.width / 2);
+    let left = Rect {
+        width: row.width - width,
+        ..row
+    };
+    let right = Rect {
+        x: left.right(),
+        width,
+        ..row
+    };
+    (left, right)
+}
+
+/// If not all rows fit, the last one says how many are missing.
+fn draw_rows(screen: &mut Screen, area: Rect, rows: &[String], what: &str, style: Style) {
+    let more = rows.len().saturating_sub(area.height.into());
+    for (row, y) in rows.iter().zip(area.top()..area.bottom()) {
+        let row = if more > 0 && y + 1 == area.bottom() {
+            format!(" and {} more{what}", more + 1)
+        } else {
+            format!(" {}", printable(row))
+        };
+        fill(screen, line_at(area, y), &row, style);
+    }
+}
+
 /// Cuts a text into rows, anywhere.
 fn cut(text: &str, width: usize) -> Vec<String> {
     let mut rows = vec![String::new()];
@@ -704,16 +721,7 @@ fn draw_prompt(
                 let rows = cut(question, usize::from(text.width).saturating_sub(1));
                 // All of it has to be seen, if there is room.
                 let area = above(rows.len(), u16::MAX);
-                let more = rows.len().saturating_sub(area.height.into());
-                for (row, y) in rows.iter().zip(area.top()..area.bottom()) {
-                    let row = if more > 0 && y + 1 == area.bottom() {
-                        format!(" and {} more rows", more + 1)
-                    } else {
-                        format!(" {row}")
-                    };
-                    let line = line_at(area, y);
-                    fill(screen, line, &row, theme.bar);
-                }
+                draw_rows(screen, area, &rows, " rows", theme.bar);
                 fill(screen, bottom, &format!(" {options}"), theme.bar);
             } else {
                 fill(screen, bottom, &together, theme.bar);
@@ -728,15 +736,7 @@ fn draw_prompt(
         | Prompt::ExportTo(_, path)
         | Prompt::Move(_, path) => {
             let area = above(path.names.len(), LIST);
-            blank(screen, area, theme.bar);
-            let more = path.names.len().saturating_sub(area.height.into());
-            for (name, y) in path.names.iter().zip(area.top()..area.bottom()) {
-                let mut row = format!(" {}", printable(name));
-                if more > 0 && y + 1 == area.bottom() {
-                    row = format!(" and {} more", more + 1);
-                }
-                fill(screen, line_at(area, y), &row, theme.bar);
-            }
+            draw_rows(screen, area, &path.names, "", theme.bar);
             &mut path.field
         }
         Prompt::List(list) => {
@@ -770,13 +770,8 @@ fn draw_prompt(
     let cursor = field.draw(screen, bottom, theme);
     if !notice.is_empty() {
         // Messages go at the end, where they cover the least.
-        let width = (notice.width() as u16 + 2).min(bottom.width / 2);
-        let area = Rect {
-            x: bottom.right() - width,
-            width,
-            ..bottom
-        };
-        fill(screen, area, &format!(" {notice}"), theme.bar);
+        let (_, right) = split_for(notice, bottom);
+        fill(screen, right, &format!(" {notice}"), theme.bar);
     }
     cursor
 }

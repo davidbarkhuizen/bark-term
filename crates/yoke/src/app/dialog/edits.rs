@@ -16,7 +16,6 @@ use super::{App, Dialog, Update};
 use crate::app::Focus;
 use crate::approval::{About, Approval, By};
 use crate::disk::{Id, Job, Made, NotSaved, Save, SaveAll, SavedFile, load};
-use crate::document::Document;
 use crate::prompt::Action;
 use crate::tools::{self, Change, Kind, Known, Outcome, Seen, Workspace, is_creating};
 use crate::words::count;
@@ -76,9 +75,8 @@ impl App {
         let mut question = parts.join(", and ") + "?";
         question[..1].make_ascii_uppercase();
         for (path, all) in &files {
-            let open = self.documents.iter();
-            let mut open = open.filter(|d| d.path.as_ref() == Some(path) && d.modified());
-            if open.next().is_some() {
+            let open = self.index_of(path);
+            if open.is_some_and(|index| self.documents[index].modified()) {
                 let then = if replaces(all) {
                     "which is replaced too"
                 } else {
@@ -144,8 +142,8 @@ impl App {
     pub(super) fn make_changes(&mut self, id: Id, mut files: Files) {
         let changes = self.changes(id);
         let same = |(path, changes): &(PathBuf, Vec<Change>)| {
-            let open = |d: &&Document| d.path.as_ref() == Some(path);
-            match (changes[0].seen, self.documents.iter().find(open)) {
+            let open = self.index_of(path).map(|index| &self.documents[index]);
+            match (changes[0].seen, open) {
                 (Seen::Open { id, version }, Some(d)) => {
                     d.id == id && d.buffer.version() == version && !d.lossy
                 }
@@ -166,7 +164,7 @@ impl App {
             return;
         }
         let agreed = self.edits(id).any(|(_, o)| o.by == Some(By::User));
-        let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
+        let workspace = self.root();
         let (mut made, mut saves, mut new) = (Vec::new(), Vec::new(), Vec::new());
         // Files whose changes stay in the editor.
         let mut unsaved = Vec::new();
@@ -189,10 +187,10 @@ impl App {
             if let Some(Ok((loaded, format))) = files.remove(&path) {
                 self.open_behind(path.clone(), loaded, format, changes[0].place.start);
             }
-            let open = |d: &&mut Document| d.path.as_ref() == Some(&path);
-            let Some(document) = self.documents.iter_mut().find(open) else {
+            let Some(index) = self.index_of(&path) else {
                 continue;
             };
+            let document = &mut self.documents[index];
             document.buffer.end_step();
             // Unsaved text of the user is theirs to save, unless they have
             // agreed that it is replaced.
@@ -260,7 +258,7 @@ impl App {
                     outcome.refuse(call, "it could not be written");
                 }
             }
-            self.notice = "NOT saved: the part of yoke that writes files has failed".into();
+            self.cannot_write();
             self.send_step(id);
         }
     }
@@ -357,8 +355,7 @@ impl App {
 
     /// Opens a file that was just created. Returns its tab.
     fn open_new(&mut self, file: SavedFile) -> usize {
-        let open = |d: &Document| d.path.as_ref() == Some(&file.path);
-        if let Some(index) = self.documents.iter().position(open) {
+        if let Some(index) = self.index_of(&file.path) {
             // The user was faster.
             self.check(index);
             return index;
@@ -458,7 +455,7 @@ impl App {
         &self,
         id: Id,
     ) -> impl FnOnce() -> Option<Workspace> + Send + 'static {
-        let root = self.tree.as_ref().map(|tree| tree.root.clone());
+        let root = self.root();
         let (open, private) = (self.open_texts(), self.private.clone());
         let copies = self.copies.iter();
         let unsaved = copies

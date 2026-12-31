@@ -12,7 +12,7 @@ use yoke_workspace::{
 };
 
 use super::find::Edits;
-use super::{App, Focus, Message};
+use super::{App, Focus, Message, below};
 use crate::command::Command;
 use crate::disk::Job;
 use crate::prompt::{Action, Prompt};
@@ -404,8 +404,8 @@ impl App {
                 continue;
             }
             // It may have been opened since the search.
-            let same = |d: &&crate::document::Document| d.path.as_ref() == Some(&file.found.path);
-            let now = self.documents.iter().find(same);
+            let now = self.index_of(&file.found.path);
+            let now = now.map(|index| &self.documents[index]);
             let place = match (file.found.open, now) {
                 (None, Some(d)) if d.modified() || !d.print.same_text(&file.found.print) => {
                     skipped.push((file.found.path.clone(), CHANGED.to_owned()));
@@ -466,6 +466,7 @@ impl App {
 
     /// Adds up the reports, and shows the whole when it is complete.
     pub(super) fn replaced(&mut self, report: Option<Report>) {
+        let open = self.other_paths(None);
         let Some(results) = &mut self.results else {
             return;
         };
@@ -483,11 +484,7 @@ impl App {
             skipped,
             failed,
         } = std::mem::take(&mut results.report);
-        let name = |path: &PathBuf| {
-            let path = path.strip_prefix(&results.folder).unwrap_or(path);
-            yoke_tui::printable(&path.to_string_lossy())
-        };
-        let is_open = |path: &PathBuf| self.documents.iter().any(|d| d.path.as_ref() == Some(path));
+        let name = |path: &PathBuf| below(&results.folder, path);
         let total = changed.iter().map(|(_, count)| count).sum();
         let mut lines = vec![format!(
             "{} replaced in {}, {} skipped, {} failed",
@@ -505,7 +502,11 @@ impl App {
             );
         }
         lines.extend(changed.iter().map(|(path, number)| {
-            let unsaved = if is_open(path) { ", not saved yet" } else { "" };
+            let unsaved = if open.contains(path) {
+                ", not saved yet"
+            } else {
+                ""
+            };
             format!("changed: {}: {number}{unsaved}", name(path))
         }));
         results.outcome = Some(lines);

@@ -547,14 +547,20 @@ fn without_path(error: &SaveError) -> String {
     }
 }
 
+/// Where a path that the user has chosen leads. No other tab may have it.
+fn find_target(path: &mut PathBuf, others: &[PathBuf]) -> io::Result<()> {
+    *path = yoke_workspace::resolve(path)?;
+    if others.contains(path) {
+        return Err(io::Error::other("already open in another tab"));
+    }
+    Ok(())
+}
+
 fn run_save(mut save: Save, store: Option<&Store>) -> Done {
     let save_as = save.others.is_some();
     let result = (|| {
         if let Some(others) = &save.others {
-            save.path = yoke_workspace::resolve(&save.path)?;
-            if others.contains(&save.path) {
-                return Err(io::Error::other("already open in another tab").into());
-            }
+            find_target(&mut save.path, others)?;
             if let Some((path, print)) = &save.own
                 && *path == save.path
             {
@@ -574,10 +580,7 @@ fn run_save(mut save: Save, store: Option<&Store>) -> Done {
 
 fn run_export(mut export: Export, store: Option<&Store>) -> Done {
     let result = (|| {
-        export.path = yoke_workspace::resolve(&export.path)?;
-        if export.open.contains(&export.path) {
-            return Err(io::Error::other("already open in another tab").into());
-        }
+        find_target(&mut export.path, &export.open)?;
         let folder = export.workspace.as_deref();
         let (path, text) = (&export.path, &export.text);
         save_with_folders(folder, path, text, false, &export.expected, store)?;

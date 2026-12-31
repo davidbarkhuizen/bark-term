@@ -85,6 +85,22 @@ pub enum Prompt {
 }
 
 impl Prompt {
+    /// The path that it asks for, if it is about one.
+    pub fn path_mut(&mut self) -> Option<&mut PathField> {
+        match self {
+            Self::Open(path)
+            | Self::SaveAs(_, path)
+            | Self::ExportTo(_, path)
+            | Self::Move(_, path) => Some(path),
+            Self::Line(_)
+            | Self::Find(_)
+            | Self::Name(..)
+            | Self::List(_)
+            | Self::Menu(_)
+            | Self::Choice { .. } => None,
+        }
+    }
+
     /// Whether it asks to send something for a model, or to change files.
     /// Closing that changes nothing.
     pub fn is_about_tools(&self) -> bool {

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use yoke_llm::{Call, Details, Server, Stop, ask};
 use yoke_tui::printable;
 
-use super::{App, AppMessage, Dialog, ONLY_IN_DIALOG, Update};
+use super::{App, AppMessage, Dialog, Update};
 use crate::approval::{
     self, About, Approval, By, Classifier, Decision, Policy, Proposed, Ruling, Verdict,
 };
@@ -1060,10 +1060,8 @@ impl App {
     // ---- stopping ----
 
     pub(in crate::app) fn stop_reply(&mut self) {
-        let document = self.document();
-        let id = document.id;
-        let Some(dialog) = &mut document.dialog else {
-            self.notice = ONLY_IN_DIALOG.into();
+        let id = self.document().id;
+        let Some(dialog) = self.need_dialog() else {
             return;
         };
         match &mut dialog.running {
@@ -1234,7 +1232,7 @@ impl App {
     }
 
     pub(in crate::app) fn use_tools(&mut self, tools: Tools) {
-        let workspace = self.tree.as_ref().map(|tree| tree.root.clone());
+        let workspace = self.root();
         let id = self.document().id;
         let Some(dialog) = self.dialog(id) else {
             return;
@@ -1260,7 +1258,7 @@ impl App {
 
     /// Without Git, nothing says which files are private.
     pub(super) fn warn_without_git(&self, id: Id) {
-        let Some(root) = self.tree.as_ref().map(|tree| tree.root.clone()) else {
+        let Some(root) = self.root() else {
             return;
         };
         self.in_background(id, move |send| {

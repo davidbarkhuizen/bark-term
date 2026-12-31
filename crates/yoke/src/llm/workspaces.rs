@@ -1,11 +1,11 @@
 //! Settings that can be different for single workspaces: the toolboxes, and the
 //! user's own instructions.
 
-use std::env;
 use std::path::{Path, PathBuf};
 
 use toml::{Table, Value};
 
+use crate::config;
 use crate::tools::servers::is_name;
 use crate::tools::{Boxes, State, Toolbox};
 
@@ -76,13 +76,7 @@ fn real(path: PathBuf) -> PathBuf {
 
 /// `~/` is the user's own folder.
 fn absolute(folder: &str) -> Result<PathBuf, String> {
-    let path = match folder.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            let home = env::var_os("HOME").ok_or("HOME is not set")?;
-            PathBuf::from(home).join(rest.trim_start_matches('/'))
-        }
-        _ => PathBuf::from(folder),
-    };
+    let path = config::expand(folder);
     if path.is_absolute() {
         Ok(path)
     } else {
