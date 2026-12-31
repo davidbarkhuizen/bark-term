@@ -60,7 +60,8 @@ impl Toolbox {
     fn purpose(self) -> &'static str {
         match self {
             Self::Workspace => {
-                "List, read, search, change, create and replace files in the user's workspace"
+                "List, read, search, change, create, replace, move and delete files in the user's \
+                 workspace"
             }
             Self::Time => "The current date and time, and sums with dates",
             Self::ExternalLlm => {

@@ -180,6 +180,7 @@ fn a_classifier_gets_all_of_an_action_and_only_what_the_user_would_be_asked() {
             changes: vec![Proposed {
                 name: "a.txt".into(),
                 kind: Kind::Edit,
+                to: None,
                 lines: vec!["- text".into(), "+ words".into()],
                 text: "words\n".into(),
             }],

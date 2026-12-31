@@ -185,6 +185,16 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | TOOL-84 | `the_model_is_told_once_that_the_limit_is_near`, `the_warning_can_be_off_and_is_not_given_without_a_limit`, `the_terminal_uses_the_limit_too` | |
 | TOOL-85 | `a_note_is_not_in_the_text_of_a_stranger_if_there_is_another`, `a_note_goes_below_a_result_and_can_be_taken_off` | |
 | TOOL-86 | `after_the_limit_the_model_is_told_that_it_can_go_on` | |
+| TOOL-87, TOOL-88 | `the_model_is_told_the_real_limits` | |
+| TOOL-89 | `a_file_is_deleted_without_reading_it_if_it_could_be_replaced`, `edits_are_only_offered_if_they_are_allowed` | 21 |
+| TOOL-90 | `a_file_is_deleted_without_reading_it_if_it_could_be_replaced`, `nothing_goes_away_that_has_changed_since_the_question` | |
+| TOOL-91 | `a_file_is_deleted_without_reading_it_if_it_could_be_replaced`, `a_file_is_only_moved_to_where_nothing_is`, `nothing_is_deleted_beside_text_that_is_not_saved` | |
+| TOOL-92 | `a_file_is_only_moved_to_where_nothing_is`, `a_file_that_goes_away_has_no_other_change_in_the_step`, `what_a_model_moves_is_only_pictured` | |
+| TOOL-93 | `files_are_merged_in_one_step`, `a_step_can_have_nothing_but_a_move`, `in_yolo_mode_files_go_without_a_question` | 21 |
+| TOOL-94 | `what_went_away_comes_back_if_a_later_file_fails`, `without_the_thread_for_files_nothing_is_said_to_be_moved` | |
+| TOOL-95 | `files_are_merged_in_one_step`, `text_typed_while_a_file_goes_away_is_kept`, `tabs_are_right_if_the_dialog_was_closed_meanwhile` | |
+| TOOL-96 | `a_file_is_added_to_the_end_of_another`, `a_file_is_added_to_another_and_goes_to_the_trash` | |
+| TOOL-97 | `files_are_merged_by_adding_and_deleting_them`, `a_file_is_added_to_another_and_goes_to_the_trash` | |
 | SRV-1 | `a_box_of_a_server_is_like_one_of_yokes` | |
 | SRV-2 | `what_is_not_clear_is_not_offered`, `what_a_dialog_keeps_is_checked_again` | |
 | SRV-3 | `a_box_can_be_of_a_server`, `mistakes_are_explained`, `yolo_mode_does_not_turn_on_a_server` | |
@@ -330,6 +340,7 @@ The tab, for both servers:
 18. With tools and edits on `ask`, choose each answer of the stand-in in **Change LLM Approval**, and ask for a change each time. The header names the answer. `ask` asks, `allow` changes the file without a question, and with `refuse` nothing changes and the row says why.
 19. Export a dialog with tools in all four ways. Look at the Markdown with `F8` and on GitHub, with a made-up dialog. Look at the HTML in Firefox and Chromium: narrow and wide, light and dark, folded and open, and with the network panel open, which stays empty except for the file.
 20. With web-tool-service and SearXNG running, and `web` and `pdf` on `offer`, ask for something that needs a search, and for something in a scanned PDF. Each search and address is shown before it is sent. Stop the service, and begin another dialog: the header says that there is no server, and the dialog works.
+21. With tools on `on` and edits allowed, ask for a text file to be added to another and then deleted. Nothing happens before `c`. Then the text is in the other file, and the old file is in the trash of the desktop.
 
 ### Results on 29 December 2026
 

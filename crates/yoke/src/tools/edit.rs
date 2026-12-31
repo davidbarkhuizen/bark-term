@@ -2,7 +2,8 @@
 //! made elsewhere if the user agrees.
 
 use std::ops::Range;
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 
 use yoke_core::{Format, Rope, with_line_ends};
 use yoke_workspace::Fingerprint;
@@ -26,6 +27,8 @@ pub enum Seen {
         version: u64,
     },
     Disk(Fingerprint),
+    /// Only which file it is, by its disk and number, for one that is moved.
+    Item(u64, u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,9 +38,13 @@ pub enum Kind {
     Create,
     /// The whole text of a file.
     Replace,
+    /// To the trash.
+    Delete,
+    /// To `Change::to`.
+    Move,
 }
 
-/// A replacement in a file, or a new one.
+/// A replacement in a file, a new one, or one that goes elsewhere.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     pub kind: Kind,
@@ -45,6 +52,8 @@ pub struct Change {
     pub folder: Option<String>,
     /// The real one.
     pub path: PathBuf,
+    /// Where a file is moved, and what that is for the user.
+    pub to: Option<(PathBuf, String)>,
     /// The text before the first change of its step.
     pub seen: Seen,
     /// Where it is for the user.
@@ -57,8 +66,15 @@ pub struct Change {
     /// What is replaced, in characters, after the earlier changes of its step.
     pub place: Range<usize>,
     pub new: String,
-    /// The whole file afterwards.
+    /// The whole file afterwards. Empty for one that goes elsewhere.
     pub text: Rope,
+}
+
+impl Change {
+    /// Where a file is moved, for the user.
+    pub fn destination(&self) -> &str {
+        self.to.as_ref().map_or("", |(_, name)| name)
+    }
 }
 
 /// A text with LF alone at the end of each line.
@@ -70,9 +86,7 @@ struct Flat {
 
 impl Flat {
     fn new(rope: &Rope, name: &str) -> Result<Self, String> {
-        if rope.len_bytes() > LARGEST {
-            return Err(format!("{name} is too large to be changed"));
-        }
+        is_small(rope, name)?;
         let whole = rope.to_string();
         let mut parts = whole.split("\r\n");
         let mut text = parts.next().unwrap_or_default().to_owned();
@@ -105,6 +119,14 @@ impl Flat {
         }
         places
     }
+}
+
+/// The error is for the model.
+pub fn is_small(rope: &Rope, name: &str) -> Result<(), String> {
+    if rope.len_bytes() > LARGEST {
+        return Err(format!("{name} is too large to be changed"));
+    }
+    Ok(())
 }
 
 /// Works out the replacement of `old`, which must be there exactly once.
@@ -159,6 +181,7 @@ pub fn replace(
         kind: Kind::Edit,
         folder: None,
         path,
+        to: None,
         seen,
         place: range,
         new,
@@ -171,14 +194,12 @@ pub fn replace(
 
 /// A new file. The text has LF alone at the end of each line.
 pub fn create((path, name): (PathBuf, &str), text: &str, folder: Option<String>) -> Change {
-    let mut shown: Vec<_> = text.lines().map(|l| marked('+', l)).collect();
-    if shown.is_empty() {
-        shown.push("(empty)".into());
-    }
+    let shown = all_of(text, '+');
     Change {
         kind: Kind::Create,
         folder,
         path,
+        to: None,
         seen: Seen::New,
         name: name.to_owned(),
         line: 1,
@@ -187,6 +208,101 @@ pub fn create((path, name): (PathBuf, &str), text: &str, folder: Option<String>)
         new: text.to_owned(),
         text: Rope::from_str(text),
     }
+}
+
+/// Adds all of a text to the end of a file, on a line of its own. It gets the
+/// line ends of the file, if that has any text.
+pub fn append(
+    (rope, seen): (&Rope, Seen),
+    (path, name): (PathBuf, &str),
+    (added, from): (&Rope, &str),
+) -> Result<Change, String> {
+    let old = Flat::new(rope, name)?.text;
+    let added_text = Flat::new(added, from)?.text;
+    let format = Format::of(if old.is_empty() { added } else { rope });
+    let lines: Vec<_> = old.lines().collect();
+    let around = &lines[lines.len().saturating_sub(AROUND)..];
+    let mut shown: Vec<_> = around.iter().map(|line| marked(' ', line)).collect();
+    shown.extend(all_of(&added_text, '+'));
+    let ends = old.is_empty() || old.ends_with('\n');
+    let new = if ends { "" } else { "\n" }.to_owned() + &added_text;
+    let new = with_line_ends(&new, format.crlf);
+    let end = rope.len_chars();
+    let mut text = rope.clone();
+    text.insert(end, &new);
+    is_small(&text, &format!("{name} with {from}"))?;
+    Ok(Change {
+        kind: Kind::Edit,
+        folder: None,
+        path,
+        to: None,
+        seen,
+        name: name.to_owned(),
+        line: lines.len() + 1,
+        shown,
+        place: end..end,
+        new,
+        text,
+    })
+}
+
+/// All lines of a text, with their marks.
+fn all_of(text: &str, mark: char) -> Vec<String> {
+    let mut shown: Vec<_> = text.lines().map(|l| marked(mark, l)).collect();
+    if shown.is_empty() {
+        shown.push("(empty)".into());
+    }
+    shown
+}
+
+/// A file that goes to the trash.
+pub fn delete(
+    (rope, seen): (&Rope, Seen),
+    (path, name): (PathBuf, &str),
+) -> Result<Change, String> {
+    let shown = all_of(&Flat::new(rope, name)?.text, '-');
+    Ok(Change {
+        kind: Kind::Delete,
+        folder: None,
+        path,
+        to: None,
+        seen,
+        name: name.to_owned(),
+        line: 1,
+        shown,
+        place: 0..0,
+        new: String::new(),
+        text: Rope::new(),
+    })
+}
+
+/// A file that gets another place or name.
+pub fn relocate(
+    (path, name): (PathBuf, &str),
+    to: (PathBuf, String),
+    folder: Option<String>,
+    (disk, number): (u64, u64),
+) -> Change {
+    Change {
+        kind: Kind::Move,
+        folder,
+        path,
+        to: Some(to),
+        seen: Seen::Item(disk, number),
+        name: name.to_owned(),
+        line: 1,
+        shown: Vec::new(),
+        place: 0..0,
+        new: String::new(),
+        text: Rope::new(),
+    }
+}
+
+/// Which file is at a place, by its disk and number. None if it is anything
+/// else than a file, also a link to one.
+pub fn item(path: &Path) -> Option<(u64, u64)> {
+    let meta = path.symlink_metadata().ok()?;
+    meta.is_file().then(|| (meta.dev(), meta.ino()))
 }
 
 /// A new text for a file. It gets the line ends of the old one.
@@ -209,6 +325,7 @@ pub fn replace_all(
         kind: Kind::Replace,
         folder: None,
         path,
+        to: None,
         seen,
         name: name.to_owned(),
         line,

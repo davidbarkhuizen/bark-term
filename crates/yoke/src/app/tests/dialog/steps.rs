@@ -4,6 +4,7 @@ mod classifier;
 mod edits;
 mod external;
 mod files;
+mod moving;
 mod recovery;
 mod servers;
 mod yolo;

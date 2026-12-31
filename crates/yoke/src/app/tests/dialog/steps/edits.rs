@@ -19,7 +19,7 @@ fn a_change_is_made_in_a_tab_if_the_user_agrees() {
     fs::write(run.path("b.txt"), "one\r\ntwo\r\nthree\r\nfour\r\n").unwrap();
     run.send("fix");
     let first = run.next(&asked);
-    assert_eq!(first.json()["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(first.json()["tools"].as_array().unwrap().len(), 9);
     first.call(&[
         ("edit_file", &edit("b.txt", "two", "2\nmore")),
         ("edit_file", &edit("a.txt", "text", "words")),
@@ -241,7 +241,7 @@ fn a_change_that_was_not_made_never_looks_made() {
     let second = run.next(&asked);
     assert_eq!(second.results(), ["error: the user refused"]);
     // The same tools are listed, but this one does nothing.
-    assert_eq!(second.json()["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(second.json()["tools"].as_array().unwrap().len(), 9);
     second.call(&call);
     let third = run.next(&asked);
     assert!(third.results()[1].contains("no tool named edit_file"));

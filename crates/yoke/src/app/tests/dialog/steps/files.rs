@@ -7,7 +7,7 @@ use super::*;
 const NOT_MADE: &str = "error: not made, as another change in this step failed";
 
 impl Run {
-    fn is_in_front(&self, name: &str) -> bool {
+    pub(super) fn is_in_front(&self, name: &str) -> bool {
         self.app.documents[self.app.current].path.as_ref() == Some(&self.path(name))
     }
 }
@@ -214,7 +214,10 @@ fn a_file_is_replaced_after_it_was_read() {
     let calls = [("replace_file", &*replace)];
     run.next(&asked).call(&calls);
     let second = run.next(&asked);
-    assert_eq!(second.results(), ["error: read all of a.txt first"]);
+    assert_eq!(
+        second.results(),
+        ["error: read all of a.txt first, as it is now. Several calls count together"]
+    );
     second.call(&[READ]);
     run.next(&asked).call(&calls);
     run.asks("Replace a.txt?");

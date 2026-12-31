@@ -15,11 +15,12 @@ use yoke_core::{Format, Query, Rope};
 use yoke_workspace::tree::{self, Entry};
 use yoke_workspace::{
     Copy, Details, Fingerprint, LoadError, Loaded, Replace, Report, SaveError, Store,
-    remove_folders, replace_files, save_with_folders,
+    create_folders, remove_folders, replace_files, save_with_folders,
 };
 
 use crate::config::{self, Settings};
 use crate::themes::{self, Found};
+use crate::tools::item;
 
 /// Identifies an open document, whatever its tab or path.
 pub type Id = u64;
@@ -154,6 +155,36 @@ pub struct SaveAll {
     pub saves: Vec<Save>,
     /// New files, which have no document yet.
     pub new: Vec<Save>,
+    /// After everything is written.
+    pub moves: Vec<Relocation>,
+    /// Last of all, as this is the hardest to take back.
+    pub deletions: Vec<Deletion>,
+    pub trash: Trash,
+}
+
+/// Moves a file to the trash. The tests have others.
+pub type Trash = Arc<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
+
+/// A file that gets another place.
+#[derive(Clone)]
+pub struct Relocation {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    /// Which file it is.
+    pub item: (u64, u64),
+}
+
+/// A file that goes to the trash if it still has this text.
+pub struct Deletion {
+    pub path: PathBuf,
+    pub expected: Fingerprint,
+}
+
+/// What was done together.
+pub struct AllSaved {
+    pub files: Vec<SavedFile>,
+    pub moved: Vec<Relocation>,
+    pub deleted: Vec<PathBuf>,
 }
 
 /// Why nothing was saved.
@@ -183,7 +214,7 @@ pub enum Done {
         dialog: Id,
         number: u64,
         made: Vec<Made>,
-        result: Result<Vec<SavedFile>, NotSaved>,
+        result: Result<AllSaved, NotSaved>,
     },
     Opened {
         request: u64,
@@ -463,8 +494,65 @@ fn write(save: &Save, store: Option<&Store>) -> Result<(Fingerprint, Vec<PathBuf
     saved.map(|(saved, folders)| (saved.print, folders))
 }
 
+fn elsewhere() -> io::Error {
+    io::Error::other("it is not the same file any more")
+}
+
+/// Returns the folders that were created for it. Never replaces anything.
+fn relocate(
+    Relocation {
+        from,
+        to,
+        item: which,
+    }: &Relocation,
+) -> io::Result<Vec<PathBuf>> {
+    // Also if a folder on the way is a link by now.
+    if tree::real(from) != *from || item(from) != Some(*which) {
+        return Err(elsewhere());
+    }
+    let folders = create_folders(to.parent().unwrap_or(Path::new("/")))?;
+    if let Err(error) = tree::rename(from, to) {
+        remove_folders(&folders);
+        return Err(error);
+    }
+    Ok(folders)
+}
+
+/// Returns what is needed to write it again.
+fn delete(
+    Deletion { path, expected }: &Deletion,
+    trash: &Trash,
+) -> Result<(Loaded, fs::Permissions), SaveError> {
+    if tree::real(path) != *path || item(path).is_none() {
+        return Err(elsewhere().into());
+    }
+    let rights = fs::symlink_metadata(path)?.permissions();
+    let loaded = yoke_workspace::load(path).map_err(|error| match error {
+        LoadError::Io(error) => error,
+        error @ LoadError::TooLarge => io::Error::other(error.to_string()),
+    })?;
+    if !loaded.print.same_text(expected) {
+        return Err(SaveError::Changed(loaded.print));
+    }
+    trash(path)?;
+    Ok((loaded, rights))
+}
+
+/// Writes a file again that is in the trash, where it stays too. The library
+/// for the trash could take it from there, but can leave an empty file here if
+/// the trash is on another disk.
+fn write_again(
+    path: &Path,
+    (loaded, rights): (Loaded, fs::Permissions),
+    store: Option<&Store>,
+) -> Result<(), String> {
+    yoke_workspace::save(path, &loaded.text, loaded.bom, &Fingerprint::Absent, store)
+        .map_err(|error| error.to_string())?;
+    fs::set_permissions(path, rights).map_err(|error| error.to_string())
+}
+
 /// If one file cannot be saved, those before it get their old text back, or are
-/// removed if they are new.
+/// removed if they are new. Files that were moved or deleted come back.
 fn save_all(all: SaveAll, store: Option<&Store>) -> Done {
     // With what is needed to take each back.
     let mut saved = Vec::new();
@@ -494,7 +582,54 @@ fn save_all(all: SaveAll, store: Option<&Store>) -> Done {
             }
         }
     }
+    let not_saved = |path: &Path, error: SaveError| NotSaved {
+        changed: match &error {
+            SaveError::Changed(_) => true,
+            SaveError::Io(error) => error.kind() == io::ErrorKind::AlreadyExists,
+            _ => false,
+        },
+        for_user: format!("{}: {error}", path.display()),
+        for_model: without_path(&error),
+        left: String::new(),
+        path: path.to_owned(),
+    };
+    let (mut moved, mut deleted) = (Vec::new(), Vec::new());
+    for relocation in &all.moves {
+        if failed.is_some() {
+            break;
+        }
+        match relocate(relocation) {
+            Ok(folders) => moved.push((relocation, folders)),
+            Err(error) => failed = Some(not_saved(&relocation.from, error.into())),
+        }
+    }
+    for deletion in &all.deletions {
+        if failed.is_some() {
+            break;
+        }
+        match delete(deletion, &all.trash) {
+            Ok(before) => deleted.push((&deletion.path, before)),
+            Err(error) => failed = Some(not_saved(&deletion.path, error)),
+        }
+    }
     if let Some(why) = &mut failed {
+        let name = |path: &Path| {
+            let name = path.file_name().unwrap_or_default();
+            name.to_string_lossy().into_owned()
+        };
+        for (path, before) in deleted.drain(..).rev() {
+            if let Err(error) = write_again(path, before, store) {
+                why.for_user += &format!(". {} is in the trash: {error}", path.display());
+                why.left += &format!(". {} is in the trash", name(path));
+            }
+        }
+        for (Relocation { from, to, .. }, folders) in moved.drain(..).rev() {
+            if let Err(error) = tree::rename(to, from) {
+                why.for_user += &format!(". {} stays moved: {error}", to.display());
+                why.left += &format!(". {} stays moved", name(from));
+            }
+            remove_folders(&folders);
+        }
         for (_, save, before, print, folders) in saved.iter().rev() {
             let path = &save.path;
             let result = match before {
@@ -505,9 +640,8 @@ fn save_all(all: SaveAll, store: Option<&Store>) -> Done {
             };
             remove_folders(folders);
             if let Err(error) = result {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
                 why.for_user += &format!(". {} stays changed: {error}", path.display());
-                why.left += &format!(". {name} stays changed");
+                why.left += &format!(". {} stays changed", name(path));
             }
         }
     }
@@ -522,7 +656,14 @@ fn save_all(all: SaveAll, store: Option<&Store>) -> Done {
         dialog: all.dialog,
         number: all.number,
         made: all.made,
-        result: failed.map_or_else(|| Ok(files.collect()), Err),
+        result: match failed {
+            Some(why) => Err(why),
+            None => Ok(AllSaved {
+                files: files.collect(),
+                moved: moved.into_iter().map(|(moved, _)| moved.clone()).collect(),
+                deleted: deleted.into_iter().map(|(path, _)| path.clone()).collect(),
+            }),
+        },
     }
 }
 

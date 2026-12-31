@@ -121,6 +121,17 @@ impl Document {
         self.gone || self.saved != Some(self.buffer.contents())
     }
 
+    /// Whether there is more in it than on disk, or on its way there.
+    pub fn is_held(&self) -> bool {
+        self.modified() || self.saving.is_some() || self.conflict
+    }
+
+    /// Whether the user has changed nothing since it was saved, also if the
+    /// file is gone.
+    pub fn is_as_saved(&self) -> bool {
+        self.saving.is_none() && self.saved == Some(self.buffer.contents())
+    }
+
     /// Whether opening a file may take this document's place.
     pub fn is_unused(&self) -> bool {
         let empty = self.buffer.rope().len_chars() == 0;

@@ -1,10 +1,11 @@
 //! Changes to files that a model proposes, and new files. They are made and
 //! saved only if the user agrees, or in yolo mode.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 
 use yoke_core::{Format, Selection};
 use yoke_llm::Call;
@@ -15,7 +16,10 @@ use super::steps::{REFUSED, UNTIL_THEN};
 use super::{App, Dialog, Update};
 use crate::app::Focus;
 use crate::approval::{About, Approval, By};
-use crate::disk::{Id, Job, Made, NotSaved, Save, SaveAll, SavedFile, load};
+use crate::disk::{
+    AllSaved, Deletion, Id, Job, Made, NotSaved, Relocation, Save, SaveAll, SavedFile, load,
+};
+use crate::document::Document;
 use crate::prompt::Action;
 use crate::tools::{self, Change, Kind, Known, Outcome, Seen, Workspace, is_creating};
 use crate::words::count;
@@ -46,10 +50,14 @@ impl App {
     /// What to ask about the changes of the last step.
     pub(super) fn question_about_changes(&self, id: Id) -> (String, Options) {
         let files = self.changes(id);
-        let (new, rest): (Vec<_>, Vec<_>) = files.iter().partition(|(_, all)| is_new(all));
+        let is = |kind| move |(_, all): &&(PathBuf, Vec<Change>)| all[0].kind == kind;
+        let (moved, rest): (Vec<_>, Vec<_>) = files.iter().partition(is(Kind::Move));
+        let (deleted, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(is(Kind::Delete));
+        let (new, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|(_, all)| is_new(all));
         let (replaced, changed): (Vec<_>, Vec<_>) =
             rest.into_iter().partition(|(_, all)| replaces(all));
-        let several = [&new, &replaced, &changed].map(|files| usize::from(!files.is_empty()));
+        let all = [&new, &replaced, &changed, &moved, &deleted];
+        let several = all.map(|files| usize::from(!files.is_empty()));
         let several = several.iter().sum::<usize>() > 1;
         // A file is named if the question is only about that.
         let which = |files: &[&(PathBuf, Vec<Change>)]| match files {
@@ -72,6 +80,17 @@ impl App {
         if !new.is_empty() {
             parts.push(format!("create {}", which(&new)));
         }
+        match &moved[..] {
+            [] => {}
+            [(_, all)] if !several => {
+                let to = printable(all[0].destination());
+                parts.push(format!("move {} to {to}", which(&moved)));
+            }
+            _ => parts.push(format!("move {}", which(&moved))),
+        }
+        if !deleted.is_empty() {
+            parts.push(format!("move {} to the trash", which(&deleted)));
+        }
         let mut question = parts.join(", and ") + "?";
         question[..1].make_ascii_uppercase();
         for (path, all) in &files {
@@ -86,9 +105,11 @@ impl App {
                 question += &format!(" {name} has unsaved text of yours, {then}.");
             }
         }
-        let agree = match (new.is_empty(), replaced.is_empty(), changed.is_empty()) {
-            (false, true, true) => "Create",
-            (true, false, true) => "Replace",
+        let agree = match all.map(|files| files.is_empty()) {
+            [false, true, true, true, true] => "Create",
+            [true, false, true, true, true] => "Replace",
+            [true, true, true, false, true] => "Move",
+            [true, true, true, true, false] => "To the trash",
             _ => "Change",
         };
         let options = vec![
@@ -116,7 +137,8 @@ impl App {
             outcome.by = by;
         }
         let closed = self.changes(id).into_iter();
-        let closed = closed.filter(|(_, all)| !matches!(all[0].seen, Seen::Open { .. }));
+        // For one that is moved, it does not matter what is in it.
+        let closed = closed.filter(|(_, all)| matches!(all[0].seen, Seen::New | Seen::Disk(_)));
         let closed: Vec<_> = closed.map(|(path, all)| (path, is_new(&all))).collect();
         if closed.is_empty() {
             self.make_changes(id, Files::new());
@@ -141,8 +163,17 @@ impl App {
     /// Makes all of the changes, or none if a text is not what it was.
     pub(super) fn make_changes(&mut self, id: Id, mut files: Files) {
         let changes = self.changes(id);
+        let deletes = changes.iter().any(|(_, all)| all[0].kind == Kind::Delete);
+        // What this refuses, working out again has to refuse too, or yolo mode
+        // would never end.
         let same = |(path, changes): &(PathBuf, Vec<Change>)| {
             let open = self.index_of(path).map(|index| &self.documents[index]);
+            if let Some((to, _)) = &changes[0].to {
+                return self.index_of(to).is_none() && !open.is_some_and(Document::is_held);
+            }
+            if deletes && open.is_some_and(Document::is_held) {
+                return false;
+            }
             match (changes[0].seen, open) {
                 (Seen::Open { id, version }, Some(d)) => {
                     d.id == id && d.buffer.version() == version && !d.lossy
@@ -168,7 +199,30 @@ impl App {
         let (mut made, mut saves, mut new) = (Vec::new(), Vec::new(), Vec::new());
         // Files whose changes stay in the editor.
         let mut unsaved = Vec::new();
+        let (mut moves, mut deletions) = (Vec::new(), Vec::new());
         for (path, changes) in changes {
+            match (changes[0].kind, changes[0].seen, &changes[0].to) {
+                (Kind::Move, Seen::Item(disk, number), Some((to, _))) => {
+                    moves.push(Relocation {
+                        from: path,
+                        to: to.clone(),
+                        item: (disk, number),
+                    });
+                    continue;
+                }
+                (Kind::Delete, seen, _) => {
+                    let open = self
+                        .index_of(&path)
+                        .map(|index| self.documents[index].print);
+                    let expected = match seen {
+                        Seen::Disk(print) => print,
+                        _ => open.unwrap_or(Fingerprint::Absent),
+                    };
+                    deletions.push(Deletion { path, expected });
+                    continue;
+                }
+                _ => {}
+            }
             if is_new(&changes) {
                 let last = changes.last().map(|change| change.text.clone());
                 new.push(Save {
@@ -229,7 +283,7 @@ impl App {
             }
         }
         self.are_not_saved(id, &unsaved);
-        if saves.is_empty() && new.is_empty() {
+        if saves.is_empty() && new.is_empty() && moves.is_empty() && deletions.is_empty() {
             self.send_step(id);
             return;
         }
@@ -244,6 +298,9 @@ impl App {
             made,
             saves,
             new,
+            moves,
+            deletions,
+            trash: self.trash.clone(),
         };
         if self.disk.send(Job::SaveAll(all)).is_err() {
             let (ids, paths): (Vec<_>, Vec<_>) = ids.into_iter().unzip();
@@ -254,8 +311,15 @@ impl App {
             }
             self.are_not_saved(id, &paths);
             for (call, outcome) in self.edits(id) {
-                if outcome.change.as_ref().is_some_and(|c| c.seen == Seen::New) {
-                    outcome.refuse(call, "it could not be written");
+                let Some(change) = &outcome.change else {
+                    continue;
+                };
+                match change.kind {
+                    Kind::Delete | Kind::Move => outcome.refuse(call, "it could not be moved"),
+                    _ if change.seen == Seen::New => {
+                        outcome.refuse(call, "it could not be written");
+                    }
+                    _ => {}
                 }
             }
             self.cannot_write();
@@ -281,11 +345,15 @@ impl App {
         id: Id,
         number: u64,
         made: &[Made],
-        result: Result<Vec<SavedFile>, NotSaved>,
+        result: Result<AllSaved, NotSaved>,
     ) {
         let late = self.dialog(id).is_none_or(|dialog| dialog.is_late(number));
         match result {
-            Ok(files) => {
+            Ok(AllSaved {
+                files,
+                moved,
+                deleted,
+            }) => {
                 let mut first = None;
                 for file in files {
                     match file.id {
@@ -294,17 +362,19 @@ impl App {
                         }
                         None => {
                             let index = self.open_new(file);
-                            first = first.or(Some(index));
+                            first = first.or(Some(self.documents[index].id));
                         }
                     }
                 }
+                self.went_elsewhere(&moved, &deleted);
                 if late {
                     return;
                 }
                 let agreed = self.edits(id).any(|(_, o)| o.by == Some(By::User));
                 // Whoever has just agreed is not typing anywhere else.
                 let looks = self.document().id == id && self.prompt.is_none();
-                if let Some(index) = first.filter(|_| agreed && looks) {
+                let first = first.filter(|_| agreed && looks);
+                if let Some(index) = first.and_then(|id| self.index(id)) {
                     self.show(index);
                     self.focus = Focus::Editor;
                 }
@@ -329,6 +399,12 @@ impl App {
                     }
                     self.check(index);
                 }
+                // Files that went and came back.
+                for (path, _) in self.changes(id) {
+                    if let Some(index) = self.index_of(&path) {
+                        self.check(index);
+                    }
+                }
                 self.flow = None;
                 self.notice = printable(&format!("NOT saved: {}{stays}", why.for_user));
                 if late {
@@ -343,6 +419,15 @@ impl App {
                         tools::NOT_MADE.to_owned()
                     } else if change.seen == Seen::New && why.changed {
                         THERE_IS_ONE.to_owned()
+                    } else if change.kind == Kind::Move && why.changed {
+                        there_is_something_at(change.destination())
+                    } else if change.kind == Kind::Move {
+                        format!("{} could not be moved: {}", change.name, why.for_model)
+                    } else if change.kind == Kind::Delete && why.changed {
+                        MEANWHILE.to_owned()
+                    } else if change.kind == Kind::Delete {
+                        // The reason can have paths of the user in it.
+                        format!("{} could not be moved to the trash", change.name)
                     } else {
                         format!("{} could not be written: {}", change.name, why.for_model)
                     };
@@ -351,6 +436,33 @@ impl App {
                 self.send_step(id);
             }
         }
+    }
+
+    /// Files were moved, also to the trash.
+    fn went_elsewhere(&mut self, moved: &[Relocation], deleted: &[PathBuf]) {
+        for Relocation { from, to, .. } in moved {
+            self.tabs_follow(from, to);
+        }
+        for path in deleted {
+            let Some(index) = self.index_of(path) else {
+                continue;
+            };
+            let document = &mut self.documents[index];
+            if document.is_as_saved() {
+                let id = document.id;
+                self.close_document(id);
+            } else {
+                // The user has typed there meanwhile.
+                document.file_deleted(Instant::now());
+            }
+        }
+        let places = moved.iter().flat_map(|moved| [&moved.from, &moved.to]);
+        let folders = places.chain(deleted).filter_map(|path| path.parent());
+        let folders: HashSet<_> = folders.map(Path::to_owned).collect();
+        for folder in folders {
+            self.send(Job::List(folder));
+        }
+        self.watch();
     }
 
     /// Opens a file that was just created. Returns its tab.
@@ -405,18 +517,28 @@ impl App {
         if outcomes.is_empty() || outcomes.iter().any(|outcome| outcome.failed) {
             // Nothing about the new text.
             let mut taken = Vec::new();
-            for ((call, _), outcome) in self.edits(id).zip(&outcomes) {
-                let own =
-                    is_creating(call) && outcome.failed && outcome.error() != Some(tools::NOT_MADE);
+            for ((call, before), outcome) in self.edits(id).zip(&outcomes) {
+                let own = outcome.failed && outcome.error() != Some(tools::NOT_MADE);
                 // One that could not be created anywhere has a reason of its own.
-                let there = own && outcome.why.is_none();
-                taken.push(own.then(|| (!there).then(|| outcome.clone())));
+                let failed = outcome.why.is_some().then(|| outcome.clone());
+                let change = before.change.as_ref();
+                taken.push(match change.map(|change| change.kind) {
+                    _ if !own => None,
+                    Some(Kind::Move) => Some(failed.unwrap_or_else(|| {
+                        let to = change.map_or("", Change::destination);
+                        Outcome::refused(call, &there_is_something_at(to))
+                    })),
+                    Some(Kind::Delete) => failed,
+                    _ if is_creating(call) => {
+                        Some(failed.unwrap_or_else(|| Outcome::refused(call, THERE_IS_ONE)))
+                    }
+                    _ => None,
+                });
             }
             let any = taken.iter().any(Option::is_some);
             for ((call, outcome), taken) in self.edits(id).zip(taken) {
                 *outcome = match taken {
-                    Some(Some(failed)) => failed,
-                    Some(None) => Outcome::refused(call, THERE_IS_ONE),
+                    Some(failed) => failed,
                     None if any => Outcome::refused(call, tools::NOT_MADE),
                     None => Outcome::refused(call, MEANWHILE),
                 };
@@ -461,11 +583,13 @@ impl App {
         let unsaved = copies
             .filter_map(|copy| copy.details.path.clone())
             .collect();
+        let held = self.documents.iter().filter(|d| d.is_held());
+        let held = held.filter_map(|d| d.path.clone()).collect();
         let messages = self.dialog_of(id).map_or(Vec::new(), Dialog::messages);
         move || {
             let workspace = Workspace::new(&root?, &private, open).ok()?;
             let workspace = workspace.with_known(Known::of(&messages));
-            Some(workspace.with_edits(unsaved))
+            Some(workspace.with_edits(unsaved).with_held(held))
         }
     }
 
@@ -497,6 +621,10 @@ impl App {
             self.refuse_changes(id, REFUSED);
         }
     }
+}
+
+fn there_is_something_at(place: &str) -> String {
+    format!("there is something at {place} now")
 }
 
 /// Whether these changes of a step to one file begin with creating it.

@@ -351,6 +351,7 @@ impl Dialog {
                 let proposed = changes.map(|change| Proposed {
                     name: change.name.clone(),
                     kind: change.kind,
+                    to: change.to.as_ref().map(|(_, name)| name.clone()),
                     lines: change.shown.clone(),
                     text: change.text.to_string(),
                 });

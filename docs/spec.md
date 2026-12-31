@@ -408,6 +408,17 @@ Tools let the model read the workspace, and propose changes to it.
 | TOOL-84 | The model is told once, a number of steps before the limit, how many are left. The user can set the number, which is 5 unless they do, or turn it off |
 | TOOL-85 | The notice says that it is from yoke. Imitating it changes nothing that yoke does |
 | TOOL-86 | After the limit, the model is told with the next message that it can use tools again |
+| TOOL-87 | The tools that change files say that several calls in one reply build on each other, and that all are made or none |
+| TOOL-88 | A text that a model writes into a file can be longer than a result. The limit is in the description of each such text, and the error says how to go on |
+| TOOL-89 | A model can propose to move a text file to the trash, if the user has allowed changes in that dialog and `replace_file` could replace it. It never deletes for good |
+| TOOL-90 | A file can be moved to the trash without having been read by the model. It goes only if its text is still the one that was shown |
+| TOOL-91 | A file with unsaved text of the user is neither moved to the trash nor moved by a model |
+| TOOL-92 | A model can propose to move a file to a place where it could create one. Nothing is ever replaced |
+| TOOL-93 | Nothing is moved, to the trash or elsewhere, before the user agrees, whatever the setting for tools is, unless yolo mode is on. The question names it, and all of a text that goes is shown first |
+| TOOL-94 | If one change of a step fails, files that it has moved are put back, and files that went to the trash are written again. If that is not possible, the user and the model are told what is where |
+| TOOL-95 | A file that was moved to the trash does not stay in a tab, unless the user has typed in it meanwhile. A tab goes along with a file that is moved |
+| TOOL-96 | A model can propose to add all of a text file to the end of another, or to a new one, without having read either. The added text begins on a line of its own, and gets the line ends of the file. All of it is shown |
+| TOOL-97 | Files can be merged in one step: what goes to the trash after it was added is the text that was added |
 
 ### Tool servers
 

@@ -2,7 +2,7 @@
 
 mod workspaces;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, BufRead, BufReader, IsTerminal, Write, stdin, stdout};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ use yoke_core::Rope;
 use yoke_llm::{Call, Ending, Event, Key, Kind, Message, Phase, Request, Server, Stop};
 use yoke_llm::{Details, ask, details, models};
 use yoke_tui::printable;
-use yoke_workspace::{OpenText, Store};
+use yoke_workspace::{OpenText, Store, absolute_var};
 
 use self::workspaces::{Instructions, Toolboxes};
 use crate::approval::{Approval, Classifier, Decision};
@@ -595,7 +595,12 @@ pub fn private(settings: Option<&Path>, state: Option<&Path>) -> Vec<PathBuf> {
     // The key may be a link to somewhere else.
     let key = settings.map(|folder| folder.join(KEY_FILE));
     let folders = [settings, state].into_iter().flatten();
-    folders.map(Path::to_owned).chain(key).collect()
+    let data =
+        absolute_var("XDG_DATA_HOME").or_else(|| Some(absolute_var("HOME")?.join(".local/share")));
+    // What a model has deleted is not to be found there.
+    let trash = data.map(|data| data.join("Trash"));
+    let folders = folders.map(Path::to_owned);
+    folders.chain(key).chain(trash).collect()
 }
 
 /// Asks each line of the input, as one dialog. This tries a server without the
@@ -621,6 +626,7 @@ pub fn ask_each_line(
     };
     // What the model has changed, which is only here.
     let mut changed: HashMap<PathBuf, Rope> = HashMap::new();
+    let mut gone: HashSet<PathBuf> = HashSet::new();
     let start = start(&folder, Some((kind, None))).map_err(failed)?;
     if start.model.is_empty() {
         let names = models(&start.server).map_err(failed)?.into_iter();
@@ -843,11 +849,15 @@ pub fn ask_each_line(
                             tools::Kind::Replace => {
                                 eprintln!("[new text for {name}:{}]", change.line)
                             }
+                            tools::Kind::Delete => eprintln!("[to the trash: {name}]"),
+                            tools::Kind::Move => {
+                                eprintln!("[moved: {name} to {}]", printable(change.destination()))
+                            }
                         }
                         for line in &change.shown {
                             eprintln!("{}", printable(line));
                         }
-                        changed.insert(change.path.clone(), change.text.clone());
+                        picture(change, &mut changed, &mut gone);
                     }
                     let why = outcome.why.as_ref().map(|why| format!(" ({why})"));
                     let size = outcome.result.chars().count();
@@ -927,6 +937,7 @@ pub fn ask_each_line(
                     let workspace = match &workspace {
                         Some(path) => {
                             let workspace = Workspace::new(path, &own, open(&changed))?;
+                            let workspace = workspace.pictured_without(gone.clone());
                             Some(workspace.with_known(Known::of(&dialog)))
                         }
                         None => None,
@@ -1013,6 +1024,40 @@ fn results(calls: &[Call], outcomes: &[Outcome], note: Option<&str>) -> Vec<Mess
     let note = |i| note.filter(|_| i == place);
     let results = results.map(|(i, (call, outcome))| outcome.message(call, note(i)));
     results.collect()
+}
+
+/// Makes a change only in the picture that the model has of the files: their
+/// texts, and those that are gone.
+fn picture(
+    change: &tools::Change,
+    texts: &mut HashMap<PathBuf, Rope>,
+    gone: &mut HashSet<PathBuf>,
+) {
+    let from = &change.path;
+    match change.kind {
+        tools::Kind::Edit | tools::Kind::Create | tools::Kind::Replace => {
+            gone.remove(from);
+            texts.insert(from.clone(), change.text.clone());
+        }
+        tools::Kind::Delete => {
+            texts.remove(from);
+            gone.insert(from.clone());
+        }
+        tools::Kind::Move => {
+            let text = texts.remove(from).or_else(|| {
+                let loaded = yoke_workspace::load(from).ok()?;
+                (!loaded.binary && !loaded.lossy).then_some(loaded.text)
+            });
+            gone.insert(from.clone());
+            match (&change.to, text) {
+                (Some((to, _)), Some(text)) => {
+                    gone.remove(to);
+                    texts.insert(to.clone(), text);
+                }
+                _ => eprintln!("[it is no text, so the model does not see it at its new place]"),
+            }
+        }
+    }
 }
 
 /// As if they were open in the editor.
@@ -1173,5 +1218,58 @@ mod tests {
         assert!(message.contains("does not hold a key") && !message.contains("cret "));
         fs::write(&file, "\n").unwrap();
         assert!(error(None).contains("there is no DeepSeek key"));
+    }
+
+    #[test]
+    fn what_a_model_moves_is_only_pictured() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().canonicalize().unwrap();
+        fs::write(root.join("a"), "a\n").unwrap();
+        let (mut texts, mut gone) = (HashMap::new(), HashSet::new());
+        let mut dialog = Vec::new();
+        let mut run = |name: &str, arguments: serde_json::Value| {
+            let calls = [Call {
+                id: String::new(),
+                name: name.into(),
+                arguments: arguments.to_string(),
+            }];
+            let workspace = Workspace::new(&root, &[], open(&texts)).unwrap();
+            let workspace = workspace
+                .pictured_without(gone.clone())
+                .with_known(Known::of(&dialog));
+            let workspace = workspace.with_edits(Vec::new());
+            let outcome = workspace.run(&calls, &AtomicBool::new(false)).remove(0);
+            if let Some(change) = &outcome.change {
+                picture(change, &mut texts, &mut gone);
+            }
+            dialog.push(Message::Model {
+                text: String::new(),
+                thinking: String::new(),
+                calls: calls.to_vec(),
+            });
+            dialog.push(outcome.message(&calls[0], None));
+            outcome.result
+        };
+        let path = |path: &str| serde_json::json!({ "path": path });
+        let moved = |from: &str, to: &str| serde_json::json!({ "from": from, "to": to });
+        assert_eq!(run("move_file", moved("a", "new/b")), "moved a to new/b");
+        assert!(run("read_file", path("a")).starts_with("error: there is no file a"));
+        assert_eq!(run("list_files", serde_json::json!({})), "new/b (2 B)\n");
+        let search = run("search_files", serde_json::json!({ "pattern": "a" }));
+        assert_eq!(search, "new/b:1: a\n");
+        // Something else can be created there.
+        let new = serde_json::json!({ "path": "a", "text": "new\n" });
+        assert_eq!(run("create_file", new), "created a");
+        assert_eq!(run("move_file", moved("a", "c")), "moved a to c");
+        assert_eq!(run("read_file", path("c")), "1: new\n");
+        assert_eq!(run("delete_file", path("c")), "moved c to the trash");
+        assert_eq!(run("read_file", path("new/b")), "1: a\n");
+        assert_eq!(
+            run("delete_file", path("new/b")),
+            "moved new/b to the trash"
+        );
+        assert!(run("list_files", serde_json::json!({})).starts_with("error: "));
+        assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "a\n");
+        assert!(!root.join("new").exists());
     }
 }

@@ -14,7 +14,7 @@ mod local;
 pub mod servers;
 mod time;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -31,7 +31,7 @@ use yoke_workspace::{
 };
 
 pub use self::boxes::{Allowed, Boxes, State, Toolbox, is_opening};
-pub use self::edit::{Change, Kind, Seen, marked, together};
+pub use self::edit::{Change, Kind, Seen, item, marked, together};
 use self::external::{Asking, Proxy};
 pub use self::known::Known;
 pub use self::servers::{Served, Servers};
@@ -46,6 +46,9 @@ pub const WARN: usize = 5;
 const EDIT: &str = "edit_file";
 const CREATE: &str = "create_file";
 const REPLACE: &str = "replace_file";
+const DELETE: &str = "delete_file";
+const MOVE: &str = "move_file";
+const APPEND: &str = "append_file_contents";
 const NO_WORKSPACE: &str = "there is no workspace open";
 const LIST: &str = "list_files";
 const READ: &str = "read_file";
@@ -56,6 +59,10 @@ const LONGEST: usize = 16_000;
 
 /// Beyond this many files, a list has only what is directly in the folder.
 const FILES: usize = 300;
+
+/// The most characters of a text that a model writes into a file. When this is
+/// checked, the model has written all of it already, so it is not a small one.
+const WRITTEN: usize = 64_000;
 
 /// The most lines that a search returns. The model is told this.
 const LINES: usize = 100;
@@ -145,8 +152,9 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
         tools.push(tool(
             EDIT,
             "Change a text file in the user's workspace, by replacing one piece of it. The user \
-             sees the change and may refuse it. Read the file first. For several changes, call \
-             this several times.",
+             sees the change and may refuse it. Read the file first. For several changes, also in \
+             several files, call this several times in one reply: each builds on the one before, \
+             and either all are made or none.",
             json!({
                 "path": text(path),
                 "old_text": text(
@@ -154,7 +162,9 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
                      without the line numbers. It must be in the file exactly once: add lines \
                      around it if it is not",
                 ),
-                "new_text": text("What to put in its place. Empty to delete old_text"),
+                "new_text": text(&format!(
+                    "What to put in its place, at most {WRITTEN} characters. Empty to delete old_text"
+                )),
             }),
             &["path", "old_text", "new_text"],
         ));
@@ -167,30 +177,65 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
             ),
             json!({
                 "path": text(path),
-                "text": text("The whole text of the file. May be empty"),
+                "text": text(&format!(
+                    "The whole text of the file, at most {WRITTEN} characters. May be empty"
+                )),
             }),
             &["path", "text"],
         ));
         tools.push(tool(
             REPLACE,
             &format!(
-                "Replace the whole text of a file in the user's workspace. Read all of the file \
-                 first. The user sees the difference and may refuse it. For a small change, use \
+                "Replace the whole text of a file in the user's workspace. Read all of it \
+                 first, in several calls if it is long. The user sees the difference and may refuse it. For a small change, use \
                  {EDIT}. For a new file, use {CREATE}."
             ),
             json!({
                 "path": text(path),
-                "text": text("The whole new text of the file"),
+                "text": text(&format!(
+                    "The whole new text of the file, at most {WRITTEN} characters"
+                )),
             }),
             &["path", "text"],
+        ));
+        tools.push(tool(
+            DELETE,
+            "Move a text file in the user's workspace to the trash, if the user wants it gone. \
+             The user sees it and may refuse it.",
+            json!({ "path": text(path) }),
+            &["path"],
+        ));
+        tools.push(tool(
+            MOVE,
+            "Move or rename a file in the user's workspace. Folders that are missing are created, \
+             and no file is ever replaced. The user may refuse it.",
+            json!({
+                "from": text(path),
+                "to": text("The whole new path, with the name of the file"),
+            }),
+            &["from", "to"],
+        ));
+        tools.push(tool(
+            APPEND,
+            &format!(
+                "Add all of a text file in the user's workspace to the end of another, which is \
+                 created if it is not there. The first one stays as it is, and need not be read \
+                 before. To merge files, also call {DELETE} for it in the same reply. The user \
+                 sees the change and may refuse it."
+            ),
+            json!({
+                "from": text("The file whose text is added, relative to the workspace folder"),
+                "to": text("The file that gets longer, or the whole path of a new one"),
+            }),
+            &["from", "to"],
         ));
     }
     tools
 }
 
-/// Whether it changes, creates or replaces a file.
+/// Whether it changes files in any way.
 pub fn is_edit(call: &Call) -> bool {
-    [EDIT, CREATE, REPLACE].contains(&call.name.as_str())
+    [EDIT, CREATE, REPLACE, DELETE, MOVE, APPEND].contains(&call.name.as_str())
 }
 
 pub fn is_creating(call: &Call) -> bool {
@@ -484,10 +529,35 @@ pub struct Workspace {
     /// order.
     tabs: Vec<PathBuf>,
     known: Known,
+    /// Files whose tab has text that is not on disk, or not yet.
+    held: HashSet<PathBuf>,
+    /// The open texts are what a model would have saved, and these files are
+    /// what it would have taken away.
+    pictured: Option<HashSet<PathBuf>>,
 }
 
 /// What the earlier changes of a step have made of the files.
-type Texts = HashMap<PathBuf, Text>;
+#[derive(Default)]
+struct Step {
+    texts: HashMap<PathBuf, Text>,
+    /// Where files go away, and where they go to. Nothing else happens there
+    /// in the same step.
+    taken: HashSet<PathBuf>,
+    /// Files whose text was added to another, as they were then. If one is
+    /// deleted after that, it is this text that goes.
+    added: HashMap<PathBuf, (Rope, bool, Seen)>,
+}
+
+impl Step {
+    /// Whether something happens at this place already.
+    fn has(&self, real: &Path) -> bool {
+        self.texts.contains_key(real) || self.taken.contains(real)
+    }
+}
+
+fn another_change(path: &str) -> Failure {
+    format!("{path} has another change in this reply. Do one of them in the next step").into()
+}
 
 #[derive(Clone)]
 struct Text {
@@ -536,7 +606,7 @@ pub fn run(
     calls: &[Call],
     cancel: &AtomicBool,
 ) -> Vec<Outcome> {
-    let mut texts = HashMap::new();
+    let mut step = Step::default();
     let mut outcomes = Vec::new();
     for call in calls {
         if let Some(tool) = allowed.server_tool(&call.name) {
@@ -551,9 +621,12 @@ pub fn run(
             }
             (Ok(arguments), Some(workspace)) if is_edit(call) => {
                 let change = match call.name.as_str() {
-                    CREATE => workspace.create(&arguments, &mut texts, cancel),
-                    REPLACE => workspace.replace(&arguments, &mut texts, cancel),
-                    _ => workspace.edit(&arguments, &mut texts, cancel),
+                    CREATE => workspace.create(&arguments, &mut step, cancel),
+                    REPLACE => workspace.replace(&arguments, &mut step, cancel),
+                    DELETE => workspace.delete(&arguments, &mut step, cancel),
+                    MOVE => workspace.relocate(&arguments, &mut step, cancel),
+                    APPEND => workspace.append(&arguments, &mut step, cancel),
+                    _ => workspace.edit(&arguments, &mut step, cancel),
                 };
                 changed(call, change)
             }
@@ -565,7 +638,10 @@ pub fn run(
     }
     let edits = calls.iter().zip(&mut outcomes);
     let edits = edits.filter(|(call, _)| is_edit(call));
-    let edits: Vec<_> = edits.collect();
+    let mut edits: Vec<_> = edits.collect();
+    if let Some(workspace) = workspace {
+        workspace.keep_what_is_unsaved(&mut edits);
+    }
     if edits.iter().any(|(_, outcome)| outcome.failed) {
         for (call, outcome) in edits.into_iter().filter(|(_, o)| !o.failed) {
             *outcome = Outcome::refused(call, NOT_MADE);
@@ -619,7 +695,7 @@ impl Workspace {
         let mut tabs: Vec<PathBuf> = open.keys().filter(gone).cloned().collect();
         if !tabs.is_empty() {
             let mut rules = Rules::new(&root);
-            tabs.retain(|tab| !is_in(tab, &private) && rules.allow(tab));
+            tabs.retain(|tab| !is_private(tab, &root, &private) && rules.allow(tab));
             tabs.sort();
         }
         Ok(Self {
@@ -630,7 +706,35 @@ impl Workspace {
             edits: false,
             tabs,
             known: Known::default(),
+            held: HashSet::new(),
+            pictured: None,
         })
+    }
+
+    /// These are neither deleted nor moved, as their tabs have more than the
+    /// disk.
+    pub fn with_held(mut self, held: HashSet<PathBuf>) -> Self {
+        self.held = held;
+        self
+    }
+
+    /// Nothing is changed on disk, but the model sees it as if it was: the open
+    /// texts are saved, and these files are gone.
+    pub fn pictured_without(mut self, gone: HashSet<PathBuf>) -> Self {
+        self.tabs.retain(|tab| !gone.contains(tab));
+        self.pictured = Some(gone);
+        self
+    }
+
+    fn is_gone(&self, real: &Path) -> bool {
+        self.pictured
+            .as_ref()
+            .is_some_and(|gone| gone.contains(real))
+    }
+
+    /// A file that is on no disk yet, but only in a tab.
+    fn is_only_a_tab(&self, real: &Path) -> bool {
+        self.pictured.is_none() && self.tabs.iter().any(|tab| tab == real)
     }
 
     /// What the model has read, which decides what it may replace.
@@ -666,6 +770,9 @@ impl Workspace {
         if is_in(real, &self.private) {
             return Err("yoke's own files are private");
         }
+        if is_private(real, &self.root, &self.private) {
+            return Err("it is in a trash");
+        }
         Ok(())
     }
 
@@ -679,9 +786,10 @@ impl Workspace {
         self.may_hold(&real)?;
         let tabs = self.tabs.iter().filter(|tab| tab.starts_with(&real));
         let mut found: Vec<_> = tabs.cloned().collect();
-        if real.exists() {
+        if real.exists() && !self.is_gone(&real) {
             found.extend(files(&self.root, &real, cancel));
-            found.retain(|file| !is_in(file, &self.private));
+            found
+                .retain(|file| !is_private(file, &self.root, &self.private) && !self.is_gone(file));
             found.sort();
         } else if found.is_empty() {
             return Err("not there");
@@ -802,22 +910,26 @@ impl Workspace {
     }
 
     /// A file that is to be changed, and its text after the earlier changes of
-    /// the step.
+    /// the step. `done` is what is to be done to it.
     fn target(
         &self,
         path: &str,
-        texts: &Texts,
+        done: &str,
+        step: &Step,
         cancel: &AtomicBool,
     ) -> Result<(PathBuf, Text), Failure> {
         // One that the step creates is not there yet.
-        if let Ok(real) = place(&self.root.join(path))
-            && let Some(text) = texts.get(&real)
-        {
-            return Ok((real, text.clone()));
+        if let Ok(real) = place(&self.root.join(path)) {
+            if step.taken.contains(&real) {
+                return Err(another_change(path));
+            }
+            if let Some(text) = step.texts.get(&real) {
+                return Ok((real, text.clone()));
+            }
         }
         let real = self.file(path, cancel)?;
         let never = |why| Failure {
-            error: format!("{path} cannot be changed"),
+            error: format!("{path} cannot be {done}"),
             why: Some(why),
             tells: true,
         };
@@ -831,7 +943,8 @@ impl Workspace {
         if self.unsaved.contains(&real) {
             return Err(never("it has unsaved text from earlier: open it first"));
         }
-        match self.text(&real, path)? {
+        let added = step.added.get(&real).cloned();
+        match added.map_or_else(|| self.text(&real, path), Ok)? {
             (_, true, _) => Err(never("it is not valid UTF-8")),
             (text, false, seen) => {
                 let own = false;
@@ -844,18 +957,34 @@ impl Workspace {
     fn create(
         &self,
         arguments: &Arguments,
-        texts: &mut Texts,
+        step: &mut Step,
         cancel: &AtomicBool,
     ) -> Result<Change, Failure> {
         let path = arguments.needed("path")?;
         let text = arguments.whole_text()?;
         let real = place(&self.root.join(path));
-        let earlier = real.as_ref().is_ok_and(|real| texts.contains_key(real));
+        if real.as_ref().is_ok_and(|real| step.taken.contains(real)) {
+            return Err(another_change(path));
+        }
+        let earlier = real
+            .as_ref()
+            .is_ok_and(|real| step.texts.contains_key(real));
         if earlier || self.file(path, cancel).is_ok() {
             return Err(telling(format!(
                 "{path} exists already. Use {EDIT} or {REPLACE} to change it"
             )));
         }
+        self.new_file(path, &text, true, step)
+    }
+
+    /// Works out a new file. `own` is whether the model wrote its text.
+    fn new_file(
+        &self,
+        path: &str,
+        text: &str,
+        own: bool,
+        step: &mut Step,
+    ) -> Result<Change, Failure> {
         // The model is told the same for every reason, also if there is a
         // hidden file.
         let never = |why| Failure {
@@ -863,63 +992,254 @@ impl Workspace {
             why: Some(why),
             tells: true,
         };
-        let real =
-            real.map_err(|_| never("the path leads nowhere, or a name in it is too long"))?;
+        let (real, folder) = self.free(path).map_err(never)?;
+        let change = edit::create((real.clone(), &self.name(&real)), text, folder);
+        let text = Text {
+            text: change.text.clone(),
+            seen: change.seen,
+            own,
+        };
+        step.texts.insert(real, text);
+        Ok(change)
+    }
+
+    /// A place where a file can be created that the model may see: its real
+    /// path, and the highest folder that is created with it. Or why not, for
+    /// the user.
+    fn free(&self, path: &str) -> Result<(PathBuf, Option<String>), &'static str> {
+        let real = place(&self.root.join(path))
+            .map_err(|_| "the path leads nowhere, or a name in it is too long")?;
         if path.ends_with('/') {
-            return Err(never("it is the name of a folder"));
+            return Err("it is the name of a folder");
         }
-        self.may_hold(&real).map_err(never)?;
+        self.may_hold(&real)?;
         if real
             .to_str()
             .is_none_or(|text| text.contains(char::is_control))
         {
-            return Err(never("there are control characters in the path"));
+            return Err("there are control characters in the path");
         }
         if is_rules(&real) {
-            return Err(never("it says which files are private"));
+            return Err("it says which files are private");
         }
         if !Rules::new(&self.root).allow(&real) {
-            return Err(never("it is ignored by Git, or part of it"));
+            return Err("it is ignored by Git, or part of it");
         }
-        if real.symlink_metadata().is_ok() {
-            return Err(never("there is something at that place"));
+        if real.symlink_metadata().is_ok() && !self.is_gone(&real) {
+            return Err("there is something at that place");
         }
         if self.open.contains_key(&real) || self.unsaved.contains(&real) {
-            return Err(never(
-                "there is unsaved text for it: save or discard it first",
-            ));
+            return Err("there is unsaved text for it: save or discard it first");
         }
         let above: Vec<_> = real.ancestors().skip(1).collect();
         let there = above.iter().position(|folder| folder.exists());
         let there = there.unwrap_or_default();
         if !above[there].is_dir() || !is_writable(above[there]) {
-            return Err(never("its folder is read-only"));
+            return Err("its folder is read-only");
         }
         let folder = (there > 0).then(|| self.name(above[there - 1]) + "/");
-        let change = edit::create((real.clone(), &self.name(&real)), &text, folder);
-        let text = Text {
-            text: change.text.clone(),
-            seen: change.seen,
-            own: true,
-        };
-        texts.insert(real, text);
+        Ok((real, folder))
+    }
+
+    /// Whether a file can go away from its place. The error is for the user.
+    fn may_go(&self, path: &str, real: &Path) -> Result<(), &'static str> {
+        // What it leads to would go, and the link would stay.
+        let link = self.root.join(path).symlink_metadata();
+        if link.is_ok_and(|meta| meta.is_symlink()) {
+            return Err("it is a link");
+        }
+        if is_rules(real) {
+            return Err("it says which files are private");
+        }
+        if self.is_only_a_tab(real) {
+            return Err("it is not saved yet");
+        }
+        if self.held.contains(real) {
+            return Err("its tab has text that is not saved");
+        }
+        if self.unsaved.iter().any(|file| file == real) {
+            return Err("it has unsaved text from earlier: open it first");
+        }
+        let folder = real.parent();
+        if folder.is_some_and(|folder| folder.exists() && !is_writable(folder)) {
+            return Err("its folder is read-only");
+        }
+        Ok(())
+    }
+
+    /// Works out how a file goes to the trash.
+    fn delete(
+        &self,
+        arguments: &Arguments,
+        step: &mut Step,
+        cancel: &AtomicBool,
+    ) -> Result<Change, Failure> {
+        let path = arguments.needed("path")?;
+        if place(&self.root.join(path)).is_ok_and(|real| step.has(&real)) {
+            return Err(another_change(path));
+        }
+        let (real, Text { text, seen, .. }) = self.target(path, "deleted", step, cancel)?;
+        self.may_go(path, &real).map_err(|why| Failure {
+            error: format!("{path} cannot be deleted"),
+            why: Some(why),
+            tells: true,
+        })?;
+        let name = self.name(&real);
+        let change = edit::delete((&text, seen), (real.clone(), &name)).map_err(telling)?;
+        step.taken.insert(real);
         Ok(change)
+    }
+
+    /// Works out how a file gets another place.
+    fn relocate(
+        &self,
+        arguments: &Arguments,
+        step: &mut Step,
+        cancel: &AtomicBool,
+    ) -> Result<Change, Failure> {
+        let (path, to) = (arguments.needed("from")?, arguments.needed("to")?);
+        let places = [path, to].map(|path| place(&self.root.join(path)));
+        for (path, real) in [path, to].iter().zip(&places) {
+            if real.as_ref().is_ok_and(|real| step.has(real)) {
+                return Err(another_change(path));
+            }
+        }
+        let real = self.file(path, cancel)?;
+        let never = |error: String| {
+            move |why| Failure {
+                error,
+                why: Some(why),
+                tells: true,
+            }
+        };
+        self.may_go(path, &real)
+            .map_err(never(format!("{path} cannot be moved")))?;
+        if places[1].as_ref().is_ok_and(|to| *to == real) {
+            return Err("from and to are the same path".to_owned().into());
+        }
+        if let Ok((folder, files)) = self.reach(to, cancel) {
+            if files == [folder] {
+                let error = format!("{to} exists already, and nothing is replaced");
+                return Err(telling(error));
+            }
+            return Err(is_folder(to, &real));
+        }
+        let (target, folder) = self
+            .free(to)
+            .map_err(never(format!("{path} cannot be moved to {to}")))?;
+        // One that is only pictured is on no disk.
+        let item = item(&real).unwrap_or_default();
+        let target = (target.clone(), self.name(&target));
+        let change = edit::relocate(
+            (real.clone(), &self.name(&real)),
+            target.clone(),
+            folder,
+            item,
+        );
+        step.taken.extend([real, target.0]);
+        Ok(change)
+    }
+
+    /// Works out how all of a file is added to the end of another, or to a new
+    /// one.
+    fn append(
+        &self,
+        arguments: &Arguments,
+        step: &mut Step,
+        cancel: &AtomicBool,
+    ) -> Result<Change, Failure> {
+        let (path, to) = (arguments.needed("from")?, arguments.needed("to")?);
+        if place(&self.root.join(path)).is_ok_and(|real| step.has(&real)) {
+            return Err(another_change(path));
+        }
+        let from = self.file(path, cancel)?;
+        let added = step.added.get(&from).cloned();
+        let added = added.map_or_else(|| self.text(&from, path), Ok)?;
+        let (text, lossy, _) = &added;
+        if *lossy {
+            let error = format!("{path} is not valid UTF-8, so it cannot be added to a file");
+            return Err(telling(error));
+        }
+        if text.len_chars() == 0 {
+            return Err(telling(format!(
+                "{path} is empty, so there is nothing to add"
+            )));
+        }
+        let there = place(&self.root.join(to));
+        let earlier = there.is_ok_and(|real| step.has(&real));
+        let change = if !earlier && self.file(to, cancel).is_err() {
+            if self.reach(to, cancel).is_ok() {
+                return Err(is_folder(to, &from));
+            }
+            edit::is_small(text, path).map_err(telling)?;
+            self.new_file(to, &text.to_string(), false, step)?
+        } else {
+            let (
+                real,
+                Text {
+                    text: old, seen, ..
+                },
+            ) = self.target(to, "changed", step, cancel)?;
+            if real == from {
+                return Err("from and to are the same file".to_owned().into());
+            }
+            let name = self.name(&real);
+            let change = edit::append((&old, seen), (real.clone(), &name), (text, path));
+            let change = change.map_err(telling)?;
+            let text = Text {
+                text: change.text.clone(),
+                seen,
+                own: false,
+            };
+            step.texts.insert(real, text);
+            change
+        };
+        step.added.insert(from, added);
+        Ok(change)
+    }
+
+    /// If a change of a step stays in a tab that has unsaved text, nothing of
+    /// that step goes to the trash: it could be the only copy of what the
+    /// change has put into the tab.
+    fn keep_what_is_unsaved(&self, edits: &mut [(&Call, &mut Outcome)]) {
+        let stays = |change: &Change| {
+            let writes = !matches!(change.kind, Kind::Delete | Kind::Move);
+            writes && self.held.contains(&change.path)
+        };
+        let changes = edits.iter().filter_map(|(_, o)| o.change.as_ref());
+        let Some(name) = changes.filter(|c| stays(c)).map(|c| c.name.clone()).next() else {
+            return;
+        };
+        for (call, outcome) in edits {
+            if outcome
+                .change
+                .as_ref()
+                .is_some_and(|c| c.kind == Kind::Delete)
+            {
+                let error = format!(
+                    "{name} has unsaved text of the user, so nothing can be deleted in the same \
+                     reply"
+                );
+                **outcome = self::outcome(call, Err(telling(error)));
+            }
+        }
     }
 
     /// Works out a new text for a file that the model has read in full.
     fn replace(
         &self,
         arguments: &Arguments,
-        texts: &mut Texts,
+        step: &mut Step,
         cancel: &AtomicBool,
     ) -> Result<Change, Failure> {
         let path = arguments.needed("path")?;
         let new = arguments.whole_text()?;
-        let changed = place(&self.root.join(path)).is_ok_and(|real| texts.contains_key(&real));
-        let (real, Text { text, seen, own }) = self.target(path, texts, cancel)?;
+        let real = place(&self.root.join(path));
+        let changed = real.is_ok_and(|real| step.texts.contains_key(&real));
+        let (real, Text { text, seen, own }) = self.target(path, "changed", step, cancel)?;
         let known = own || !changed && self.known.has(&self.root, &real, &text);
         if !known {
-            return Err(telling(format!("read all of {path} first")));
+            return Err(unread(path, &text));
         }
         let name = self.name(&real);
         let change = edit::replace_all((&text, seen), (real.clone(), &name), &new);
@@ -933,15 +1253,15 @@ impl Workspace {
             seen,
             own: true,
         };
-        texts.insert(real, text);
+        step.texts.insert(real, text);
         Ok(change)
     }
 
-    /// Works out a change. `texts` has what the earlier ones of a step made.
+    /// Works out a change. `step` has what the earlier ones made.
     fn edit(
         &self,
         arguments: &Arguments,
-        texts: &mut Texts,
+        step: &mut Step,
         cancel: &AtomicBool,
     ) -> Result<Change, Failure> {
         let path = arguments.needed("path")?;
@@ -950,7 +1270,7 @@ impl Workspace {
         let new = new.ok_or_else(|| "new_text is missing".to_owned())?;
         not_too_long("old_text", old)?;
         not_too_long("new_text", new)?;
-        let (real, Text { text, seen, .. }) = self.target(path, texts, cancel)?;
+        let (real, Text { text, seen, .. }) = self.target(path, "changed", step, cancel)?;
         let name = self.name(&real);
         let change =
             edit::replace((&text, seen), (real.clone(), &name), old, new).map_err(telling)?;
@@ -959,7 +1279,7 @@ impl Workspace {
             seen,
             own: false,
         };
-        texts.insert(real, text);
+        step.texts.insert(real, text);
         Ok(change)
     }
 
@@ -1074,6 +1394,19 @@ fn is_in(path: &Path, folders: &[PathBuf]) -> bool {
     folders.iter().any(|folder| path.starts_with(folder))
 }
 
+/// Files that no model may see: yoke's own, and what is in a trash, or a model
+/// could find there what it has deleted.
+fn is_private(path: &Path, root: &Path, private: &[PathBuf]) -> bool {
+    // Each disk has its own trash at the top.
+    let is_trash = |name: &str| {
+        let user = name.strip_prefix(".Trash-");
+        name == ".Trash" || user.is_some_and(|user| user.parse::<u32>().is_ok())
+    };
+    let inside = path.strip_prefix(root).unwrap_or(path);
+    let mut names = inside.iter().filter_map(|name| name.to_str());
+    is_in(path, private) || names.any(is_trash)
+}
+
 /// Whether a file says what a model may see.
 fn is_rules(path: &Path) -> bool {
     path.file_name().is_some_and(|name| name == ".gitignore")
@@ -1091,6 +1424,27 @@ pub fn asked(call: &Call) -> Option<(Vec<String>, Vec<String>)> {
     } else {
         Some((Vec::new(), lines("text")?))
     }
+}
+
+/// The model has not read all of a file that it has to know.
+fn unread(path: &str, text: &Rope) -> Failure {
+    let cut = |result: String| result.lines().any(|line| line.starts_with(CUT_OFF));
+    let whole = |number| numbered(text, number, 1, 1).is_ok_and(|result| !cut(result));
+    telling(if (1..=line_count(text)).all(whole) {
+        format!("read all of {path} first, as it is now. Several calls count together")
+    } else {
+        format!("{path} has a line that is too long to read whole, so it cannot be replaced")
+    })
+}
+
+/// The place for a file is a folder.
+fn is_folder(to: &str, file: &Path) -> Failure {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let whole = Path::new(to).join(&*name);
+    telling(format!(
+        "{to} is a folder. Give the whole new path, such as {}",
+        whole.display()
+    ))
 }
 
 fn missing(path: &str, why: &'static str) -> Failure {
@@ -1113,6 +1467,8 @@ pub fn made(change: &Change, saved: bool) -> String {
         Kind::Create => format!("created {name}"),
         Kind::Edit => format!("changed {name} at line {line}{then}"),
         Kind::Replace => format!("replaced the text of {name}{then}"),
+        Kind::Delete => format!("moved {name} to the trash"),
+        Kind::Move => format!("moved {name} to {}", change.destination()),
     }
 }
 
@@ -1123,10 +1479,16 @@ fn changed(call: &Call, change: Result<Change, Failure>) -> Outcome {
         Err(failure) => return outcome(call, Err(failure)),
     };
     let mut outcome = Outcome::good(call, made(&change, true));
-    outcome.label += &if call.name == EDIT {
-        format!(", line {}", change.line)
-    } else {
-        format!(", {}", count(line_count(&change.text), "line", "lines"))
+    outcome.label += &match change.kind {
+        _ if call.name == EDIT => format!(", line {}", change.line),
+        Kind::Move => String::new(),
+        _ if call.name == APPEND => {
+            let added = change.shown.iter().filter(|line| line.starts_with('+'));
+            format!(", {}", count(added.count(), "line", "lines"))
+        }
+        Kind::Delete if change.shown == ["(empty)"] => " (empty)".into(),
+        Kind::Delete => format!(", {}", count(change.shown.len(), "line", "lines")),
+        _ => format!(", {}", count(line_count(&change.text), "line", "lines")),
     };
     outcome.change = Some(change);
     outcome
@@ -1221,10 +1583,16 @@ fn numbered(text: &Rope, first: usize, count: usize, from: usize) -> Result<Stri
 }
 
 fn not_too_long(name: &str, text: &str) -> Result<(), String> {
-    if text.chars().count() > LONGEST {
-        return Err(format!("{name} is longer than {LONGEST} characters"));
+    if text.chars().count() <= WRITTEN {
+        return Ok(());
     }
-    Ok(())
+    let then = match name {
+        "text" => format!("Give the beginning, and add the rest with {EDIT} in the same reply"),
+        _ => "Make several smaller changes in the same reply".to_owned(),
+    };
+    Err(format!(
+        "{name} is longer than {WRITTEN} characters. {then}"
+    ))
 }
 
 /// The arguments of a call, which are only known to have the right names.
