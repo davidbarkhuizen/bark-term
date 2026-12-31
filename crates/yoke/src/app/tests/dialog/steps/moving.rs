@@ -91,6 +91,36 @@ fn files_are_merged_in_one_step() {
 }
 
 #[test]
+fn a_file_is_added_to_another_and_goes_to_the_trash() {
+    let (mut run, asked) = workspace(ASK);
+    run.with_trash("");
+    for name in ["b", "c"] {
+        fs::write(run.path(&format!("{name}.txt")), format!("{name}\n")).unwrap();
+    }
+    run.send("go");
+    let add = |from| format!(r#"{{"from":"{from}","to":"a.txt"}}"#);
+    let (b, c) = (add("b.txt"), add("c.txt"));
+    let calls = [
+        ("append_file_contents", &*b),
+        ("append_file_contents", &*c),
+        DELETE_B,
+    ];
+    run.next(&asked).call(&calls);
+    run.asks("Make 2 changes in a.txt, and move 1 file to the trash?");
+    run.shows("+ c");
+    // It is not what the user has seen any more, so all is worked out again.
+    fs::write(run.path("b.txt"), "later\n").unwrap();
+    run.answer("c");
+    run.shows("  later");
+    run.asks("Make 2 changes in a.txt, and move 1 file to the trash?");
+    run.answer("c");
+    let results = run.next(&asked).results();
+    assert_eq!(results[2], "moved b.txt to the trash");
+    assert_eq!(run.file("a.txt"), "text\nlater\nc\n");
+    assert!(run.trashed("b.txt") && run.path("c.txt").exists());
+}
+
+#[test]
 fn a_step_can_have_nothing_but_a_move() {
     let (mut run, asked, next) = read(ASK, "");
     run.open_tab("a.txt");

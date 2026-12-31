@@ -138,7 +138,8 @@ Each call is a row that shows, when you open it, exactly what the model got. Too
 - **Changes** are made in tabs, and **saved at once**. `Ctrl+Z` in the tab takes them back, one step for each file, and you then save it again. A file with unsaved text of yours is changed but not saved, and the question says so.
 - **A new file** is written with the folders that it needs, and opens in front. `Ctrl+Z` does not delete it. The model cannot create a file where one exists.
 - **The whole text of a file** can be replaced only if the model has read all of it in that dialog. You see every line that goes or comes.
-- **Deleting** moves a file to the trash of your desktop, where you can get it back; `Ctrl+Z` does not. The model must have read all of it in that dialog. Its tab closes. If the trash cannot be used, the file stays.
+- **Deleting** moves a file to the trash of your desktop, where you can get it back; `Ctrl+Z` does not. You see all of its text first. Its tab closes. If the trash cannot be used, the file stays.
+- **Adding a file to another** puts all of its text at the end. To merge files, the model also deletes the old ones, in the same step.
 - **Moving** a file, or giving it another name, never replaces another one. Its tab goes along. Folders can be neither moved nor deleted.
 - A file with unsaved text of yours is neither moved nor deleted, and nothing is deleted in the same step as a change that would stay unsaved.
 

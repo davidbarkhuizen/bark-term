@@ -10,12 +10,13 @@ Ordered by the owner on 31 December 2026, after the review of what a model had s
 | **B** | A model can write up to 64,000 characters in one text, not 16,000 |
 | **C** | `delete_file` moves a text file to the trash |
 | **D** | `move_file` moves or renames a file |
+| **E** | `append_file_contents` adds all of a file to the end of another (section 9) |
 
 A and B are one small change, C and D another. All go into one pull request, in this order, a commit or more each.
 
-**Not included:** folders (neither deleted nor moved by themselves), deleting for good, copying or appending (a tool of its own), patches, comparing files.
+**Not included:** folders (neither deleted nor moved by themselves), deleting for good, patches, comparing files.
 
-**Decided by the owner:** models may delete to the trash and move, and in yolo mode without a question. 64,000 characters is right.
+**Decided by the owner:** models may delete to the trash and move, and in yolo mode without a question. 64,000 characters is right. Later on the same day: a file need not be read before it is deleted, and merging is done by a tool that appends.
 
 ## 2. Requirements
 
@@ -24,12 +25,14 @@ A and B are one small change, C and D another. All go into one pull request, in 
 | TOOL-87 | The tools that change files say that several calls in one reply build on each other, and that all are made or none |
 | TOOL-88 | A text that a model writes into a file can be longer than a result. The limit is in the description of each such text, and the error says how to go on |
 | TOOL-89 | A model can propose to move a text file to the trash, if the user has allowed changes in that dialog and `replace_file` could replace it. It never deletes for good |
-| TOOL-90 | Only a file that the model has read in full in that dialog, and whose text is still the same, can be moved to the trash |
+| TOOL-90 | A file can be moved to the trash without having been read by the model. It goes only if its text is still the one that was shown |
 | TOOL-91 | A file with unsaved text of the user is neither moved to the trash nor moved by a model |
 | TOOL-92 | A model can propose to move a file to a place where it could create one. Nothing is ever replaced |
 | TOOL-93 | Nothing is moved, to the trash or elsewhere, before the user agrees, whatever the setting for tools is, unless yolo mode is on. The question names it, and all of a text that goes is shown first |
 | TOOL-94 | If one change of a step fails, files that it has moved are put back, and files that went to the trash are written again. If that is not possible, the user and the model are told what is where |
 | TOOL-95 | A file that was moved to the trash does not stay in a tab, unless the user has typed in it meanwhile. A tab goes along with a file that is moved |
+| TOOL-96 | A model can propose to add all of a text file to the end of another, or to a new one, without having read either. The added text begins on a line of its own, and gets the line ends of the file. All of it is shown |
+| TOOL-97 | Files can be merged in one step: what goes to the trash after it was added is the text that was added |
 
 ## 3. Texts and errors (A, B)
 
@@ -43,8 +46,8 @@ A and B are one small change, C and D another. All go into one pull request, in 
 | `edit_file`, `new_text` | "What to put in its place, at most 64000 characters. Empty to delete old_text" |
 | `replace_file`, description | "Read all of it first, in several calls if it is long." in place of what it says of reading |
 | Error for a text that is too long | "text is longer than 64000 characters. Give the beginning, and add the rest with edit_file in the same reply". For `old_text` and `new_text`: "... Make several smaller changes in the same reply" |
-| The same, if a line is too long to be read whole | "a.md has a line that is too long to read whole, so it cannot be replaced or deleted" |
-| Error of `replace_file` and `delete_file` for a file that is not known | "read all of a.md first, as it is now. Several calls count together" |
+| The same, if a line is too long to be read whole | "a.md has a line that is too long to read whole, so it cannot be replaced" |
+| Error of `replace_file` for a file that is not known | "read all of a.md first, as it is now. Several calls count together" |
 
 The numbers come from the constant. The test that compares the limits in the descriptions with the real ones covers this one too.
 
@@ -54,13 +57,13 @@ The numbers come from the constant. The test that compares the limits in the des
 
 They are in the box `workspace`, and are offered when changes are (`edits`). The purpose of the box names them.
 
-**`delete_file(path)`:** "Move a text file in the user's workspace to the trash, if the user wants it gone. Read all of it first, in several calls if it is long. The user sees it and may refuse it."
+**`delete_file(path)`:** "Move a text file in the user's workspace to the trash, if the user wants it gone. The user sees it and may refuse it."
 
 **`move_file(from, to)`:** "Move or rename a file in the user's workspace. Creates the folders that it needs, and never replaces a file. The user may refuse it."
 
 ### 4.1 What can be deleted
 
-What `replace_file` could replace, by the same function (`target`, then `Known::has`). So: not what Git ignores, `.gitignore`, yoke's own files, files that are read-only, binary, not valid UTF-8 or larger than yoke opens, and none with unsaved text from an earlier session. The errors say "a.md cannot be deleted" (or "moved"), as `edit_file` may still work there.
+What `replace_file` could replace, by the same function (`target`), but it need not have been read. So: not what Git ignores, `.gitignore`, yoke's own files, files that are read-only, binary, not valid UTF-8 or larger than yoke opens, and none with unsaved text from an earlier session. The errors say "a.md cannot be deleted" (or "moved"), as `edit_file` may still work there.
 
 Trash folders (`.Trash`, `.Trash-<number>`, and the one in the user's folder for data) are private, as yoke's own files are. Otherwise a model could find there what it has deleted.
 
@@ -90,11 +93,11 @@ Results: "moved a.md to the trash" and "moved a.md to docs/a.md".
 - **A file that is deleted or moved has no other change in the same step,** neither before nor after, and neither has the place that it goes to or comes from: "a.md has another change in this reply. Do one of them in the next step". This holds for creating a file where one was just deleted, and for chains of moves.
 - **Nothing is deleted while another change of the step would stay unsaved,** because its file has unsaved text of the user: "b.md has unsaved text of the user, so nothing can be deleted in the same reply". Otherwise a merge could put the only saved copy of a text in the trash. This is checked again after the user agrees.
 - Reading and searching in the same step see the files as they are before it, as today.
-- So merging is one step: `create_file` or `edit_file` for the result, `delete_file` for the old ones.
+- So merging is one step: `append_file_contents`, `create_file` or `edit_file` for the result, `delete_file` for the old ones.
 
 ### 4.4 After it
 
-- What the model has read counts by path. After a move it has to read the file again before it replaces or deletes it. That is accepted.
+- What the model has read counts by path. After a move it has to read the file again before it replaces it. That is accepted.
 - A file that the model wrote itself with `create_file` or `replace_file` counts as read, as today.
 
 ## 5. What the user sees
@@ -119,7 +122,7 @@ Results: "moved a.md to the trash" and "moved a.md to docs/a.md".
 
 **`--ask --edits`** changes nothing on disk, and works as if. A deleted file has to be gone for later steps, and a moved one has to be at its new place: the workspace gets a set of paths that are gone, which listing, reading, searching, creating and moving treat as not there. Texts in the picture count as saved files, not as tabs. A binary file that was moved is gone from its old place and not visible at the new one, and yoke prints that. It prints "[to the trash: a.md]" with the lines, and "[moved: a.md to docs/a.md]".
 
-**In exports and in dialogs that are opened again** the calls are shown from their arguments, as there is no text. "a.md" is enough for deleting: the text was read before in the same dialog. TOOL-17 counts both as changes that were made.
+**In exports and in dialogs that are opened again** the calls are shown from their arguments, as there is no text. "a.md" is enough for deleting. TOOL-17 counts both as changes that were made.
 
 ## 6. Doing it
 
@@ -137,7 +140,7 @@ Each requirement has a test that fails without it. Above all:
 
 - a text of 64,000 characters is accepted, one of 64,001 is not, and 16,001 works; results are still cut at 16,000
 - every reason for refusing in 4.1 and 4.2, among them links, ignored places, files outside, a folder as target, another change of the same file in both orders
-- a file that was read only in part, or has changed since, is not deleted
+- a file that has changed since the question is not deleted
 - a merge in one step, with one question
 - the second of two deletions fails: the first comes back with its text and rights, and the written file is as before
 - moving back after a later failure
@@ -163,3 +166,15 @@ The thread for files gets the function for the trash from outside. Tests use one
 ## 8. Documents
 
 README ("Nothing can be moved, deleted or run", the list of what changes do, yolo mode), `docs/spec.md` (TOOL-87 to TOOL-95), `docs/architecture.md` if a module is named there, `docs/checks.md`. This document goes to `docs/archive/`.
+
+## 9. Appending (E)
+
+**`append_file_contents(from, to)`** adds all of `from` to the end of `to`, which is created if it is not there. `from` stays as it is.
+
+- `from`: a text file that `read_file` could read. Not one that is binary, empty or not valid UTF-8. It need not have been read. If its tab has unsaved text, that is what is added, as with `read_file`.
+- `to`: by the rules of `edit_file` if it is there, otherwise by those of `create_file`. A folder is refused with the path to use, as for a move.
+- If `to` does not end with a line end, one is added first. The text gets the line ends of `to`. A new or empty file keeps those of `from`.
+- Neither the file nor the result is larger than yoke changes (10 MB). There is no limit of 64,000 characters, as the model does not write the text.
+- It is a change like that of `edit_file`, so several build on each other, and the question counts it among them. The user sees all lines that are added.
+- `from` may not have another change *before* it in the same step. Deleting it *afterwards* is allowed, and is how files are merged. Then the text that was added is the one that is compared before it goes, so nothing is lost if another program writes to it meanwhile.
+- After it, the model has to read `to` before it replaces it.

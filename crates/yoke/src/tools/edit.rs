@@ -86,9 +86,7 @@ struct Flat {
 
 impl Flat {
     fn new(rope: &Rope, name: &str) -> Result<Self, String> {
-        if rope.len_bytes() > LARGEST {
-            return Err(format!("{name} is too large to be changed"));
-        }
+        is_small(rope, name)?;
         let whole = rope.to_string();
         let mut parts = whole.split("\r\n");
         let mut text = parts.next().unwrap_or_default().to_owned();
@@ -121,6 +119,14 @@ impl Flat {
         }
         places
     }
+}
+
+/// The error is for the model.
+pub fn is_small(rope: &Rope, name: &str) -> Result<(), String> {
+    if rope.len_bytes() > LARGEST {
+        return Err(format!("{name} is too large to be changed"));
+    }
+    Ok(())
 }
 
 /// Works out the replacement of `old`, which must be there exactly once.
@@ -202,6 +208,42 @@ pub fn create((path, name): (PathBuf, &str), text: &str, folder: Option<String>)
         new: text.to_owned(),
         text: Rope::from_str(text),
     }
+}
+
+/// Adds all of a text to the end of a file, on a line of its own. It gets the
+/// line ends of the file, if that has any text.
+pub fn append(
+    (rope, seen): (&Rope, Seen),
+    (path, name): (PathBuf, &str),
+    (added, from): (&Rope, &str),
+) -> Result<Change, String> {
+    let old = Flat::new(rope, name)?.text;
+    let added_text = Flat::new(added, from)?.text;
+    let format = Format::of(if old.is_empty() { added } else { rope });
+    let lines: Vec<_> = old.lines().collect();
+    let around = &lines[lines.len().saturating_sub(AROUND)..];
+    let mut shown: Vec<_> = around.iter().map(|line| marked(' ', line)).collect();
+    shown.extend(all_of(&added_text, '+'));
+    let ends = old.is_empty() || old.ends_with('\n');
+    let new = if ends { "" } else { "\n" }.to_owned() + &added_text;
+    let new = with_line_ends(&new, format.crlf);
+    let end = rope.len_chars();
+    let mut text = rope.clone();
+    text.insert(end, &new);
+    is_small(&text, &format!("{name} with {from}"))?;
+    Ok(Change {
+        kind: Kind::Edit,
+        folder: None,
+        path,
+        to: None,
+        seen,
+        name: name.to_owned(),
+        line: lines.len() + 1,
+        shown,
+        place: end..end,
+        new,
+        text,
+    })
 }
 
 /// All lines of a text, with their marks.

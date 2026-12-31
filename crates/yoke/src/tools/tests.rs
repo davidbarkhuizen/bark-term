@@ -136,7 +136,7 @@ fn a_call_that_makes_no_sense_is_explained() {
             "{}",
             "no tool named grep; available: list_files, read_file, search_files, edit_file, \
              create_file, replace_file, \
-             delete_file, move_file",
+             delete_file, move_file, append_file_contents",
         ),
         ("read_file", "[1]", "the arguments must be a JSON object"),
         (
@@ -729,7 +729,8 @@ fn edits_are_only_offered_if_they_are_allowed() {
             "create_file",
             "replace_file",
             "delete_file",
-            "move_file"
+            "move_file",
+            "append_file_contents"
         ]
     );
     let place = Place::new(&[("a", b"a")]);
@@ -1225,7 +1226,7 @@ fn only_a_file_that_was_read_in_full_is_replaced() {
     let wide = place.replace_after(&[("read_file", r#"{"path":"wide"}"#)], "wide", "x");
     assert_eq!(
         wide.result,
-        "error: wide has a line that is too long to read whole, so it cannot be replaced or deleted"
+        "error: wide has a line that is too long to read whole, so it cannot be replaced"
     );
 
     let outcome = place.replace_after(&[all], "./a.txt", "one\n2\nthree\n");
@@ -1358,7 +1359,7 @@ fn moved(from: &str, to: &str) -> String {
 }
 
 #[test]
-fn a_file_is_only_deleted_if_all_of_it_was_read() {
+fn a_file_is_deleted_without_reading_it_if_it_could_be_replaced() {
     use std::os::unix::fs::PermissionsExt;
     let mut place = Place::new(&[
         (".gitignore", b"*.env\n"),
@@ -1375,11 +1376,8 @@ fn a_file_is_only_deleted_if_all_of_it_was_read() {
     symlink("a.txt", place.path("link")).unwrap();
     fs::set_permissions(place.path("fixed"), fs::Permissions::from_mode(0o555)).unwrap();
     let delete = |place: &Place, path: &str| {
-        let read = gone(path);
-        let step = [("delete_file", &*read)];
-        place
-            .step_after(&[("read_file", &read)], &step, &["held"])
-            .remove(0)
+        let step = [("delete_file", &*gone(path))];
+        place.step_after(&[], &step, &["held"]).remove(0)
     };
     let outcome = delete(&place, "./a.txt");
     assert_eq!(outcome.result, "moved a.txt to the trash");
@@ -1415,23 +1413,12 @@ fn a_file_is_only_deleted_if_all_of_it_was_read() {
         ("../x", "there is no file ../x in the workspace"),
         (".", ". is a folder: use list_files"),
         ("binary", "binary is a binary file"),
-        (
-            "wide",
-            "wide has a line that is too long to read whole, so it cannot be replaced or deleted",
-        ),
     ] {
         assert_eq!(delete(&place, path).result, format!("error: {error}"));
     }
     assert!(!place.good("list_files", "{}").contains("Trash"));
-    let unread = "error: read all of a.txt first, as it is now. Several calls count together";
-    assert_eq!(place.bad("delete_file", &gone("a.txt")), unread);
-    let part = r#"{"path":"a.txt","line_count":1}"#;
-    let step = place.step_after(
-        &[("read_file", part)],
-        &[("delete_file", &gone("a.txt"))],
-        &[],
-    );
-    assert_eq!(step[0].result, unread);
+    // Not even one that could not be read whole.
+    assert!(!delete(&place, "wide").failed);
     // There is only a tab.
     place.open = vec![("tab", "text")];
     assert_eq!(
@@ -1570,4 +1557,120 @@ fn a_file_that_goes_away_has_no_other_change_in_the_step() {
     let error =
         "error: a has unsaved text of the user, so nothing can be deleted in the same reply";
     assert_eq!(results, [error.to_owned(), format!("error: {NOT_MADE}")]);
+}
+
+#[test]
+fn a_file_is_added_to_the_end_of_another() {
+    let place = Place::new(&[
+        (".gitignore", b"*.env\n"),
+        ("a", b"one\r\ntwo"),
+        ("b", b"b1\nb2\nb3"),
+        ("crlf", b"x\r\n"),
+        ("empty", b""),
+        ("latin", b"caf\xe9\n"),
+        ("binary", b"a\0b"),
+        ("x.env", b"secret"),
+        ("docs/c", b"c\n"),
+        ("unsaved", b"a\n"),
+    ]);
+    symlink("a", place.path("link")).unwrap();
+    let add = |from: &str, to: &str| place.call("append_file_contents", &moved(from, to));
+    let text = |outcome: &Outcome| outcome.change.as_ref().unwrap().text.to_string();
+
+    // Nothing of it was read. It begins on a line of its own.
+    let outcome = add("a", "b");
+    assert_eq!(outcome.result, "changed b at line 4, and saved it");
+    assert_eq!(outcome.label, "append_file_contents a to b, 2 lines");
+    assert_eq!(text(&outcome), "b1\nb2\nb3\none\ntwo");
+    let change = outcome.change.unwrap();
+    assert_eq!(change.kind, Kind::Edit);
+    assert_eq!(change.shown, ["  b2", "  b3", "+ one", "+ two"]);
+    assert_eq!(text(&add("b", "crlf")), "x\r\nb1\r\nb2\r\nb3");
+    assert_eq!(text(&add("a", "empty")), "one\r\ntwo");
+    let new = add("a", "new/d");
+    assert_eq!(
+        (&*new.result, &*text(&new)),
+        ("created new/d", "one\r\ntwo")
+    );
+    assert_eq!(new.change.unwrap().folder.as_deref(), Some("new/"));
+
+    for (from, to, error) in [
+        ("a", "a", "from and to are the same file"),
+        ("a", "link", "from and to are the same file"),
+        ("empty", "b", "empty is empty, so there is nothing to add"),
+        (
+            "latin",
+            "b",
+            "latin is not valid UTF-8, so it cannot be added to a file",
+        ),
+        ("binary", "b", "binary is a binary file"),
+        ("a", "binary", "binary is a binary file"),
+        ("a", "latin", "latin cannot be changed"),
+        ("a", "unsaved", "unsaved cannot be changed"),
+        ("a", ".gitignore", ".gitignore cannot be changed"),
+        ("a", "x.env", "x.env cannot be created"),
+        ("a", "../d", "../d cannot be created"),
+        ("x.env", "b", "there is no file x.env in the workspace"),
+        ("none", "b", "there is no file none in the workspace"),
+        ("docs", "b", "docs is a folder: use list_files"),
+        (
+            "a",
+            "docs",
+            "docs is a folder. Give the whole new path, such as docs/a",
+        ),
+    ] {
+        let result = add(from, to).result;
+        assert_eq!(result, format!("error: {error}"), "{from} {to}");
+    }
+}
+
+#[test]
+fn files_are_merged_by_adding_and_deleting_them() {
+    let place = Place::new(&[("a", b"a\n"), ("b", b"b\n"), ("c", b"c\n")]);
+    let run = |calls: &[(&str, &str)], held: &[&str]| place.step_after(&[], calls, held);
+    let results = |outcomes: Vec<Outcome>| -> Vec<String> {
+        outcomes.into_iter().map(|o| o.result).collect()
+    };
+    let (a, b) = (moved("a", "new"), moved("b", "new"));
+    let merge = [
+        ("append_file_contents", &*a),
+        ("delete_file", &*gone("a")),
+        ("append_file_contents", &*b),
+        ("delete_file", &*gone("b")),
+    ];
+    let outcomes = run(&merge, &[]);
+    assert!(outcomes.iter().all(|o| !o.failed), "{outcomes:?}");
+    let last = outcomes[2].change.as_ref().unwrap();
+    assert_eq!(
+        (last.text.to_string(), last.seen),
+        ("a\nb\n".into(), Seen::New)
+    );
+
+    // Into one that is there, with an edit of what was added.
+    let (a, b) = (moved("a", "c"), moved("b", "c"));
+    let change = edit("c", "a\nb", "a and b");
+    let calls = [
+        ("append_file_contents", &*a),
+        ("append_file_contents", &*b),
+        ("edit_file", &*change),
+    ];
+    let outcomes = run(&calls, &[]);
+    let texts = outcomes.iter().map(|o| o.change.as_ref().unwrap());
+    let texts: Vec<_> = texts.map(|c| c.text.to_string()).collect();
+    assert_eq!(texts, ["c\na\n", "c\na\nb\n", "c\na and b\n"]);
+
+    // What another call changes or takes away is not added.
+    let (change, away) = (edit("a", "a", "x"), gone("a"));
+    let error = "error: a has another change in this reply. Do one of them in the next step";
+    for first in [("edit_file", &*change), ("delete_file", &*away)] {
+        let step = results(run(&[first, ("append_file_contents", &a)], &[]));
+        assert_eq!(step, [format!("error: {NOT_MADE}"), error.into()]);
+    }
+    let error =
+        "error: c has unsaved text of the user, so nothing can be deleted in the same reply";
+    let step = [("append_file_contents", &*a), ("delete_file", &*away)];
+    assert_eq!(
+        results(run(&step, &["c"])),
+        [format!("error: {NOT_MADE}"), error.into()]
+    );
 }
