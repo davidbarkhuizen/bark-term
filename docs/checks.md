@@ -340,6 +340,7 @@ The tab, for both servers:
 18. With tools and edits on `ask`, choose each answer of the stand-in in **Change LLM Approval**, and ask for a change each time. The header names the answer. `ask` asks, `allow` changes the file without a question, and with `refuse` nothing changes and the row says why.
 19. Export a dialog with tools in all four ways. Look at the Markdown with `F8` and on GitHub, with a made-up dialog. Look at the HTML in Firefox and Chromium: narrow and wide, light and dark, folded and open, and with the network panel open, which stays empty except for the file.
 20. With web-tool-service and SearXNG running, and `web` and `pdf` on `offer`, ask for something that needs a search, and for something in a scanned PDF. Each search and address is shown before it is sent. Stop the service, and begin another dialog: the header says that there is no server, and the dialog works.
+21. With tools on `on` and edits allowed, ask for a text file to be added to another and then deleted. Nothing happens before `c`. Then the text is in the other file, and the old file is in the trash of the desktop.
 
 ### Results on 29 December 2026
 
