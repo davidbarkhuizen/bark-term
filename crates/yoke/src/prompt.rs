@@ -4,6 +4,7 @@ use yoke_tui::Field;
 use yoke_workspace::tree::Kind;
 use yoke_workspace::{Copy, Fingerprint};
 
+use crate::approval::Approval;
 use crate::command::{COMMANDS, Command, Keymap, Movement};
 use crate::disk::Id;
 use crate::llm::Tools;
@@ -39,6 +40,8 @@ pub enum Action {
     LlmModel(String),
     LlmThinking(Option<String>),
     LlmTools(Tools),
+    /// For all dialogs.
+    Approval(Approval),
     /// About what the tools found in this dialog.
     Tools(Id, ToolAnswer),
     /// Whether the changes that a model proposes in this dialog are made.

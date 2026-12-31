@@ -368,6 +368,16 @@ TOOL-18 to TOOL-28 are proposed in [the specification of tools for assembler](sp
 | APPR-5 | Yolo mode takes away questions, not limits: what tools cannot reach today, they cannot reach then |
 | APPR-6 | Each action says in the dialog, and in its file, who allowed it |
 | APPR-7 | With yolo mode off and no classifier, everything is as before |
+| APPR-8 | Approval is by the settings, by the classifier or by yolo mode, for all dialogs. The user can change it in the palette and in `llm.toml` |
+| APPR-9 | The classifier is asked only where the settings would ask the user. It can never allow what is `off`, nor what tools cannot reach |
+| APPR-10 | It answers allow, refuse or ask, with a reason. The user sees the reason. The model does not |
+| APPR-11 | It gets the action as yoke knows it, whole. It does not get what the model wrote to explain it |
+| APPR-12 | yoke stays usable while it decides, and `Esc` stops it |
+| APPR-13 | If it fails or takes too long, the user is asked |
+| APPR-14 | An answer counts only for exactly what it was given, and only while the settings still allow it |
+| APPR-15 | The dialog and its file say what the classifier answered, also if it refused, or asked and the user then decided |
+| APPR-16 | While the classifier is a stand-in, every dialog says so and names its answer. Nobody can take it for a check |
+| APPR-17 | With the answer `ask`, everything is as with the settings alone, except for what the header, the question and the file say |
 
 **The workspace** is the folder that is open.
 
@@ -378,7 +388,7 @@ TOOL-18 to TOOL-28 are proposed in [the specification of tools for assembler](sp
 | WORK-3 | Dialogs from yoke 0.1 are refused with a message that says why, and are not listed. Their files stay where they are |
 | WORK-4 | Git's rules apply exactly as before: what Git ignores is not searched, not replaced in, and not reachable for a model |
 
-The details and reasons are in the specifications of [dialogs](archive/spec-llm-dialog.md), [the system prompt](archive/spec-llm-system-prompt.md), [tools](archive/spec-llm-tools.md), [toolboxes](archive/spec-llm-toolboxes.md), [the first boxes](archive/spec-llm-first-boxes.md), [changes](archive/spec-llm-edits.md), [new files](archive/spec-llm-create-file.md), [approval](archive/spec-llm-approval.md) and [the workspace](archive/spec-workspace.md).
+The details and reasons are in the specifications of [dialogs](archive/spec-llm-dialog.md), [the system prompt](archive/spec-llm-system-prompt.md), [tools](archive/spec-llm-tools.md), [toolboxes](archive/spec-llm-toolboxes.md), [the first boxes](archive/spec-llm-first-boxes.md), [changes](archive/spec-llm-edits.md), [new files](archive/spec-llm-create-file.md), [approval](archive/spec-llm-approval.md), [the wiring for a classifier](archive/spec-llm-classifier.md) and [the workspace](archive/spec-workspace.md).
 
 ## 5. Quality targets
 

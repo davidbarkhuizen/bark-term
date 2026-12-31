@@ -17,9 +17,6 @@ use crate::app::{Dialog, Edges, Focus, Page, Results, Row, Side, Tree, tree_move
 use crate::document::Document;
 use crate::prompt::{FindBar, Menu, Prompt};
 
-/// At the beginning of the header of a dialog, while nothing is asked.
-const YOLO: &str = " YOLO ";
-
 /// Rows of a list above the bottom line.
 const LIST: u16 = 12;
 
@@ -148,12 +145,12 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         let [header, messages, line, message] = Dialog::places(text, rows);
         if !header.is_empty() {
             let mut rest = header;
-            if dialog.is_yolo() {
+            if let Some(text) = dialog.mark() {
                 let mark = Rect {
-                    width: header.width.min(YOLO.len() as u16),
+                    width: header.width.min(text.len() as u16),
                     ..header
                 };
-                fill(screen, mark, YOLO, theme.warning);
+                fill(screen, mark, &text, theme.warning);
                 rest.x += mark.width;
                 rest.width -= mark.width;
             }

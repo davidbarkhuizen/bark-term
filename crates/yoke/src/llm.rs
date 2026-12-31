@@ -21,6 +21,7 @@ use yoke_tui::printable;
 use yoke_workspace::{OpenText, Store};
 
 use self::workspaces::{Instructions, Toolboxes};
+use crate::approval::{Approval, Classifier, Decision};
 use crate::config;
 use crate::system;
 use crate::tools::external::{self, Asking, PROVIDER, Proxy};
@@ -42,8 +43,8 @@ pub struct Settings {
     toolboxes: Toolboxes,
     instructions: Instructions,
     external: Proxy,
-    /// New sessions begin in yolo mode.
-    yolo: bool,
+    /// New sessions begin with it.
+    approval: Approval,
 }
 
 /// What a server is doing before a reply begins.
@@ -108,7 +109,7 @@ impl Default for Settings {
             toolboxes: Toolboxes::default(),
             instructions: Instructions::default(),
             external: Proxy::default(),
-            yolo: false,
+            approval: Approval::Settings,
         }
     }
 }
@@ -122,6 +123,7 @@ impl Settings {
 
     fn parse(text: &str) -> Result<Self, String> {
         let mut settings = Self::default();
+        let mut stand_in = Decision::Ask;
         for (section, values) in config::table(text)? {
             if section == "server" {
                 let kind = values.as_str().and_then(kind);
@@ -129,10 +131,14 @@ impl Settings {
                 continue;
             }
             if section == "approval" {
-                settings.yolo = match values.as_str() {
-                    Some("settings") => false,
-                    Some("yolo") => true,
-                    _ => return Err("approval must be \"settings\" or \"yolo\"".into()),
+                settings.approval = match values.as_str() {
+                    Some("settings") => Approval::Settings,
+                    Some("classifier") => Approval::Classifier(Classifier::StandIn(stand_in)),
+                    Some("yolo") => Approval::Yolo,
+                    _ => {
+                        let error = "approval must be \"settings\", \"classifier\" or \"yolo\"";
+                        return Err(error.into());
+                    }
                 };
                 continue;
             }
@@ -158,6 +164,15 @@ impl Settings {
                         settings.external = proxy.map_err(|e| format!("external-llm: {e}"))?;
                     }
                 }
+                "classifier" => {
+                    for (name, value) in values {
+                        if name != "stand-in" {
+                            return Err(unknown(&name));
+                        }
+                        let answer = value.as_str().and_then(Decision::parse);
+                        stand_in = answer.ok_or("stand-in must be ask, allow or refuse")?;
+                    }
+                }
                 "deepseek" => settings
                     .deepseek
                     .set(values, |name, _| Err(unknown(name)))?,
@@ -180,6 +195,10 @@ impl Settings {
                 })?,
                 _ => return Err(format!("there is no section \"{section}\"")),
             }
+        }
+        // In whichever order they are in the file.
+        if let Approval::Classifier(Classifier::StandIn(answer)) = &mut settings.approval {
+            *answer = stand_in;
         }
         if !matches!(
             settings.deepseek.think.as_deref(),
@@ -213,8 +232,8 @@ pub struct Start {
     pub instructions: Instructions,
     /// For questions to another model.
     pub external: Proxy,
-    /// The settings turn on yolo mode, which is for all dialogs.
-    pub yolo: bool,
+    /// What the settings say about it. It is for all dialogs.
+    pub approval: Approval,
     context: Option<u32>,
 }
 
@@ -279,7 +298,7 @@ pub fn start(folder: &Path, want: Option<Want>) -> Result<Start, String> {
         toolboxes: settings.toolboxes,
         instructions: settings.instructions,
         external: settings.external,
-        yolo: settings.yolo,
+        approval: settings.approval,
         context,
     })
 }
@@ -291,8 +310,9 @@ pub const TEMPLATE: &str = "\
 # The server: \"deepseek\", or \"ollama\" for your own.
 server = \"deepseek\"
 
-# Who approves what a model does: \"settings\" for what is set below, or \"yolo\"
-# to allow everything without a question, also what is off below.
+# Who approves what a model does: \"settings\" for what is set below,
+# \"classifier\", or \"yolo\" to allow everything without a question, also what is
+# off below.
 # approval = \"yolo\"
 
 [deepseek]
@@ -340,6 +360,12 @@ address = \"http://127.0.0.1:8081\"
 # folder = \"~/code/example\"
 # time = \"open\"
 
+# There is no real classifier yet. With approval = \"classifier\", a stand-in
+# gives the same answer to everything that you would be asked, without looking
+# at it: ask (you decide, as with the settings), allow or refuse.
+# [classifier]
+# stand-in = \"ask\"
+
 # What you want every model to know, or every model in a workspace. It
 # is told already which model it is, and that it works with a user in yoke.
 # [prompt]
@@ -349,9 +375,9 @@ address = \"http://127.0.0.1:8081\"
 # instructions = \"Explain each change.\"
 ";
 
-/// Whether the settings turn on yolo mode, if they can be read.
-pub fn check(text: &str) -> Result<bool, String> {
-    Settings::parse(text).map(|settings| settings.yolo)
+/// What the settings say about approval, if they can be read.
+pub fn check(text: &str) -> Result<Approval, String> {
+    Settings::parse(text).map(|settings| settings.approval)
 }
 
 pub fn kind_name(kind: Kind) -> &'static str {
@@ -867,11 +893,25 @@ mod tests {
         );
         let settings = Settings::parse("server = 'ollama'").unwrap();
         assert_eq!(settings.server, Kind::Ollama);
-        assert!(!settings.yolo && check("approval = 'yolo'") == Ok(true));
+        assert_eq!(settings.approval, Approval::Settings);
+        let stand_in = |answer| Ok(Approval::Classifier(Classifier::StandIn(answer)));
+        for (text, expected) in [
+            ("approval = 'yolo'", Ok(Approval::Yolo)),
+            ("approval = 'classifier'", stand_in(Decision::Ask)),
+            (
+                "approval = 'classifier'\n[classifier]\nstand-in = 'allow'",
+                stand_in(Decision::Allow),
+            ),
+            ("[classifier]\nstand-in = 'refuse'", Ok(Approval::Settings)),
+        ] {
+            assert_eq!(check(text), expected, "{text}");
+        }
         for (text, expected) in [
             ("[ollama]\nx =", "line 2"),
             ("model = 'x'", "no setting \"model\""),
             ("approval = 'on'", "approval must be"),
+            ("[classifier]\nstand-in = 'yes'", "stand-in must be"),
+            ("[classifier]\nmodel = 'x'", "no setting \"model\""),
             ("server = 'other'", "server must be"),
             ("[other]", "no section \"other\""),
             ("[deepseek]\naddress = 'http://x'", "no setting \"address\""),

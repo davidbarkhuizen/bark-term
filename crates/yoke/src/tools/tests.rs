@@ -369,6 +369,7 @@ fn results_must_leave_room_in_the_context() {
         change: None,
         asks: None,
         by: None,
+        verdict: None,
     };
     let used = |read| Usage { read, written: 100 };
     let outcomes = [outcome.clone(), outcome];

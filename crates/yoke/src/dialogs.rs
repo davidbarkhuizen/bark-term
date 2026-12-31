@@ -16,7 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use yoke_llm::{Call, Kind, Usage};
 
-use crate::approval::By;
+use crate::approval::{By, Decision, Verdict};
 use crate::disk::Id;
 use crate::llm::{self, Tools};
 use crate::tools::{Boxes, Outcome, external, is_edit};
@@ -83,6 +83,11 @@ fn call_to_json((call, outcome): &(Call, Outcome)) -> Value {
         "failed": outcome.failed,
         "why": outcome.why,
         "by": outcome.by.map(By::name),
+        "verdict": outcome.verdict.as_ref().map(|verdict| json!({
+            "from": verdict.from,
+            "answer": verdict.answer.name(),
+            "reason": verdict.reason,
+        })),
     })
 }
 
@@ -133,6 +138,18 @@ impl Step {
             let result = text(&line["result"])?;
             let mut outcome = Outcome::again(&call, result, failed, text(&line["why"]));
             outcome.by = line["by"].as_str().and_then(By::parse);
+            let verdict = &line["verdict"];
+            outcome.verdict = verdict["answer"]
+                .as_str()
+                .and_then(Decision::parse)
+                .zip(text(&verdict["from"]).zip(text(&verdict["reason"])))
+                .map(|(answer, (from, reason))| {
+                    Box::new(Verdict {
+                        from,
+                        answer,
+                        reason,
+                    })
+                });
             Some((call, outcome))
         });
         Some(Self {

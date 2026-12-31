@@ -33,6 +33,7 @@ use yoke_workspace::{
     Contents, Copy, Fingerprint, LoadError, Loaded, SaveError, SearchEvent, Store, absolute_var,
 };
 
+use crate::approval::{self, Approval, Judge};
 use crate::command::{Command, Key, Keymap, Movement, page};
 use crate::config::{self, Files, Settings};
 use crate::dialogs;
@@ -202,10 +203,15 @@ pub struct App {
     flow: Option<Flow>,
     /// Copies left by editors that have ended.
     copies: Vec<Copy>,
-    /// What a model does is allowed without a question, in every dialog.
-    yolo: bool,
+    /// Who approves what a model does, in every dialog.
+    approval: Approval,
     /// What the settings said about that when they were last read.
-    yolo_set: bool,
+    approval_set: Approval,
+    /// What yolo mode took the place of.
+    before_yolo: Approval,
+    judge: Judge,
+    /// How long that may take.
+    patience: Duration,
     places: Places,
     pub focus: Focus,
     find: Find,
@@ -318,8 +324,11 @@ impl App {
             held: VecDeque::new(),
             flow: None,
             copies: Vec::new(),
-            yolo: false,
-            yolo_set: false,
+            approval: Approval::Settings,
+            approval_set: Approval::Settings,
+            before_yolo: Approval::Settings,
+            judge: approval::judge(),
+            patience: approval::PATIENCE,
             places: Places::default(),
             focus: Focus::Editor,
             find: Find::default(),
@@ -1286,7 +1295,7 @@ impl App {
                 result
             }
             ConfigFile::Keys => config::parse_keys(&text()).map(|keys| self.keys = keys),
-            ConfigFile::Llm => llm::check(&text()).map(|yolo| self.llm_settings_saved(yolo)),
+            ConfigFile::Llm => llm::check(&text()).map(|set| self.llm_settings_saved(set)),
             ConfigFile::Theme(name) => match self.theme_saved(&name, &text()) {
                 Some(result) => result,
                 None => return,
@@ -1801,7 +1810,8 @@ impl App {
             Command::ChangeThinking => self.change_thinking(),
             Command::ChangeTools => self.change_tools(),
             Command::ToggleEdits => self.toggle_edits(),
-            Command::ToggleYolo => self.set_yolo(!self.yolo),
+            Command::ChangeApproval => self.change_approval(),
+            Command::ToggleYolo => self.toggle_yolo(),
             Command::DeleteLeft if self.detach() => {}
             Command::Attach => self.attach(),
             Command::CopyReply => {
@@ -2362,6 +2372,7 @@ impl App {
             Action::LlmModel(model) => self.use_model(model),
             Action::LlmThinking(think) => self.use_thinking(think),
             Action::LlmTools(tools) => self.use_tools(tools),
+            Action::Approval(approval) => self.set_approval(approval),
             Action::Tools(id, answer) => self.answer_about_tools(id, answer),
             Action::Edits(id, agreed) => self.answer_about_changes(id, agreed),
             Action::Outside(id, question, agreed) => {
