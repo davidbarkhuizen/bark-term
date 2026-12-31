@@ -21,31 +21,13 @@ impl Run {
 
     #[track_caller]
     fn asks_to_fetch(&mut self) {
-        self.until("question", |app| app.prompt.is_some());
-        let expected = "Let fetch_url send this to any site? url: https://a.example/us";
-        assert_eq!(self.question(), expected);
+        self.asks("Let fetch_url send this to any site? url: https://a.example/us");
     }
 
     /// The next call, while the editor goes on.
     #[track_caller]
     fn put(&mut self, fake: &Fake) -> Put {
-        let end = Instant::now() + Duration::from_secs(10);
-        loop {
-            if let Ok(put) = fake.calls.try_recv() {
-                return put;
-            }
-            assert!(Instant::now() < end, "no call: {:?}", self.app.notice);
-            if let Ok(message) = self.messages.recv_timeout(Duration::from_millis(5)) {
-                self.app.handle(message);
-            }
-        }
-    }
-
-    fn ends(&mut self, asked: Asked, text: &str) {
-        let mut asked = asked;
-        asked.reply(text);
-        asked.end();
-        self.until("reply", |app| !front(app).is_replying());
+        self.wait("call", |_| fake.calls.try_recv().ok())
     }
 }
 
@@ -85,8 +67,10 @@ fn a_page_is_fetched_after_the_user_has_agreed() {
     run.ends(third, "us");
 
     let lines = run.kept();
-    let from: Vec<_> = lines[1..].iter().map(|l| l["from"].clone()).collect();
-    assert_eq!(from, ["user", "servers", "asked", "step", "step", "model"]);
+    assert_eq!(
+        run.kinds(),
+        ["user", "servers", "asked", "step", "step", "model"]
+    );
     assert_eq!(lines[1]["boxes"]["web"], "open");
     assert_eq!(lines[3]["to"], "any site");
     assert_eq!(lines[3]["question"], "url: https://a.example/us");
@@ -191,7 +175,7 @@ fn stopping_ends_a_call_and_the_search_for_servers() {
     run.answer("w");
     let put = run.put(&fake);
     run.press("esc");
-    run.until("stopped", |app| !front(app).is_replying());
+    run.ended();
     put.closed();
     run.shows("us: sent, but there is no answer");
 
@@ -202,7 +186,7 @@ fn stopping_ends_a_call_and_the_search_for_servers() {
     run.send("who?");
     run.header("looking for tool servers");
     run.press("esc");
-    run.until("stopped", |app| !front(app).is_replying());
+    run.ended();
     drop(held);
     run.quiet();
     assert!(asked.try_recv().is_err());

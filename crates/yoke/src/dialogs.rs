@@ -680,41 +680,58 @@ fn file_name(at: SystemTime) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::tools::external;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::mpsc::Receiver;
 
-    fn exchange(question: &str, reply: &str, end: End) -> Exchange {
+    /// With a small model on this machine, and nothing else that matters.
+    pub fn plain(question: &str, reply: &str, end: Option<End>) -> Exchange {
         Exchange {
             question: question.into(),
+            asked: None,
+            attached: Vec::new(),
+            kind: Kind::Ollama,
+            model: "small".into(),
+            think: None,
+            tools: Tools::Off,
+            edits: false,
+            yolo: false,
+            keeps: true,
+            note: None,
+            boxes: Boxes::default(),
+            served: Served::default(),
+            system: String::new(),
+            steps: Vec::new(),
+            thinking: String::new(),
+            reply: reply.into(),
+            usage: None,
+            end,
+        }
+    }
+
+    fn exchange(question: &str, reply: &str, end: End) -> Exchange {
+        Exchange {
             asked: Some(UNIX_EPOCH + Duration::from_secs(1_798_553_002)),
             attached: vec![Attachment {
                 name: "a.rs, line 2".into(),
                 text: "x\n".into(),
             }],
-            kind: Kind::Ollama,
-            model: "small".into(),
             think: Some("low".into()),
-            tools: Tools::Off,
-            edits: false,
-            yolo: false,
-            keeps: true,
             note: Some("[yoke: before]".into()),
-            boxes: Boxes::default(),
-            served: Served::default(),
             system: "be kind".into(),
-            steps: Vec::new(),
             thinking: "hm".into(),
-            reply: reply.into(),
             usage: Some(Usage {
                 read: 1,
                 written: 2,
             }),
-            end: Some(end),
+            ..plain(question, reply, Some(end))
         }
     }
+
+    /// The first line of a file.
+    const HEAD: &str = "{\"yoke_dialog\":3,\"workspace\":\"/p\"}\n";
 
     struct Keeper(Sender<Job>, Receiver<Done>);
 
@@ -904,7 +921,7 @@ mod tests {
             step.asked_line(1, &asks("two")),
         ];
         assert!(start[1].contains(r#""question":"one""#) && start[1].contains("brave.ai"));
-        let head = "{\"yoke_dialog\":3,\"workspace\":\"/p\"}\n".to_owned() + &start.concat();
+        let head = HEAD.to_owned() + &start.concat();
         let file = place.path().join("a.jsonl");
         let read = |id, more: &str| {
             fs::write(&file, head.clone() + more).unwrap();
@@ -1027,7 +1044,7 @@ mod tests {
             sent: true,
             note: Some("[yoke: soon]".into()),
         };
-        let head = "{\"yoke_dialog\":3,\"workspace\":\"/p\"}\n".to_owned();
+        let head = HEAD.to_owned();
         let begun = head + &one.question_line() + &step.line() + &one.reply_line() + &step.line();
         let file = place.path().join("a.jsonl");
         // yoke ended after the second step.

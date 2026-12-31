@@ -215,22 +215,37 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    fn request(width: u16, parts: &[Part]) -> DialogRequest {
+        DialogRequest {
+            version: 1,
+            width,
+            tab: 4,
+            theme: Theme::TERMINAL,
+            parts: parts.to_vec(),
+        }
+    }
+
+    fn part(show: Show, text: &str) -> Part {
+        Part {
+            show,
+            text: text.into(),
+        }
+    }
+
+    fn rows(sheet: &Sheet) -> Vec<String> {
+        let row = |row: &Row| row.pieces.iter().map(|p| &*p.text).collect();
+        sheet.rows.iter().map(row).collect()
+    }
+
     #[test]
     fn tabs_look_like_spaces_and_are_copied_as_tabs() {
         let source = "\tone\ttwo  \t three\n\t\n\n日\t\tfour\tfive";
         for width in 1..40 {
-            let request = DialogRequest {
-                version: 1,
-                width,
-                tab: 4,
-                theme: Theme::TERMINAL,
-                parts: Vec::new(),
-            };
+            let request = request(width, &[]);
             let look = |text: &str| -> Vec<String> {
                 let sheet = plain(text, request.theme.text, &request);
-                let rows = sheet.rows.iter();
-                let row = |row: &Row| row.pieces.iter().map(|p| &*p.text).collect::<String>();
-                rows.map(|r| row(r).trim_end().to_owned()).collect()
+                let rows = rows(&sheet).into_iter();
+                rows.map(|row| row.trim_end().to_owned()).collect()
             };
             assert_eq!(look(source), look(&source.replace('\t', "    ")), "{width}");
             if width < 7 {
@@ -246,10 +261,6 @@ mod tests {
 
     #[test]
     fn rows_are_found_again_in_another_width() {
-        let part = |show, text: &str| Part {
-            show,
-            text: text.into(),
-        };
         let long = "word ".repeat(30);
         let reply = format!("# {long}\n\n{long}\n{long}\n\n- a\n- {long}\n\n```\na\nb\n```");
         let parts = [
@@ -262,13 +273,7 @@ mod tests {
             part(Show::Plain, "last"),
         ];
         let sheet = |width| {
-            let request = DialogRequest {
-                version: 1,
-                width,
-                tab: 4,
-                theme: Theme::TERMINAL,
-                parts: parts.to_vec(),
-            };
+            let request = request(width, &parts);
             let laid_out = |part: &Part| (part.clone(), lay_out(part, &request));
             joined(&parts.iter().map(laid_out).collect::<Vec<_>>(), &request)
         };
@@ -288,21 +293,9 @@ mod tests {
     #[test]
     fn a_question_is_beside_its_mark() {
         let look = |text: &str, width| -> (Vec<String>, String) {
-            let request = DialogRequest {
-                version: 1,
-                width,
-                tab: 4,
-                theme: Theme::TERMINAL,
-                parts: Vec::new(),
-            };
-            let part = Part {
-                show: Show::Question,
-                text: text.into(),
-            };
-            let sheet = lay_out(&part, &request);
-            let row = |row: &Row| row.pieces.iter().map(|p| &*p.text).collect::<String>();
-            let rows = sheet.rows.iter().map(row).collect();
-            (rows, sheet.text(sheet.place(0, 0), sheet.end()))
+            let request = request(width, &[]);
+            let sheet = lay_out(&part(Show::Question, text), &request);
+            (rows(&sheet), sheet.text(sheet.place(0, 0), sheet.end()))
         };
         let text = "\none two three\n\n\te\u{301}";
         for width in 1..40 {
@@ -321,10 +314,6 @@ mod tests {
     fn parts_are_laid_out_by_themselves() {
         let (send, sheets) = channel();
         let worker = start_dialog(move |sheet| drop(send.send(sheet)));
-        let part = |show, text: &str| Part {
-            show,
-            text: text.into(),
-        };
         let mut parts = vec![
             part(Show::Name, "You"),
             part(Show::Plain, "# not a heading\n\n  a\tb"),
@@ -338,10 +327,7 @@ mod tests {
             version += 1;
             let request = DialogRequest {
                 version,
-                width,
-                tab: 4,
-                theme: Theme::TERMINAL,
-                parts: parts.to_vec(),
+                ..request(width, parts)
             };
             worker.send(request).unwrap();
             let sheet = sheets.recv_timeout(Duration::from_secs(10)).unwrap();

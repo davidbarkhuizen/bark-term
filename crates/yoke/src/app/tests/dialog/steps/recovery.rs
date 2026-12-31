@@ -1,6 +1,5 @@
 //! What is left of a question that was interrupted.
 
-use super::edits::edit;
 use super::*;
 
 const LIST: (&str, &str) = ("list_files", "{}");
@@ -28,21 +27,6 @@ impl Asked {
     }
 }
 
-impl Run {
-    fn stopped(&mut self) {
-        self.until("stopped", |app| !front(app).is_replying());
-    }
-
-    fn reopen(&mut self) {
-        let file = fs::read_dir(self.path("state/dialogs")).unwrap().next();
-        let file = file.unwrap().unwrap().path();
-        self.press("ctrl+w");
-        self.app.open_dialog(file);
-        self.until("opened", |app| app.wait.is_none());
-        self.header("small");
-    }
-}
-
 #[test]
 fn enter_goes_on_in_the_same_round() {
     let (mut run, asked) = workspace("tools = 'on'");
@@ -62,7 +46,7 @@ fn enter_goes_on_in_the_same_round() {
     let again = run.next(&asked);
     assert_eq!(again.body, body);
     again.fails_after_half();
-    run.stopped();
+    run.ended();
     run.shows("1 step is kept. Enter");
     run.press("enter");
     let again = run.next(&asked);
@@ -89,7 +73,7 @@ fn enter_goes_on_in_the_same_round() {
     assert_eq!(last.results()[3], format!("error: {}", tools::NO_MORE));
     let body = last.body.clone();
     run.press("esc");
-    run.stopped();
+    run.ended();
     // What was over stays over.
     run.press("enter");
     last = run.next(&asked);
@@ -109,7 +93,7 @@ fn another_message_takes_the_steps_along_with_a_note() {
     run.send("one");
     run.next(&asked).call(&[READ, LIST]);
     run.next(&asked).fails_after_half();
-    run.stopped();
+    run.ended();
     run.shows("content_filter. 1 step is");
     run.send("look again");
     let second = run.next(&asked);
@@ -132,7 +116,7 @@ fn another_message_takes_the_steps_along_with_a_note() {
     // Without a step, the question comes back, and the note is not lost.
     run.press("esc");
     second.closed();
-    run.stopped();
+    run.ended();
     assert_eq!(run.text(), "look again");
     run.press("enter");
     let mut third = run.next(&asked);
@@ -202,7 +186,7 @@ fn going_on_needs_what_the_steps_are_made_of() {
     run.next(&asked).call(&[READ]);
     run.next(&asked);
     run.press("esc");
-    run.stopped();
+    run.ended();
     run.app.use_tools(Tools::Off);
     run.shows("1 step is kept, but not sent while tools are off]");
     run.press("enter");
@@ -212,7 +196,7 @@ fn going_on_needs_what_the_steps_are_made_of() {
     assert_eq!(without.messages().len(), 1);
     assert_eq!(without.said(), "without");
     run.press("esc");
-    run.stopped();
+    run.ended();
     for _ in 0.."without".len() {
         run.press("backspace");
     }
@@ -224,7 +208,7 @@ fn going_on_needs_what_the_steps_are_made_of() {
     run.next(&asked).call(&[READ]);
     run.next(&asked);
     run.press("esc");
-    run.stopped();
+    run.ended();
     run.app.run_command(Command::ToggleEdits);
     run.press("enter");
     let next = run.next(&asked);
@@ -261,7 +245,7 @@ fn a_server_that_is_away_is_waited_for() {
     second = run.next(&asked);
     assert_eq!(second.body, body);
     // The change was made once, and nothing is left of the half replies.
-    assert_eq!(run.on_disk("a.txt"), "text\nmore\n");
+    assert_eq!(run.file("a.txt"), "text\nmore\n");
     assert!(!run.screen().concat().contains("half"));
     second.call(&[READ]);
     // A whole reply begins the count again.
@@ -273,8 +257,7 @@ fn a_server_that_is_away_is_waited_for() {
     last.end();
     run.shows("done");
     run.shows("3 requests");
-    let from: Vec<_> = run.kept()[1..].iter().map(|l| l["from"].clone()).collect();
-    assert_eq!(from, ["user", "step", "step", "model"]);
+    assert_eq!(run.kinds(), ["user", "step", "step", "model"]);
 }
 
 #[test]
@@ -286,7 +269,7 @@ fn replies_that_keep_breaking_off_hold_the_question() {
     for _ in 0..5 {
         run.next(&asked).breaks_off();
     }
-    run.stopped();
+    run.ended();
     run.shows("row. 1 step is kept. Enter goes on");
     run.quiet();
     assert!(asked.try_recv().is_err());
@@ -327,7 +310,7 @@ fn the_user_sees_the_pause_and_can_end_it() {
     run.header("again in");
     run.shows("ended the reply early. 1 try, 1");
     run.press("esc");
-    run.stopped();
+    run.ended();
     run.shows("[stopped. 1 step is kept.");
     assert_eq!(run.text(), "");
 
@@ -348,7 +331,7 @@ fn without_a_step_the_question_comes_back_from_a_pause() {
     drop(run.next(&asked));
     run.header("again in 0:0");
     run.press("esc");
-    run.stopped();
+    run.ended();
     run.shows("[stopped: not part of what is sent next]");
     assert_eq!(run.text(), "one");
 }
@@ -400,11 +383,11 @@ fn the_model_is_told_once_that_the_limit_is_near() {
     let new = json!({ "path": "a.txt", "text": "new\n" }).to_string();
     third.call(&[("replace_file", &new)]);
     let fourth = run.next(&asked);
-    assert_eq!(run.on_disk("a.txt"), "new\n");
+    assert_eq!(run.file("a.txt"), "new\n");
     assert_eq!(fourth.body.matches(LEFT).count(), 1);
     let before = fourth.results();
     run.press("esc");
-    run.stopped();
+    run.ended();
     // It is the same in the file, and is not in the result there.
     let kept = run.kept();
     assert_eq!(kept[3]["note"], note);

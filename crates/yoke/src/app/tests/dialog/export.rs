@@ -8,7 +8,7 @@ impl App {
     fn finish_disk(&self) {
         let (done, finished) = channel();
         self.send(Job::Finish(done));
-        finished.recv_timeout(Duration::from_secs(10)).unwrap();
+        finished.recv_timeout(WAIT).unwrap();
     }
 }
 
@@ -38,10 +38,7 @@ impl Run {
 #[test]
 fn markdown_opens_in_a_tab_and_is_saved_from_there() {
     let (mut run, asked) = dialog();
-    run.app.open(run.place.clone(), false);
-    run.until("workspace", |app| app.tree.is_some());
-    run.app.toggle_tree();
-    run.app.focus = Focus::Editor;
+    run.open_workspace();
     run.exchange(&asked, "Why, then?", "because");
     let summary = run.exported(Version::Summary);
     run.app.run_command(Command::ExportDialog);
@@ -94,8 +91,7 @@ fn only_a_whole_dialog_is_exported() {
     let (mut run, asked) = dialog();
     run.app.run_command(Command::ExportDialog);
     assert!(run.app.notice.contains("nothing in this dialog"));
-    run.typed("ask");
-    run.press("enter");
+    run.send("ask");
     let mut reply = next(&asked);
     reply.reply("par");
     run.shows("par");
@@ -118,8 +114,7 @@ fn only_a_whole_dialog_is_exported() {
 #[test]
 fn folding_changes_neither_a_copy_nor_an_export() {
     let (mut run, asked) = dialog();
-    run.typed("ask");
-    run.press("enter");
+    run.send("ask");
     let mut reply = next(&asked);
     reply.send(r#"{"message":{"thinking":"hm"}}"#);
     reply.reply("so");
@@ -140,10 +135,7 @@ fn folding_changes_neither_a_copy_nor_an_export() {
 #[test]
 fn html_is_saved_without_a_tab() {
     let (mut run, asked) = dialog();
-    run.app.open(run.place.clone(), false);
-    run.until("workspace", |app| app.tree.is_some());
-    run.app.toggle_tree();
-    run.app.focus = Focus::Editor;
+    run.open_workspace();
     run.exchange(&asked, "Why, then?", "because");
     let summary = run.exported(Version::Summary);
     let name = summary.name("html");
