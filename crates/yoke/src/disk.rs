@@ -32,6 +32,8 @@ pub enum Job {
         /// Files that are open already.
         open: Vec<PathBuf>,
         accept_binary: bool,
+        /// Do not begin a new file if there is none.
+        must_exist: bool,
         /// Text to begin with if there is no file.
         template: Option<String>,
     },
@@ -60,6 +62,8 @@ pub enum Job {
         copy: Copy,
     },
     DeleteCopy(Copy),
+    /// This is to be opened again at the next start.
+    Remember(PathBuf),
     /// Report changes to these files and in these folders, and no others.
     Watch(Watched),
     List(PathBuf),
@@ -333,9 +337,13 @@ fn work(job: Job, store: Option<&Store>) -> Option<Done> {
             path,
             open,
             accept_binary,
+            must_exist,
             template,
         } => {
             let (path, result) = match yoke_workspace::resolve(&path) {
+                Ok(real) if must_exist && is_gone(&real) => {
+                    (real, Opened::Failed("it is not there any more".into()))
+                }
                 Ok(real) if open.contains(&real) => (real, Opened::Already),
                 Ok(real) => {
                     let result = open_file(&real, accept_binary, template, store);
@@ -390,6 +398,11 @@ fn work(job: Job, store: Option<&Store>) -> Option<Done> {
             }
             return None;
         }
+        Job::Remember(path) => {
+            // If this fails, the next start opens what was opened before.
+            let _ = store.map(|store| store.set_last_location(&path));
+            return None;
+        }
         Job::Watch(_) => return None,
         Job::Finish(done) => {
             let _ = done.send(());
@@ -442,6 +455,10 @@ fn work(job: Job, store: Option<&Store>) -> Option<Done> {
             report: replace_files(files, &query, &template, store),
         },
     })
+}
+
+fn is_gone(path: &Path) -> bool {
+    fs::metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
 }
 
 fn open_file(

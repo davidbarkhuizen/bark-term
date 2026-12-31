@@ -213,6 +213,12 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | WORK-2 | `mistakes_are_explained` | |
 | WORK-3 | `files_that_are_no_dialog_are_refused` | |
 | WORK-4 | `only_files_that_git_tracks_are_reached` | |
+| LAST-1 | `the_workspace_opens_again_whatever_was_opened_in_it`, `the_last_file_opens_again_without_a_path`, `a_new_file_is_the_last_one_once_it_is_saved` | |
+| LAST-2 | `the_last_file_opens_again_without_a_path`, `the_last_location_opens_again_also_from_the_launcher` | |
+| LAST-3 | `passing_files_and_settings_are_not_the_last_location`, `files_that_others_hand_over_are_passing` | 1 |
+| LAST-4 | `a_last_location_that_is_gone_is_not_created_again` | |
+| LAST-5 | `the_last_location_does_not_hide_that_there_are_copies` | |
+| LAST-6 | `the_last_location_comes_back_whole` | |
 | APPR-1, APPR-2 | `the_settings_decide_about_every_action` | |
 | APPR-3 | `nothing_is_asked_in_yolo_mode`, `yolo_mode_answers_what_waits_and_what_comes_after_it_is_asked_again`, `the_settings_can_turn_on_yolo_mode`, `a_dialog_from_yolo_mode_goes_on_with_the_settings` | |
 | APPR-4 | `nothing_is_asked_in_yolo_mode`, `the_settings_can_turn_on_yolo_mode` | |
@@ -253,7 +259,7 @@ Measured with `tools/measure.py` on 29 December 2026, with the release build of 
 
 Do these in Ptyxis, and again in tmux.
 
-1. Run `EDITOR=yoke git commit` in a repository, write a message, save and quit. The commit has the message.
+1. Run `EDITOR=yoke git commit` in a repository, write a message, save and quit. The commit has the message. If a workspace was open last, `yoke` alone still opens that one.
 2. Copy text, quit, and paste it into another program, and into a browser. Copy in another program, and paste into yoke.
 3. Open a source file with each `theme` setting. The text is easy to read, and the current line and selection stand out (the `terminal` theme marks only the line number).
 4. Open a file with emoji and Chinese text and move through it. The cursor stays on the characters. Then run **Redraw Screen** from the palette. Nothing changes.

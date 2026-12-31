@@ -104,6 +104,8 @@ fn a_dialog_keeps_the_tools_that_it_had() {
     let folder = run.folder.take().unwrap();
     drop(run);
     let mut run = start_in(folder, &[]);
+    // The workspace is open again. Its tree would leave too little room.
+    run.app.toggle_tree();
     run.files(Command::OpenDialog);
     run.press("enter");
     run.until("dialog", |app| app.documents[app.current].dialog.is_some());

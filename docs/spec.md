@@ -37,7 +37,7 @@ A feature that is only proposed has a document of its own, and comes here once i
 | ID | Requirement |
 |---|---|
 | FILE-1 | Create an untitled buffer (`Ctrl+N`) |
-| FILE-2 | Open a file by path prompt with completion (`Ctrl+O`), command line, or workspace tree; only regular files can be opened. On the command line, a folder opens as a workspace, and a path that does not exist opens an empty buffer that is created on save |
+| FILE-2 | Open a file by path prompt with completion (`Ctrl+O`), command line, or workspace tree; only regular files can be opened. On the command line, a folder opens as a workspace, and a path that does not exist opens an empty buffer that is created on save. Without a path, the [last location](#the-last-location) opens |
 | FILE-3 | Save (`Ctrl+S`); an untitled buffer goes to Save As |
 | FILE-4 | Save As (`Alt+S`), by path prompt, confirming before replacing an existing file; a path already open in another tab is refused |
 | FILE-5 | Ask to save, discard or cancel when closing a modified buffer |
@@ -176,6 +176,19 @@ The tree shows it in a side panel.
 Creating, renaming and moving use an operation that fails if the target exists, rather than checking first. If the filesystem cannot do this for a rename or a move, it is refused with a message.
 
 If the trash is unavailable, permanent deletion needs a separate confirmation. The tree shows all files, including hidden and ignored ones. It must not loop on symbolic links that point back to a parent folder. There is one workspace folder per window.
+
+## The last location
+
+| ID | Requirement |
+|---|---|
+| LAST-1 | yoke remembers the last location: the workspace that is open, or if none is, the file that was opened last. A new file counts once it is saved |
+| LAST-2 | Started without a file or folder, yoke opens the last location. With one, it opens only what was given |
+| LAST-3 | Files in a `.git` folder or a folder for temporary files, and yoke's own settings, are not remembered. Other programs give such files to an editor for a moment |
+| LAST-4 | If the last location is not there any more or cannot be opened, yoke starts with an empty file and says why. It never creates the file or folder anew |
+| LAST-5 | Opening the last location hides no other message of the start |
+| LAST-6 | The location is kept with yoke's state, readable only by the user, and never in the settings |
+
+Other tabs, cursors and open folders do not come back. [Its specification](archive/spec-last-location.md) has the reasons.
 
 ## Markdown preview
 

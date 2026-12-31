@@ -57,10 +57,12 @@ To let a language model search the web and read PDF files, install [web-tool-ser
 Status: every feature in the [specification](docs/spec.md) works, and so do [dialogs with language models](docs/archive/spec-llm-dialog.md). Version 0.1 was released on 30 December 2026, and on the same day 0.1.1, with small fixes, 0.1.2, with scroll bars and a movable edge for the preview, 0.1.3, with a movable edge for the workspace tree, 0.1.4, without the keys that moved these edges, 0.1.5, which can copy to browsers on GNOME, 0.1.6, with toolboxes for language models, 0.1.7, in which they can query another model, 0.1.8, which shows its version in the top left, and 0.1.9, which tells a model its name. 0.2.0 followed on 31 December, with [yolo mode](#yolo-mode) and with workspaces in place of projects: see [what to change](#from-01-to-02). 0.2.1, from the same day, lets a model create and replace files, and saves what you agree to. 0.2.2, also from that day, has a place for [a classifier](#a-classifier-in-place-of-you) that approves in place of you, with a stand-in until there is a real one. 0.2.3, again from that day, [exports dialogs](#copying-and-dialogs-from-before) as Markdown and HTML. 0.2.4, from that day too, lets a model search the web and read pages and PDF files, by [tool servers](#tool-servers). 0.2.5, again from that day, keeps the work of a model when it is interrupted, waits for a server that is away, and lets you set how many steps a question may have. 0.2.6, from that day as well, shows how much of the context a dialog fills in per cent, and marks what you wrote. 0.3.0, also from that day, lets a model move, delete and merge files. 0.4.0, again from that day, has [an icon for your apps](#quick-install). 0.4.1 marks what you write only in the box at the bottom, and no longer in the messages. 0.4.2 tells a model when a search shows only a part of a long line, and which arguments a tool has. [The checks](docs/checks.md) say what was tested, and how.
 
 ```
-yoke                # start with an empty file
+yoke                # open the last workspace or file again
 yoke FILE...        # edit one or more files
 yoke FOLDER         # open a workspace
 ```
+
+Without a file or folder, yoke opens the workspace that you had open last, or without one the last file. `Ctrl+N` gives you an empty file. Messages for `git commit`, temporary files and yoke's settings do not count. The path is kept in `~/.local/state/yoke/last-location`: delete that file to forget it.
 
 A file that does not exist is created when you save, with the folders that it needs if it is in the workspace. Put `--` before a name that starts with a dash. `yoke --help` lists the other options.
 

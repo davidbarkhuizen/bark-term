@@ -19,6 +19,14 @@ struct Run {
     folder: Option<tempfile::TempDir>,
 }
 
+/// How many recovery copies there are. Their names have a dot.
+fn copies(state: &Path) -> usize {
+    let entries = fs::read_dir(state).unwrap();
+    let names = entries.map(|e| e.unwrap().file_name());
+    let names = names.filter(|n| n.to_string_lossy().contains('.'));
+    names.count()
+}
+
 fn start(files: &[(&str, &str)], open: &[&str]) -> Run {
     let folder = tempfile::tempdir().unwrap();
     for (name, text) in files {
@@ -51,6 +59,8 @@ fn start_at(folder: &Path, open: &[&str]) -> Run {
         settings_text: config::read(&path("config/settings.toml")),
         keys_text: Ok(None),
         store: Store::at(&path("state")),
+        // The tests are in one.
+        temporary: vec![path("temporary")],
     };
     let mut app = App::new(setup, Clipboard::internal(), sender);
     // The screens in these tests are small on purpose.
@@ -141,7 +151,7 @@ impl Run {
     }
 
     fn copies(&self) -> usize {
-        fs::read_dir(self.path("state")).unwrap().count()
+        copies(&self.path("state"))
     }
 
     fn screen(&mut self) -> Vec<String> {
@@ -518,7 +528,7 @@ fn being_stopped_keeps_copies_but_quitting_does_not() {
         assert!(run.app.quit);
         let state = run.path("state");
         run.app.close();
-        assert_eq!(fs::read_dir(state).unwrap().count(), usize::from(stop));
+        assert_eq!(copies(&state), usize::from(stop));
     }
 }
 
@@ -594,6 +604,146 @@ fn untitled_copies_are_opened_from_the_list() {
     // Another editor that starts now is not offered it.
     let store = Store::at(&run.path("state")).unwrap();
     assert!(store.abandoned().is_empty());
+}
+
+impl Run {
+    /// Quits, and starts again in the same folder.
+    fn again(mut self, open: &[&str]) -> Run {
+        let folder = self.folder.take().unwrap();
+        self.app.close();
+        start_in(folder, open)
+    }
+
+    /// What the next start would open.
+    fn last(&self) -> Option<PathBuf> {
+        let (done, finished) = channel();
+        self.app.send(Job::Finish(done));
+        finished.recv_timeout(WAIT).unwrap();
+        let store = Store::at(&self.path("state")).unwrap();
+        store.last_location()
+    }
+
+    #[track_caller]
+    fn open(&mut self, name: &str) {
+        self.app.open(self.path(name), false);
+        self.until("open", |app| app.wait.is_none());
+    }
+}
+
+#[test]
+fn the_last_file_opens_again_without_a_path() {
+    let run = start(&[("a", "one"), ("b", "two"), ("c", "three")], &["a", "b"]);
+    let mut run = run.again(&[]);
+    assert_eq!((run.text().as_str(), run.app.documents.len()), ("two", 1));
+    // Only what is given opens, and is then the last one.
+    let mut run = run.again(&["c"]);
+    assert_eq!((run.text().as_str(), run.app.documents.len()), ("three", 1));
+    assert_eq!(run.last(), Some(run.path("c")));
+    // One that is open already counts, too.
+    let mut run = run.again(&["a", "b"]);
+    run.open("a");
+    assert_eq!(run.last(), Some(run.path("a")));
+}
+
+#[test]
+fn the_workspace_opens_again_whatever_was_opened_in_it() {
+    let mut run = workspace(&[("a", "one")]);
+    fs::write(run.path("outside"), "two").unwrap();
+    run.open("workspace/a");
+    run.open("outside");
+    let run = run.again(&[]);
+    assert_eq!(run.app.root(), Some(run.path("workspace")));
+    assert!(run.app.notice.starts_with("opened "));
+    assert_eq!(run.app.focus, Focus::Tree);
+    // Also if files are given before and after it.
+    let run = run.again(&["outside"]);
+    assert_eq!(run.last(), Some(run.path("outside")));
+    let mut run = run.again(&["outside", "workspace", "workspace/a"]);
+    run.until("all", |app| app.documents.len() == 2);
+    assert_eq!(run.last(), Some(run.path("workspace")));
+}
+
+#[test]
+fn a_new_file_is_the_last_one_once_it_is_saved() {
+    let mut run = start(&[("a", "one")], &["a"]);
+    run.open("new");
+    assert_eq!(run.last(), Some(run.path("a")));
+    run.typed("x");
+    run.save();
+    assert_eq!(run.last(), Some(run.path("new")));
+    // Saving a file again does not count, as another yoke may have opened one.
+    run.open("a");
+    run.app.run_command(Command::PreviousTab);
+    run.typed("y");
+    run.save();
+    assert_eq!(run.last(), Some(run.path("a")));
+    run.press("alt+s");
+    run.press("ctrl+a");
+    let other = run.path("other").display().to_string();
+    run.typed(&other);
+    run.press("enter");
+    run.until("saved", |app| app.notice.contains("other"));
+    assert_eq!(run.last(), Some(run.path("other")));
+}
+
+#[test]
+fn passing_files_and_settings_are_not_the_last_location() {
+    let mut run = start(&[("a", "one")], &["a"]);
+    for folder in [".git", "temporary/folder", "config"] {
+        fs::create_dir_all(run.path(folder)).unwrap();
+    }
+    for name in [".git/COMMIT_EDITMSG", "temporary/b", "config/settings.toml"] {
+        fs::write(run.path(name), "").unwrap();
+        run.open(name);
+        assert!(run.app.index_of(&run.path(name)).is_some());
+        assert_eq!(run.last(), Some(run.path("a")), "{name}");
+    }
+    // A folder is one that the user has chosen.
+    run.open("temporary/folder");
+    assert_eq!(run.last(), Some(run.path("temporary/folder")));
+}
+
+#[test]
+fn a_last_location_that_is_gone_is_not_created_again() {
+    for folder in [false, true] {
+        let run = start(&[], &[]);
+        let gone = run.path("gone");
+        if folder {
+            fs::create_dir(&gone).unwrap();
+        } else {
+            fs::write(&gone, "x").unwrap();
+        }
+        let run = run.again(&["gone"]);
+        assert_eq!(run.last(), Some(gone.clone()));
+        if folder {
+            fs::remove_dir(&gone).unwrap();
+        } else {
+            fs::remove_file(&gone).unwrap();
+        }
+        let mut run = run.again(&[]);
+        assert!(run.app.notice.ends_with("gone: it is not there any more"));
+        assert!(run.app.document().is_unused() && run.app.tree.is_none());
+        // It may be on a disk that comes back.
+        assert_eq!(run.last(), Some(gone));
+    }
+}
+
+#[test]
+fn the_last_location_does_not_hide_that_there_are_copies() {
+    let run = workspace(&[("a", "one")]);
+    abandon(&run, None, "never saved");
+    let run = run.again(&[]);
+    assert!(run.app.tree.is_some());
+    assert!(run.app.notice.contains("1 recovery copy"));
+    fs::remove_dir_all(run.path("workspace")).unwrap();
+    let mut run = run.again(&[]);
+    assert!(run.app.tree.is_none());
+    assert!(run.app.notice.contains("1 recovery copy"));
+    // Later, the user has seen it.
+    fs::create_dir(run.path("workspace")).unwrap();
+    run.press("right");
+    run.open("workspace");
+    assert!(run.app.notice.starts_with("opened "));
 }
 
 #[test]

@@ -33,6 +33,7 @@ Specifications, results and plans of finished work. They say why something was b
 | [spec-llm-context-share.md](spec-llm-context-share.md) | A mark before the user's text, and the share of the context in the top row | LLM-35 to LLM-40 | 31 December 2026 |
 | [spec-llm-delete-move.md](spec-llm-delete-move.md) | Longer texts, appending, and moving files, also to the trash | TOOL-87 to TOOL-97 | 31 December 2026 |
 | [spec-launcher.md](spec-launcher.md) | An icon and a launcher for the desktop | DESK-1 to DESK-4 | 31 December 2026 |
+| [spec-last-location.md](spec-last-location.md) | Opening the last workspace or file again | LAST-1 to LAST-6 | 31 December 2026 |
 | [spec-llm-mark-only-in-box.md](spec-llm-mark-only-in-box.md) | The mark before the user's text only in the message box | LLM-35 | 31 December 2026 |
 
 When a feature is built, its requirements go into the specification, and its own document comes here.

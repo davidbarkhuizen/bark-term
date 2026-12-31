@@ -7,6 +7,7 @@ mod disk;
 mod document;
 mod draw;
 mod export;
+mod last;
 mod launcher;
 mod llm;
 mod notes;
@@ -39,7 +40,9 @@ use yoke_workspace::{Search, SearchEvent, Store};
 const USAGE: &str = "\
 An LLM-integrated work environment for the terminal.
 
-  yoke [FILE]...               open files, or an empty one
+  yoke FILE...                 open files
+  yoke FOLDER                  open a workspace
+  yoke                         open the last file or workspace again
   yoke --check                 check this terminal's keys, mouse and clipboard
   yoke --search PATTERN PATH   time a regular expression search of a file or folder
   yoke --ask SERVER [FOLDER]   ask ollama or deepseek each line of the input. It
@@ -162,6 +165,7 @@ fn edit(paths: Vec<PathBuf>) -> io::Result<()> {
         keys_text: read(&files.keys),
         files,
         store: Store::open(),
+        temporary: last::temporary_folders(),
     };
     let (sender, messages) = channel();
     let mut session = Session::start()?;
