@@ -20,8 +20,9 @@ use crate::disk::Id;
 use crate::llm::{Common, Start, Tools};
 use crate::prompt::{Action, Item, List, Prompt, ToolAnswer};
 use crate::round::Round;
-use crate::tools::external::Asking;
-use crate::tools::{self, Asks, Boxes, Limit, Outcome, Served, Servers, State, Toolbox, servers};
+use crate::tools::{
+    self, Asking, Asks, Boxes, Limit, Outcome, Served, Servers, State, Toolbox, servers,
+};
 use crate::tries::{self, Tries};
 use crate::words::{count, like_a_key, size};
 
@@ -287,6 +288,9 @@ impl Dialog {
             boxes.set(Toolbox::Workspace, set.state(Toolbox::Workspace));
         }
         if self.is_yolo() {
+            // Up to 0.6.0, yolo mode offered external-llm, which is not yoke's
+            // own any more.
+            boxes.drop_unset(&set, &self.served());
             boxes.offer_all(workspace.is_some());
         }
         boxes
@@ -404,7 +408,7 @@ impl Dialog {
             }
             // The one for the workspace is what everybody expects.
             for toolbox in boxes.open().filter(|t| *t != Toolbox::Workspace) {
-                shown += &format!(", {}", toolbox.shown());
+                shown += &format!(", {}", toolbox.name());
             }
             // Before the first question, nobody knows which servers there are.
             let last = self.exchanges.last();
@@ -545,7 +549,11 @@ impl App {
         Servers {
             folder,
             email: running.and_then(|running| running.start.email.clone()),
-            kept: dialog.map(|dialog| dialog.kept.clone()).unwrap_or_default(),
+            kept: dialog
+                .as_ref()
+                .map(|dialog| dialog.kept.clone())
+                .unwrap_or_default(),
+            contexts: dialog.map(|d| d.contexts.clone()).unwrap_or_default(),
         }
     }
 
@@ -673,10 +681,14 @@ impl App {
             self.tools_ran(id, tools::refuse_all(&calls, why));
             return;
         }
+        let is_no_file = |call: &Call| {
+            let other = allowed.served.tool(&call.name);
+            tools::is_harmless(call) || other.is_some_and(|tool| !tool.takes_files())
+        };
         let searches = calls.iter().any(tools::is_search);
         let what = if searches {
             "searching"
-        } else if calls.iter().all(tools::is_harmless) {
+        } else if calls.iter().all(is_no_file) {
             "using tools"
         } else {
             "reading files"
@@ -801,7 +813,7 @@ impl App {
         };
         let (call, outcome) = &mut step.calls[place];
         if by.is_none() {
-            outcome.refuse(call, asks.refused());
+            outcome.refuse(call, servers::REFUSED);
             self.rule(id, About::Question);
             return;
         }
@@ -809,8 +821,7 @@ impl App {
             let update = Update::Answered(number, place, Box::new(outcome));
             let _ = sender.send(AppMessage::Dialog(id, update));
         };
-        let external = &running.start.external;
-        let asking = tools::send(call, outcome, asks, &served, &servers, external, report);
+        let asking = tools::send(call, outcome, asks, &served, &servers, report);
         let Some(_asking) = asking else {
             self.rule(id, About::Question);
             return;
@@ -1013,7 +1024,7 @@ impl App {
             }
         }
         let found = step.calls.iter();
-        let found = found.filter(|(_, o)| o.change.is_none() && !o.harmless);
+        let found = found.filter(|(_, o)| o.change.is_none() && o.asks.is_none() && !o.harmless);
         let found: Vec<_> = found.map(|(_, outcome)| outcome.result.len()).collect();
         let bytes: usize = found.iter().sum();
         let results = count(found.len(), "result", "results");

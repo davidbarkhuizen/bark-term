@@ -1,6 +1,5 @@
 //! What a language model can do: list, read and search the files of a workspace,
-//! propose changes, ask for the time, put a question to another model, and use
-//! the tools of tool servers.
+//! propose changes, ask for the time, and use the tools of tool servers.
 //! Nothing here changes anything, or knows about servers and the interface.
 //!
 //! A model is not trusted, and neither is a file that it has read. So nothing
@@ -8,10 +7,10 @@
 
 mod boxes;
 mod edit;
-pub mod external;
 mod known;
 mod local;
 pub mod servers;
+mod text;
 mod time;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -32,9 +31,10 @@ use yoke_workspace::{
 
 pub use self::boxes::{Allowed, Boxes, State, Toolbox, is_opening};
 pub use self::edit::{Change, Kind, Seen, item, marked, together};
-use self::external::{Asking, Proxy};
 pub use self::known::Known;
+pub use self::local::Asking;
 pub use self::servers::{Served, Servers};
+pub use self::text::long_words;
 
 /// How often a model may use tools for one question, unless the user has set
 /// something else.
@@ -249,7 +249,7 @@ pub fn is_search(call: &Call) -> bool {
 /// Whether what comes of a call to a tool of yoke's own has nothing of the
 /// user's in it.
 pub fn is_harmless(call: &Call) -> bool {
-    is_opening(call) || time::has(&call.name) || external::has(&call.name)
+    is_opening(call) || time::has(&call.name)
 }
 
 /// How many steps a question may have.
@@ -290,53 +290,32 @@ pub struct Asks {
     pub text: String,
     /// Who gets it.
     pub to: String,
-    /// The tool of a server. None if it is a question for another model.
-    pub tool: Option<String>,
+    /// The tool of a server that sends it.
+    pub tool: String,
 }
 
 impl Asks {
     /// What the user has to say yes or no to, before the text.
     pub fn heading(&self) -> String {
-        match &self.tool {
-            None => format!("Send this question to {}?", self.to),
-            Some(tool) => format!("Let {tool} send this to {}?", self.to),
-        }
+        format!("Let {} send this to {}?", self.tool, self.to)
     }
 
     /// The same with the text, all of which is there.
     pub fn question(&self) -> String {
-        let (heading, text) = (self.heading(), &self.text);
-        match self.tool {
-            None => format!("{heading} \"{text}\""),
-            Some(_) => format!("{heading} {text}"),
-        }
-    }
-
-    /// What the model gets if the user says no.
-    pub fn refused(&self) -> &'static str {
-        match self.tool {
-            None => external::REFUSED,
-            Some(_) => servers::REFUSED,
-        }
+        format!("{} {}", self.heading(), self.text)
     }
 
     /// What yoke does then, for the header.
     pub fn doing(&self) -> String {
-        match &self.tool {
-            None => format!("asking {}", self.to),
-            Some(tool) => format!("using {tool}"),
-        }
+        format!("using {}", self.tool)
     }
 }
 
 /// What a call sends or sent to a third party, or the arguments for a tool of a
 /// server.
 pub fn asked_outside(call: &Call) -> Option<String> {
-    if boxes::every().iter().any(|tool| tool.name == call.name) {
-        external::question(call)
-    } else {
-        servers::asked(call)
-    }
+    let own = boxes::every().iter().any(|tool| tool.name == call.name);
+    if own { None } else { servers::asked(call) }
 }
 
 /// What came of a call.
@@ -394,6 +373,11 @@ impl Outcome {
         Self::again(call, format!("{ERROR}{why}"), true, None)
     }
 
+    /// While the answer of a third party is on its way, and if it never came.
+    pub fn on_its_way(call: &Call) -> Self {
+        Self::refused(call, "sent, but there is no answer")
+    }
+
     /// What went wrong, as the model gets it.
     pub fn error(&self) -> Option<&str> {
         let error = self.result.strip_prefix(ERROR);
@@ -407,7 +391,7 @@ impl Outcome {
 
     /// It has text from outside, which could imitate yoke.
     pub fn is_by_stranger(&self) -> bool {
-        self.result.contains(servers::STRANGER) || self.result.starts_with(external::HEADING)
+        self.result.contains(servers::STRANGER) || self.result.starts_with(servers::OLD_ANSWER)
     }
 
     /// What the model gets for its call, perhaps with a note from yoke.
@@ -460,16 +444,13 @@ pub fn send(
     asks: &Asks,
     served: &Served,
     servers: &Servers,
-    external: &Proxy,
     report: impl FnOnce(Outcome) + Send + 'static,
 ) -> Option<Asking> {
-    let asking = match served.tool(&call.name) {
-        Some(tool) => servers.send(&tool, call, asks, report),
-        None => Some(external.ask(call, asks.text.clone(), report)),
-    };
+    let tool = served.tool(&call.name);
+    let asking = tool.and_then(|tool| servers.send(&tool, call, asks, report));
     if asking.is_some() {
         let verdict = outcome.verdict.take();
-        *outcome = external::on_its_way(call);
+        *outcome = Outcome::on_its_way(call);
         outcome.verdict = verdict;
     } else {
         outcome.refuse(call, "not sent");
@@ -615,10 +596,6 @@ pub fn run(
         }
         let arguments = Arguments::of(call, allowed);
         outcomes.push(match (arguments, workspace) {
-            (Ok(arguments), _) if external::has(&call.name) => {
-                let prepared = external::prepare(call, &arguments);
-                prepared.unwrap_or_else(|failure| outcome(call, Err(failure)))
-            }
             (Ok(arguments), Some(workspace)) if is_edit(call) => {
                 let change = match call.name.as_str() {
                     CREATE => workspace.create(&arguments, &mut step, cancel),
@@ -1737,9 +1714,6 @@ fn label(call: &Call) -> String {
         return label;
     };
     let text = |name| arguments.text(name).ok().flatten().map(short);
-    if let Some(question) = external::question(call) {
-        label += &format!(" {}", short(&question));
-    }
     if let Some(pattern) = text("pattern") {
         label += &format!(" \"{pattern}\"");
     }

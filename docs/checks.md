@@ -155,10 +155,10 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | TOOL-38 | `a_model_opens_a_toolbox_without_a_workspace` | Tab 16 |
 | TOOL-39 | `the_current_time_says_where`, `without_a_zone_only_named_ones_work` | |
 | TOOL-36, TOOL-40 | `only_what_is_from_files_is_asked_about` | Tab 16 |
-| TOOL-41 | `a_question_is_sent_only_after_the_user_has_agreed`, `several_questions_are_answered_one_by_one`, `all_of_a_long_question_is_shown`, `a_question_is_cleaned_and_waits_for_the_user`, `a_question_goes_nowhere_else`, `stopping_after_sending_leaves_the_question_in_the_file`, `a_question_for_others_is_known_even_if_nothing_came_of_it`, `a_question_for_the_external_model_is_agreed_to_in_the_terminal` | |
-| TOOL-42 | `a_question_is_sent_only_after_the_user_has_agreed`, `the_box_is_unknown_unless_the_user_allows_it` | |
-| TOOL-43 | `an_answer_is_text_from_a_stranger`, `a_web_link_asks_if_tools_were_used` | |
-| TOOL-44 | `what_goes_wrong_is_explained`, `several_questions_are_answered_one_by_one`, `there_is_one_question_at_a_time` | |
+| TOOL-41 | `a_question_is_sent_only_after_the_user_has_agreed`, `several_questions_are_answered_one_by_one`, `all_of_a_long_question_is_shown`, `everything_in_a_clean_text_can_be_seen`, `what_could_be_a_key_is_found`, `a_question_for_another_model_goes_there_as_it_is_shown`, `all_that_is_sent_is_shown_first`, `stopping_after_sending_leaves_the_question_in_the_file`, `a_question_for_others_is_known_even_if_nothing_came_of_it`, `a_question_for_the_external_model_is_agreed_to_in_the_terminal`, `a_dialog_from_before_there_was_a_server_goes_on` | |
+| TOOL-42 | `a_question_is_sent_only_after_the_user_has_agreed`, `the_box_is_unknown_unless_the_user_allows_it`, `a_page_is_fetched_after_the_user_has_agreed` | |
+| TOOL-43 | `a_result_begins_with_what_yoke_says`, `everything_in_a_clean_text_can_be_seen`, `a_web_link_asks_if_tools_were_used`, `a_note_is_not_in_the_text_of_a_stranger_if_there_is_another` | |
+| TOOL-44 | `errors_are_explained_to_the_model_and_the_user`, `several_questions_are_answered_one_by_one`, `a_dialog_from_before_there_was_a_server_goes_on`, and those of [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy/tree/main/src/tests) | |
 | TOOL-45 | `a_new_file_is_worked_out_but_not_made`, `edits_are_only_offered_if_they_are_allowed`, `a_model_can_read_a_workspace` | Tab 17 |
 | TOOL-46 | `a_new_file_is_written_once_the_user_agrees`, `a_new_file_never_replaces_what_came_meanwhile` | Tab 17 |
 | TOOL-47 | `a_new_file_is_written_once_the_user_agrees`, `nothing_of_a_step_is_left_if_a_file_cannot_be_written`, `a_new_file_gets_its_folders` | Tab 17 |
@@ -181,7 +181,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | TOOL-73 | `all_that_is_sent_is_shown_first` | |
 | TOOL-74, TOOL-75, TOOL-77 | `a_result_begins_with_what_yoke_says`, `a_long_result_is_read_on_without_the_server` | |
 | TOOL-76 | `errors_are_explained_to_the_model_and_the_user`, `a_dialog_keeps_the_tools_that_it_had` | |
-| TOOL-78 | `yolo_mode_does_not_turn_on_a_server` | |
+| TOOL-78 | `yolo_mode_does_not_turn_on_a_server`, `what_yolo_mode_once_offered_is_no_reason_to_use_a_server` | |
 | TOOL-79 | `the_settings_for_models_are_read_and_mistakes_explained`, `the_user_sets_how_many_steps_there_are`, `the_terminal_uses_the_limit_too` | |
 | TOOL-80, TOOL-81, TOOL-82 | `the_user_sets_how_many_steps_there_are` | |
 | TOOL-83 | `the_user_sets_how_many_steps_there_are`, `the_end_says_after_how_many_steps_a_question_was_stopped` | |
@@ -206,7 +206,8 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | SRV-4 | `two_servers_with_the_same_names_are_not_used`, `what_is_not_clear_is_not_offered` | |
 | SRV-5 | `a_file_goes_to_the_server_by_the_rules_of_the_workspace`, `a_long_result_is_read_on_without_the_server` | |
 | SRV-6 | `a_server_is_found_only_if_nobody_else_could_be_it`, `a_port_belongs_to_one_user`, and those of [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service/tree/main/tests) | |
-| SRV-7, SRV-8, SRV-11 | `errors_are_explained_to_the_model_and_the_user`, `stopping_ends_a_call_and_the_search_for_servers`, `stopping_closes_the_connection` | |
+| SRV-7, SRV-8, SRV-11 | `errors_are_explained_to_the_model_and_the_user`, `stopping_ends_a_call_and_the_search_for_servers`, `stopping_closes_the_connection`, `a_call_is_repeated_and_done_once`, `a_call_that_was_given_up_is_stopped_before_the_next` | |
+| SRV-9 | `a_context_is_made_once_and_ends_with_the_dialog`, `a_server_without_a_state_hears_nothing_of_contexts`, `the_model_hears_that_a_state_is_gone`, `a_dialog_that_goes_on_hears_that_its_state_is_gone`, `a_call_is_stopped_by_a_request`, `a_call_can_be_stopped_while_the_connection_is_broken`, `the_end_of_a_dialog_ends_a_call_too`, `a_state_lasts_as_long_as_the_tab_of_its_dialog`, `stopping_and_going_on_keeps_the_state`, `closing_and_quitting_do_not_wait_for_a_call`, `a_state_that_a_server_keeps_ends_with_the_program` | |
 | SRV-10 | `a_dialog_keeps_the_tools_that_it_had`, `a_box_without_a_server_is_left_out_until_there_is_one` | |
 | SRV-13 | `all_that_is_sent_is_shown_first`, `the_settings_for_models_are_read_and_mistakes_explained`, and those of [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service/tree/main/tests) | |
 | WORK-1 | `nothing_that_a_model_or_user_reads_says_project` | |

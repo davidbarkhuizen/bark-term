@@ -4,7 +4,7 @@
 use serde_json::{Map, Value, json};
 
 use super::super::boxes::every;
-use super::super::external::is_hidden;
+use super::super::text::is_hidden;
 use super::super::{Toolbox, number, truth, whole};
 use super::{INTERFACE, OTHER_VERSION};
 use crate::words::names;
@@ -26,6 +26,8 @@ pub type Refused = Vec<(Option<String>, String)>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Info {
     pub name: String,
+    /// It keeps a state for each dialog.
+    pub context: bool,
     /// Name and purpose.
     pub boxes: Vec<(String, String)>,
     pub tools: Vec<Tool>,
@@ -87,9 +89,11 @@ impl Info {
             return Err(OTHER_VERSION.into());
         }
         let own = name(&value["name"]).ok_or("it has no name")?;
-        if value["context"] == true {
-            return Err("it keeps a state, which yoke cannot do yet".into());
-        }
+        let context = match &value["context"] {
+            Value::Null => false,
+            Value::Bool(context) => *context,
+            _ => return Err("yoke does not understand its \"context\"".into()),
+        };
         let mut refused = Refused::new();
         let mut boxes: Vec<(String, String)> = Vec::new();
         for value in value["boxes"].as_array().into_iter().flatten() {
@@ -142,6 +146,7 @@ impl Info {
         let problems = problems.filter_map(|problem| plain(problem, PURPOSE));
         let info = Self {
             name: own,
+            context,
             boxes,
             tools,
             problems: problems.take(PROBLEMS).collect(),
@@ -153,12 +158,17 @@ impl Info {
     pub fn to_json(&self) -> Value {
         let boxes = self.boxes.iter();
         let boxes = boxes.map(|(name, purpose)| json!({ "name": name, "purpose": purpose }));
-        json!({
+        let mut info = json!({
             "interface": INTERFACE,
             "name": self.name,
             "boxes": boxes.collect::<Vec<_>>(),
             "tools": self.tools.iter().map(Tool::to_json).collect::<Vec<_>>(),
-        })
+        });
+        // Older versions cannot read a dialog with it.
+        if self.context {
+            info["context"] = true.into();
+        }
+        info
     }
 }
 

@@ -5,7 +5,7 @@ use yoke_tui::printable;
 
 use crate::approval::By;
 use crate::dialogs::{Attachment, End, Exchange};
-use crate::tools::{self, Outcome, external};
+use crate::tools::{self, Outcome};
 
 /// The most characters of a note in its row.
 const NOTE: usize = 50;
@@ -59,7 +59,7 @@ pub fn kept(steps: usize) -> String {
 
 /// Marks words in a question for others that could be a secret, if there are any.
 pub fn like_a_key(question: &str) -> Option<String> {
-    let look = external::long_words(question);
+    let look = tools::long_words(question);
     let look = Some(look.join(" ")).filter(|look| !look.is_empty());
     look.map(|look| format!("[could be a key or encoded text: {look}]"))
 }

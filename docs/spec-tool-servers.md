@@ -1,6 +1,6 @@
 # Tool servers: the common interface
 
-Proposed and [reviewed](#11-the-review) on 31 December 2026. **Built on the same day, except for `runs` and a state for a dialog** (`context`, [section 7](#7-a-state-for-a-dialog)). They come with the first server that needs them. Until then, yoke does not offer such a tool or server, and says so.
+Proposed and [reviewed](#11-the-review) on 31 December 2026. **Built on the same day, except for `runs`,** the question before a program of a model runs ([section 5](#uses-what-a-tool-does-with-the-users-data)). **`runs` is on hold, decided by the owner on 31 December 2026 [O].** Until it is built, yoke does not offer a tool that has it, and says so. This document stays open for that.
 
 A **tool server** is a program of its own that has tools for a language model, over HTTP. This document says how yoke and such a server talk, so that **a new server needs no new code in yoke.** What a single server does is in its own specification.
 
@@ -12,7 +12,7 @@ A **tool server** is a program of its own that has tools for a language model, o
 |---|---|---|
 | [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service) | Search, fetch, PDF | Sends to strangers; gets a file of the user; long results |
 | [debug-sandbox-service](https://github.com/davidbarkhuizen/debug-sandbox-service) | Build, run, debug | Keeps a state for each dialog; runs programs; no step twice |
-| [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy) | Ask another model | Sends to a third party; slow. Has an interface of its own today, and can move later |
+| [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy) | Ask another model | Sends to a third party; slow |
 
 **Decided [O]:** tool servers are separate, have a REST interface, and work independently of yoke.
 
@@ -59,7 +59,7 @@ HTTP/1.1 with JSON in UTF-8, below `/v1`.
 |---|---|
 | `GET /v1/info` | What the server is and has: section 5 |
 | `POST /v1/tools/{tool}` | Calls a tool: section 6 |
-| `DELETE /v1/contexts/{context}` | Ends the state of a dialog: section 7. Only for servers that keep one |
+| `PUT` and `DELETE /v1/contexts/{context}`, `POST /v1/contexts/{context}/stop` | Begin and end the state of a dialog, and stop a call: section 7. Only for servers that keep one |
 
 A server can have more, for other clients. yoke uses only these.
 
@@ -103,13 +103,14 @@ A server can have more, for other clients. yoke uses only these.
 | `parameters` | A flat object. Each property has a description, and is a `string`, `integer`, `number` or `boolean`, a list of one of these, or an object whose values are all text, such as environment variables. No references |
 | `seconds` | The longest that a call can take, at most 600. yoke waits 5 seconds more |
 | `problems` | What does not work now. The user sees it, and the model does not |
+| `context` | `true` if the server keeps a state for each dialog: section 7. Without it, `false`. Anything else is not clear, and yoke uses nothing of that server |
 
 ### `uses`: what a tool does with the user's data
 
 | Field | Means | What yoke does |
 |---|---|---|
-| `sends_to` | What is in the arguments goes to this third party | Shows all arguments whole and asks each time, as for `external-llm` (TOOL-41). They have at most 1,000 characters together. Hidden characters are removed before they are shown, and what is sent is exactly what was shown. Long parts that look like keys are marked. The header names the party (TOOL-42) |
-| `runs` | `true`: the call can run programs that a model has written | Asks once for each dialog, unless it already did (TOOL-19). Not built yet, so the tool is not offered |
+| `sends_to` | What is in the arguments goes to this third party | Shows all arguments whole and asks each time (TOOL-41). They have at most 1,000 characters together, as they are shown: a single text has the name of its argument before it. Hidden characters are removed before they are shown, and what is sent is exactly what was shown. Long parts that look like keys are marked. The header names the party (TOOL-42) |
+| `runs` | `true`: the call can run programs that a model has written | Asks once for each dialog, unless it already did (TOOL-19). On hold and not built, so the tool is not offered |
 | `files` | These arguments are paths of files in the workspace, or lists of them | Checks each by the rules of `read_file`, and sends the content |
 | `returns` | `"stranger"`: text that anybody could have written. `"public"`: nothing of the user's, and no stranger's. `"private"`: may have something of the user's | `stranger`: says so above the result, and sends it without a question. `public`: sends it without a question. `private`: with `ask`, asks before the model gets it (TOOL-3) |
 
@@ -123,6 +124,7 @@ A server can have more, for other clients. yoke uses only these.
 
 - Names of tools and boxes have 1 to 40 lower-case letters, digits, `_` and `-`
 - A tool or box with a name that yoke has itself is left out, and the user is told. If two servers have the same name, neither is used until the user stops one (SRV-4)
+- `external-llm` was a box of yoke's own up to version 0.6.0. Now it is a name like any other, which yoke-query-proxy uses
 - At most 40 tools for each server, 1,000 characters for a description, 200 for a purpose and 40 for `sends_to`. Control and hidden characters make it invalid
 
 ### What a dialog keeps
@@ -176,7 +178,7 @@ The line about a stranger is there only for `stranger`. What yoke and the server
 
 **Control and hidden characters** are removed by yoke, whatever the server did.
 
-**`Esc`** closes the connection. The server then stops the work if it can, and keeps no answer.
+**`Esc`** closes the connection. The server then stops the work if it can, and keeps no answer. A server with a state is told to stop instead: section 7.
 
 ### Errors
 
@@ -193,6 +195,7 @@ The line about a stranger is there only for `stranger`. What yoke and the server
 | 404 | `no_such_tool`, `no_such_context` | |
 | 413 | `too_large` | |
 | 422 | One of the tool's own, such as `not_public` | It understood the call, and cannot do it |
+| 422 | `stopped` | The user stopped it: section 7 |
 | 424 | `missing` | A program or service that it needs is not there |
 | 429 | `busy` | |
 | 500 | `internal` | |
@@ -205,14 +208,48 @@ If there is no answer at all, the model gets `error: the tool cannot be reached.
 
 ## 7. A state for a dialog
 
-Most servers need none. One that does says `"context": true` in `info`, and then gets two more fields with every call.
+Most servers need none. One that does says `"context": true` in `info`, and this section holds for it. It holds for no other server.
 
-- yoke makes a random `context`, 32 hexadecimal digits, for each dialog and server, and sends it with every call
-- The server makes what it needs at the first call, such as a workspace of `debug-sandbox-service`
-- `request_id` is new for each call: 32 hexadecimal digits. If the connection breaks after a call was sent, yoke sends it once more with the same one. The server then gives the first answer, or waits for it, and does nothing twice (SRV-8). It keeps answers for 5 minutes. If the content is another, that is `invalid_request`
-- When the tab closes, yoke sends `DELETE /v1/contexts/{context}`. A second time is no error
-- The server ends one that was not used for a time that it chooses, as yoke can crash. A later call gives `no_such_context`, and the model gets to know that its state is gone. yoke then makes a new one
-- A dialog that is opened again has a new context
+yoke makes a random `context` for each dialog and server, 32 hexadecimal digits, and sends it with every call. Two dialogs never share one.
+
+| Request | |
+|---|---|
+| `PUT /v1/contexts/{context}` | Makes a context. A second time is no error, and changes nothing |
+| `POST /v1/tools/{tool}` | Has two more fields: `context` and `request_id`. That is new for each call, 32 hexadecimal digits |
+| `POST /v1/contexts/{context}/stop` | Stops the call with the `request_id` in the body |
+| `DELETE /v1/contexts/{context}` | Ends the context, and a call that is running in it. A second time is no error |
+
+The three requests for contexts are answered with 200 and an object, which can be empty, or with an error as in section 6.
+
+**A context is made, and never by a call.** yoke sends the `PUT` before its first call. A call with a context that the server does not have gives 404 `no_such_context`, and nothing is done. So a server that was restarted cannot quietly begin with nothing. Then:
+
+- yoke forgets the context, and makes a new one for the next call
+- The model is told that the state is gone, with its files and sessions, and whether this call can have been carried out
+- The call is not sent again by itself
+
+**A closed connection means nothing.** The work goes on, as the connection can break by itself. To stop it, yoke sends `stop`:
+
+- The server ends that call, and answers `stop` once it has ended, within 5 seconds. The context stays, with what was done until then. The call itself is answered with 422 `stopped`, if anybody still asks
+- A stop for a call that is over does nothing
+- A stop can arrive before its call. The server remembers it for at least 5 minutes, and then does not carry the call out
+- yoke sends it when the user presses `Esc`, and when a call takes longer than it may. If the server cannot be reached, yoke tries for about 10 seconds, and once more before the next call of the context
+
+**If the connection breaks, yoke sends the call again,** with the same `request_id` and the same content, for about 10 seconds.
+
+- Each time, it reads the server's file anew, as address and secret can have changed. It checks again who listens there, and that the tool still does with data what the user agreed to
+- The server gives the answer that it has, or waits for the call that is running. It does nothing twice (SRV-8)
+- It keeps the answer until the next call of the context, and for at least 5 minutes
+- **A server that keeps a context over a restart keeps its calls and answers too.** If it loses them, it has to lose the context with them. So a repeat after a restart gives the first answer, or `no_such_context`
+- The same `request_id` with another content is 400 `invalid_request`
+- If all of that fails, the model is told that nobody knows whether the call was carried out
+
+**A context has one call at a time.** A second one gets 429 `busy`, except with the same `request_id`. yoke itself waits until a call has ended or was given up before it sends the next one of that dialog, also after `Esc`.
+
+**The end.** When the tab of the dialog closes, when yoke quits, and at the end of `--ask`, yoke sends `DELETE` once, in the background. Quitting waits half a second for it at most. As it can be lost, and yoke can crash, a server ends a context that was not used for a time that it chooses.
+
+**A dialog that is opened again has a new context.** The model still reads there what it did before. So if it had used the server, its first call is not sent, and it is told that the state is gone.
+
+**A server that begins or ceases to say `context`** is another one for the dialogs that know it: the call gives an error, as for other `uses`.
 
 ## 8. Settings
 
@@ -239,7 +276,7 @@ web = "off"
 
 **One rule changes:** yoke used to refuse a name that it does not know there. But it cannot tell a spelling mistake from a box of a server that does not run. So an unknown box is accepted, and the header of a dialog says `web: no server`. **A name that looks like a slip in one of yoke's own is still refused:** with `workspce = "off"`, the files would stay open to the model.
 
-**Yolo mode** offers yoke's own boxes that are off, as today. **It never offers one of a server that is off** (TOOL-78, for all servers).
+**Yolo mode** offers yoke's own boxes that are off, as today. **It never offers one of a server that is off** (TOOL-78, for all servers). That now holds for `external-llm` too, also in a dialog of an older version to which yolo mode had offered it.
 
 ## 9. What each side does
 
@@ -257,8 +294,10 @@ web = "off"
 1. The tool `fetch_url` in web-tool-service, with sections 3 to 6. **Built**
 2. yoke's side, for any server. **Built,** in `tools/servers.rs`
 3. Search and PDF: only in the server. **Built**
-4. `yoke-query-proxy` moves to this interface, and `external-llm` leaves yoke's code
-5. `debug-sandbox-service`, with section 7
+4. `yoke-query-proxy` moves to this interface, and `external-llm` leaves yoke's code. **Built.** The proxy keeps its older interface for other programs and for yoke up to 0.6.0
+5. yoke's side of a state for a dialog, section 7. **Built,** in `tools/servers/contexts.rs`, against a stand-in in the tests, as no real server needs it yet
+6. `runs`. **On hold [O]**
+7. `debug-sandbox-service`, with section 7. It needs `runs`
 
 The tests of sections 3, 4 and 6 are written so that they can be run against any server.
 

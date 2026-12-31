@@ -10,7 +10,8 @@ use std::thread;
 
 use rustix::process::{Pid, Signal, kill_process};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-use yoke_test::{Request, WAIT, query_proxy, respond};
+use yoke_test::servers::{Fake, Keeper, bench, external};
+use yoke_test::{Request, WAIT, respond};
 
 /// Nothing is there, so going through it would fail.
 const NOWHERE: &str = "http://127.0.0.1:1";
@@ -53,11 +54,19 @@ fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
     let creates = has("make one") && !has("tool_name");
     let opens = has("which day") && !has("tool_name");
     let outside = has("ask others") && !has("tool_name");
-    let calls =
-        edits || creates || opens || outside || has("for ever") || has("look") && !has("tool_name");
+    let works = has("at the bench") && !has("tool_name");
+    let calls = works
+        || edits
+        || creates
+        || opens
+        || outside
+        || has("for ever")
+        || has("look") && !has("tool_name");
     asked(String::from_utf8(request.body).unwrap());
     if calls {
-        let function = if outside {
+        let function = if works {
+            r#"{"name":"work","arguments":{"text":"one"}}"#
+        } else if outside {
             r#"{"name":"query_external_llm","arguments":{"question":"Which\nversion?"}}"#
         } else if edits {
             r#"{"name":"edit_file","arguments":{"path":"a.txt","old_text":"from","new_text":"by"}}"#
@@ -122,6 +131,7 @@ fn write_settings(folder: &Path, address: &str, more: &str) {
 fn settle<'a>(command: &'a mut Command, folder: &Path, proxy: &str) -> &'a mut Command {
     command
         .env("XDG_CONFIG_HOME", folder)
+        .env("XDG_RUNTIME_DIR", folder)
         .env("ALL_PROXY", proxy)
         .env("HTTP_PROXY", proxy)
         .env_remove("NO_PROXY")
@@ -405,34 +415,36 @@ fn a_question_for_the_external_model_is_agreed_to_in_the_terminal() {
     let folder = tempfile::tempdir().unwrap();
     fs::write(folder.path().join("questions"), "ask others\n").unwrap();
     // The answers that the user types, if there is a terminal. Then what the
-    // proxy gets, and what the model gets.
-    let refused = "the user refused to send this question";
+    // server gets, and what the model gets.
+    let refused = "the user refused to send this";
     for (typed, put, result) in [
         (Some("x\nw\n"), Some("Which version?"), "seven"),
         (Some("r\n"), None, refused),
         (None, None, refused),
     ] {
         let (address, sent) = ollama();
-        let (proxy, questions) = query_proxy();
-        let external = format!("[external-llm]\naddress = \"{proxy}\"\n");
-        write_settings(folder.path(), &address, &external);
+        let fake = Fake::new(&folder.path().join("tool-servers"), external());
+        write_settings(folder.path(), &address, "");
         let (child, mut terminal) = in_session(folder.path(), typed.is_some());
         if let (Some(typed), Some([terminal, _])) = (typed, &mut terminal) {
             let shown = asked_in(terminal);
-            assert!(shown.contains("Send this question to brave.ai?"), "{shown}");
-            assert!(shown.contains("  Which version?"), "{shown}");
-            assert!(questions.try_recv().is_err());
+            assert!(
+                shown.contains("Let query_external_llm send this to brave.ai?"),
+                "{shown}"
+            );
+            assert!(shown.contains("  question: Which version?"), "{shown}");
+            assert!(fake.calls.try_recv().is_err());
             terminal.write_all(typed.as_bytes()).unwrap();
         }
         if let Some(put) = put {
-            let question = questions.recv_timeout(WAIT).unwrap();
-            assert_eq!(question.query, put);
-            question.answer("seven");
+            let question = fake.next();
+            assert_eq!(question.body["arguments"]["question"], put);
+            question.text("seven");
         }
         let output = child.wait_with_output().unwrap();
         let errors = String::from_utf8(output.stderr).unwrap();
         assert!(output.status.success(), "{errors}");
-        assert!(questions.try_recv().is_err());
+        assert!(fake.calls.try_recv().is_err());
         let sent: Vec<String> = sent.try_iter().collect();
         assert_eq!(sent.len(), 2, "{errors}");
         assert!(sent[1].contains(result), "{}", sent[1]);
@@ -446,17 +458,15 @@ fn a_model_in_the_terminal_hears_of_a_question_that_was_stopped() {
     fs::write(folder.path().join("first"), "max-steps = 2").unwrap();
     let (address, sent) = ollama();
     // It takes the question, and never answers.
-    let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
-    let proxy = format!("http://{}", proxy.local_addr().unwrap());
-    let external = format!("[external-llm]\naddress = \"{proxy}\"\n");
-    write_settings(folder.path(), &address, &external);
+    let _fake = Fake::new(&folder.path().join("tool-servers"), external());
+    write_settings(folder.path(), &address, "");
     let (mut child, terminal) = in_session(folder.path(), true);
     let [mut terminal, _inside] = terminal.unwrap();
     asked_in(&mut terminal);
     terminal.write_all(b"w\n").unwrap();
     let said = BufReader::new(child.stderr.take().unwrap());
     let mut said = said.lines().map(Result::unwrap);
-    assert!(said.any(|line| line == "[asking brave.ai]"));
+    assert!(said.any(|line| line == "[using query_external_llm]"));
     // Ctrl+C.
     terminal.write_all(b"\x03").unwrap();
     assert!(said.any(|line| line == "[stopped]"));
@@ -466,4 +476,19 @@ fn a_model_in_the_terminal_hears_of_a_question_that_was_stopped() {
     // Also that few steps are left, as in the editor.
     let note = "[yoke: you can use tools in 1 more step";
     assert!(next.contains(note) && next.contains("next"), "{next}");
+}
+
+#[test]
+fn a_state_that_a_server_keeps_ends_with_the_program() {
+    let folder = tempfile::tempdir().unwrap();
+    let (address, sent) = ollama();
+    let keeper = Keeper::new(&folder.path().join("tool-servers"), bench());
+    let options = ["--boxes", "bench"];
+    let child = start_in(folder.path(), &address, NOWHERE, None, &options);
+    let output = answers(child, "at the bench\n");
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{errors}");
+    assert!(sent.try_iter().last().unwrap().contains("done 1"));
+    let requests = keeper.now().requests.join(", ");
+    assert_eq!(requests, "PUT context, POST call, DELETE context");
 }

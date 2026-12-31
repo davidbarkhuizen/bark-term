@@ -3,6 +3,8 @@
 
 use std::error::Error as _;
 use std::io::ErrorKind;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -43,6 +45,31 @@ pub fn is_late(error: &Error) -> bool {
                 )
         }
         _ => false,
+    }
+}
+
+/// Stops waiting when it is dropped, and closes the connection.
+pub struct Asking {
+    agent: Agent,
+    stopped: Arc<AtomicBool>,
+}
+
+impl Asking {
+    /// Also what says that it was stopped.
+    pub(super) fn new(agent: &Agent) -> (Self, Arc<AtomicBool>) {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let asking = Self {
+            agent: agent.clone(),
+            stopped: Arc::clone(&stopped),
+        };
+        (asking, stopped)
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::Relaxed);
+        self.agent.clone().shutdown();
     }
 }
 

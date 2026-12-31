@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use yoke_llm::{Call, Tool};
 
 use super::servers::{Served, ServerTool};
-use super::{Failure, Outcome, external, time, tool, workspace_tools};
+use super::{Failure, Outcome, time, tool, workspace_tools};
 use crate::words::names;
 
 const OPEN: &str = "open_toolbox";
@@ -16,11 +16,14 @@ const OPEN: &str = "open_toolbox";
 pub enum Toolbox {
     Workspace,
     Time,
-    ExternalLlm,
 }
 
 /// In the order in which a model sees them.
-const ALL: [Toolbox; 3] = [Toolbox::Workspace, Toolbox::Time, Toolbox::ExternalLlm];
+const ALL: [Toolbox; 2] = [Toolbox::Workspace, Toolbox::Time];
+
+/// It was yoke's own up to 0.6.0. A tool server has it now, and a slip in its
+/// name is still explained.
+const FORMER: &str = "external-llm";
 
 impl Toolbox {
     pub fn named(name: &str) -> Option<Self> {
@@ -28,31 +31,21 @@ impl Toolbox {
     }
 
     /// What a name that is not there was probably meant to be.
-    pub fn meant(name: &str) -> Option<Self> {
+    pub fn meant(name: &str) -> Option<&'static str> {
         if name == "project" {
-            return Some(Self::Workspace);
+            return Some(Self::Workspace.name());
         }
-        let near = |toolbox: &Self| {
-            let known = toolbox.name();
+        let near = |known: &&str| {
             let slips = if known.len() > 5 { 2 } else { 1 };
-            known != name && distance(known, name) <= slips
+            *known != name && distance(known, name) <= slips
         };
-        ALL.into_iter().find(near)
+        ALL.map(Self::name).into_iter().chain([FORMER]).find(near)
     }
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Workspace => "workspace",
             Self::Time => "time",
-            Self::ExternalLlm => "external-llm",
-        }
-    }
-
-    /// The name, and the third party that gets something, if there is one.
-    pub fn shown(self) -> String {
-        match self {
-            Self::ExternalLlm => format!("{}: {}", self.name(), external::PROVIDER),
-            _ => self.name().to_owned(),
         }
     }
 
@@ -64,10 +57,6 @@ impl Toolbox {
                  workspace"
             }
             Self::Time => "The current date and time, and sums with dates",
-            Self::ExternalLlm => {
-                "Ask another language model, online. It can search the web itself, and answers in \
-                 its own words"
-            }
         }
     }
 
@@ -75,7 +64,6 @@ impl Toolbox {
         match self {
             Self::Workspace => workspace_tools(edits),
             Self::Time => time::tools(),
-            Self::ExternalLlm => external::tools(),
         }
     }
 }
@@ -173,6 +161,13 @@ impl Boxes {
                 self.set(toolbox, State::Offer);
             }
         }
+    }
+
+    /// Leaves out those of servers that are off in `set`, unless `served` has
+    /// them.
+    pub fn drop_unset(&mut self, set: &Self, served: &Served) {
+        self.others
+            .retain(|name, _| served.has(name) || set.others.contains_key(name));
     }
 
     /// Those that the model has opened in these calls are open.

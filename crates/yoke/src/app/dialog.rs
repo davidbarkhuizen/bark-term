@@ -30,8 +30,8 @@ use crate::llm::{self, Common, Start, Tools, Want, Wanted};
 use crate::notes;
 use crate::prompt::{Action, Item, List, Prompt};
 use crate::system;
-use crate::tools::servers::{self, Kept};
-use crate::tools::{self, Outcome, Seen, marked};
+use crate::tools::servers::{self, Contexts, Kept};
+use crate::tools::{self, Outcome, Seen, Servers, marked};
 use crate::tries::Tries;
 use crate::words::{
     self, count, first_words, label, like_a_key, row, share, size, stopped_after, thought, tokens,
@@ -112,6 +112,8 @@ pub struct Dialog {
     approval: Approval,
     /// Long results of tool servers.
     kept: Kept,
+    /// What tool servers keep for it.
+    contexts: Contexts,
     /// Counts the requests and the runs of tools, as their ends can be late.
     runs: u64,
     /// Raised by every change to what is shown.
@@ -631,6 +633,20 @@ fn asked(call: &Call, outcome: &Outcome) -> Vec<Part> {
         .collect()
 }
 
+/// For a dialog that goes on. What servers kept for it is gone, and the model
+/// has to hear that.
+fn contexts_after(exchanges: &[Exchange]) -> Contexts {
+    let contexts = Contexts::default();
+    for exchange in exchanges {
+        let calls = exchange.steps.iter().flat_map(|step| &step.calls);
+        let used = calls.filter_map(|(call, _)| exchange.served.tool(&call.name));
+        for server in used.filter_map(|tool| tool.keeps().map(str::to_owned)) {
+            contexts.lose(&server);
+        }
+    }
+    contexts
+}
+
 fn title(question: &str) -> String {
     format!("dialog: {}", first_words(question, TITLE))
 }
@@ -654,6 +670,7 @@ impl App {
         let worker = start_dialog(move |sheet| {
             let _ = sender.send(AppMessage::Dialog(id, Update::Sheet(sheet)));
         });
+        let contexts = contexts_after(&exchanges);
         document.dialog = Some(Box::new(Dialog {
             title: exchanges
                 .first()
@@ -686,6 +703,7 @@ impl App {
             running: None,
             approval: self.approval,
             kept: Kept::default(),
+            contexts,
             runs: 0,
             version: 0,
             worker,
@@ -1304,6 +1322,14 @@ impl App {
         let Some(dialog) = &mut document.dialog else {
             return;
         };
+        // Before a call is stopped, as that also ends it.
+        let servers = Servers {
+            folder: self.files.servers.clone(),
+            contexts: dialog.contexts.clone(),
+            ..Servers::default()
+        };
+        self.ending.retain(|end| !end.is_finished());
+        self.ending.extend(servers.end());
         if dialog.running.is_some() {
             let step = dialog.close_step();
             dialog.end(End::Stopped);

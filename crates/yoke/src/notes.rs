@@ -101,7 +101,7 @@ pub fn before(note: Option<&str>, text: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::{external, servers};
+    use crate::tools::servers;
     use yoke_llm::Call;
 
     #[test]
@@ -140,7 +140,7 @@ mod tests {
         let outcome = |result: &str| Outcome::again(&call, result.into(), false, None);
         let own = outcome("1: a\n");
         let page = outcome(&format!("[from x]\n{}text", servers::STRANGER));
-        let answer = outcome(&format!("{}x", external::HEADING));
+        let answer = outcome(&format!("{}x", servers::OLD_ANSWER));
         for (outcomes, expected) in [
             (vec![&own, &own], 1),
             (vec![&own, &page, &answer], 0),

@@ -682,7 +682,6 @@ fn file_name(at: SystemTime) -> String {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::tools::external;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::mpsc::Receiver;
 
@@ -913,13 +912,13 @@ pub mod tests {
                 name: "query_external_llm".into(),
                 arguments: json!({ "question": question }).to_string(),
             };
-            let outcome = external::on_its_way(&call);
+            let outcome = Outcome::on_its_way(&call);
             (call, outcome)
         };
         let asks = |question: &str| Asks {
             text: question.into(),
-            to: external::PROVIDER.into(),
-            tool: None,
+            to: "brave.ai".into(),
+            tool: "query_external_llm".into(),
         };
         let mut step = Step {
             thinking: String::new(),
