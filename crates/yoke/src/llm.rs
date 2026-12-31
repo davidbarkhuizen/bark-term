@@ -23,9 +23,11 @@ use yoke_workspace::{OpenText, Store};
 use self::workspaces::{Instructions, Toolboxes};
 use crate::approval::{Approval, Classifier, Decision};
 use crate::config;
+use crate::notes;
 use crate::system;
 use crate::tools::external::{self, Asking, Proxy};
 use crate::tools::{self, Allowed, Asks, Known, Outcome, Servers, Workspace};
+use crate::words::count;
 
 const KEY_VARIABLE: &str = "DEEPSEEK_API_KEY";
 const KEY_FILE: &str = "deepseek.key";
@@ -692,11 +694,17 @@ pub fn ask_each_line(
         reads: false,
     };
     let mut used = Usage::default();
+    // Up to here, all calls have results that the model may know.
+    let mut complete = 0;
+    let mut outside = false;
+    // For the next question, about an earlier one.
+    let mut note: Option<String> = None;
     loop {
         if doing.is_none() {
             if let Some(text) = questions.pop_front() {
                 (number, begun, steps, last) = (number + 1, dialog.len(), 0, false);
-                dialog.push(Message::User(text));
+                complete = begun;
+                dialog.push(Message::User(notes::before(note.as_deref(), text)));
                 doing = Some(ask(&dialog, &allowed, last));
             } else if !more {
                 break;
@@ -765,6 +773,7 @@ pub fn ask_each_line(
                                 };
                                 outcomes[place] = external::on_its_way(call);
                                 asked = Some(place);
+                                outside = true;
                                 eprintln!("[{}]", asks.doing());
                                 let send = send.clone();
                                 let report = move |outcome| {
@@ -831,11 +840,14 @@ pub fn ask_each_line(
                     eprintln!("[{}: {what}]", printable(&outcome.label));
                     dialog.push(outcome.message(&call));
                 }
+                complete = dialog.len();
+                outside = false;
                 doing = Some(ask(&dialog, &allowed, last));
                 continue;
             }
             Next::Reply(event) => event,
         };
+        let by_user = event == Event::Stopped;
         let ended = match event {
             Event::Waiting(phase) => {
                 eprintln!("[{}]", phase_text(phase));
@@ -915,9 +927,37 @@ pub fn ask_each_line(
         };
         let replied =
             matches!(dialog.last(), Some(Message::Model { calls, .. }) if calls.is_empty());
-        if !replied {
-            // What has no whole reply is not part of the dialog.
-            dialog.truncate(begun);
+        // The last one only had its calls refused.
+        let limited = steps > 0 && !tools::may_go_on(steps - 1, start.common.max_steps);
+        if replied {
+            note = limited.then(|| notes::limited(steps - 1));
+        } else {
+            if outside {
+                // The model has to know that it asked.
+                for (call, mut outcome) in calls.drain(..).zip(outcomes.drain(..)) {
+                    if outcome.change.is_some() {
+                        outcome.refuse(&call, "stopped before it was made");
+                    } else if outcome.asks.is_some() {
+                        outcome.refuse(&call, "stopped before it was sent");
+                    }
+                    dialog.push(outcome.message(&call));
+                }
+                complete = dialog.len();
+                outside = false;
+            }
+            // Its steps count, and a half reply does not.
+            dialog.truncate(complete);
+            let calls_made = |message: &&Message| matches!(message, Message::Model { .. });
+            let done = dialog[begun..].iter().filter(calls_made).count();
+            if limited && done > 0 {
+                note = Some(notes::limited(steps - 1));
+            } else if done > 0 {
+                note = Some(notes::interrupted(done, by_user));
+                eprintln!(
+                    "\n[{} kept for the next question]",
+                    count(done, "step is", "steps are")
+                );
+            }
             reply.clear();
             thinking.clear();
             calls.clear();

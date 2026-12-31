@@ -134,12 +134,21 @@ fn stopping_after_sending_leaves_the_question_in_the_file() {
     run.shows("▸ query_external_llm two?: stopped before it was sent");
     let lines = run.kept();
     let from: Vec<_> = lines[1..].iter().map(|l| l["from"].clone()).collect();
-    assert_eq!(from, ["user", "asked", "model"]);
+    assert_eq!(from, ["user", "asked", "step", "model"]);
     assert_eq!(lines[2]["question"], "one?");
 
-    // Stopping instead of an answer to yoke's question sends nothing.
+    // The model knows that it asked. Stopping instead of an answer to yoke's
+    // question sends nothing.
     run.press("enter");
-    run.next(&asked).call(&calls[..1]);
+    let next = run.next(&asked);
+    assert_eq!(
+        next.results(),
+        [
+            "error: sent, but there is no answer",
+            "error: stopped before it was sent"
+        ]
+    );
+    next.call(&calls[..1]);
     run.asks_about("one?");
     run.press("esc");
     run.press("esc");

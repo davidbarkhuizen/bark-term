@@ -4,6 +4,7 @@ mod classifier;
 mod edits;
 mod external;
 mod files;
+mod recovery;
 mod servers;
 mod yolo;
 
@@ -271,7 +272,7 @@ fn a_question_ends_after_a_number_of_steps() {
     // The tools are still listed, for the server's cache.
     assert_eq!(last.json()["tools"].as_array().unwrap().len(), 3);
     last.call(&[READ]);
-    run.shows("[stopped after 20 steps]");
+    run.shows("[stopped after 20 steps. Enter goes on");
     run.shows("22 requests");
     run.quiet();
     assert!(asked.try_recv().is_err());
@@ -310,7 +311,7 @@ fn the_user_sets_how_many_steps_there_are() {
     run.header("2 of 2 steps");
     last.reply("done");
     last.end();
-    run.shows("[stopped after 2 steps]");
+    run.shows("[stopped after 2 steps. Enter goes on");
 
     // Going on takes all of it along, with the new limit.
     run.send("go on");
@@ -321,7 +322,7 @@ fn the_user_sets_how_many_steps_there_are() {
     let mut last = run.next(&asked);
     last.reply("done");
     last.end();
-    run.shows("[stopped after 1 step]");
+    run.shows("[stopped after 1 step. Enter goes on");
 
     // Without one. The setting does not change what happened before.
     set(&mut run, "max-steps = 1", "max-steps = 'unlimited'");

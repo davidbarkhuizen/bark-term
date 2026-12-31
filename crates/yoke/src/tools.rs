@@ -295,6 +295,12 @@ impl Outcome {
         }
     }
 
+    /// The model was told with it that it has to answer now.
+    pub fn is_last(&self) -> bool {
+        let error = self.result.strip_prefix("error: ");
+        self.failed && matches!(error, Some(NO_MORE | FULL))
+    }
+
     /// What the model gets for its call.
     pub fn message(&self, call: &Call) -> Message {
         Message::Result {

@@ -21,18 +21,20 @@ use yoke_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, start_d
 use self::edits::{Files, is_open};
 use self::steps::Running;
 use super::preview::Page;
-use super::workspace::count;
 use super::{App, Focus, Message as AppMessage, Wait, age, shown};
 use crate::approval::{Approval, Verdict};
 use crate::dialogs::{Attachment, Done, End, Entry, Exchange, Job, Step, now};
 use crate::disk::Id;
 use crate::document::Document;
 use crate::llm::{self, Common, Start, Tools, Want, Wanted};
+use crate::notes;
 use crate::prompt::{Action, Item, List, Prompt};
 use crate::system;
 use crate::tools::servers::{self, Kept};
 use crate::tools::{self, Outcome, Seen, external, visible};
-use crate::words::{first_words, label, row, size, stopped_after, thought, tokens, total};
+use crate::words::{
+    count, first_words, label, row, size, stopped_after, thought, tokens, told, total,
+};
 
 /// The most characters of the first message in the title.
 const TITLE: usize = 30;
@@ -52,7 +54,7 @@ pub enum Update {
     Ready(u64, Box<Result<Start, String>>),
     Details(u64, Details),
     Models(u64, Result<Vec<Model>, String>),
-    /// These six are for the request or the tools with this number.
+    /// These are for the request or the tools with this number.
     Reply(u64, Event),
     Results(u64, Vec<Outcome>),
     /// Files for changes that the user has agreed to.
@@ -242,8 +244,8 @@ impl Dialog {
         self.at_end = self.page.is_at_end();
     }
 
-    /// What is sent: only what has a reply or has changed files, and then the
-    /// new question. Earlier steps go with it if the model may use tools.
+    /// What is sent: what has a reply or steps that count, and then the new
+    /// question. Earlier steps go with it if the model may use tools.
     fn messages(&self) -> Vec<Message> {
         let Some((question, before)) = self.exchanges.split_last() else {
             return Vec::new();
@@ -251,17 +253,15 @@ impl Dialog {
         let tools = question.tools != Tools::Off;
         let mut messages = Vec::new();
         for exchange in before {
-            let replied = matches!(exchange.end, Some(End::Whole | End::CutOff));
-            // If it does not know what it changed, it may do that again.
-            if !replied && !(tools && exchange.made_changes()) {
+            if !exchange.counts(tools) {
                 continue;
             }
-            messages.push(Message::User(exchange.sent()));
+            messages.push(Message::User(exchange.sent_with_note(tools)));
             if tools {
                 let steps = exchange.steps.iter().filter(|step| step.sent);
                 messages.extend(steps.flat_map(step_messages));
             }
-            if !replied {
+            if !exchange.is_replied() {
                 continue;
             }
             messages.push(Message::Model {
@@ -270,7 +270,7 @@ impl Dialog {
                 calls: Vec::new(),
             });
         }
-        messages.push(Message::User(question.sent()));
+        messages.push(Message::User(question.sent_with_note(tools)));
         messages.extend(question.steps.iter().flat_map(step_messages));
         messages
     }
@@ -311,8 +311,12 @@ impl Dialog {
             rows += 1;
         };
 
-        for exchange in &self.exchanges {
+        let newest = self.exchanges.len().saturating_sub(1);
+        for (i, exchange) in self.exchanges.iter().enumerate() {
             parts.push(part(Show::Name, "You"));
+            if let Some(note) = &exchange.note {
+                fold(&mut parts, told(note), false, &|| dim(note));
+            }
             parts.push(part(Show::Plain, &exchange.question));
             for attachment in &exchange.attached {
                 parts.push(part(
@@ -351,24 +355,23 @@ impl Dialog {
                 });
             }
             parts.push(part(Show::Markdown, &exchange.reply));
-            let not_sent = if exchange.made_changes() {
-                "its changes were made, and it is part of what is sent next"
-            } else {
-                "not part of what is sent next"
-            };
             let steps = exchange.steps.len();
+            let done = count(exchange.completed(), "step", "steps");
+            let limited = stopped_after(exchange).is_some();
+            let ended = |why: &str| self.ended(exchange, why, i == newest);
             let end = match &exchange.end {
                 None => continue,
-                Some(End::Whole) if let Some(done) = stopped_after(exchange) => {
-                    format!("[stopped after {}]", count(done, "step", "steps"))
+                Some(End::Whole) if limited && i == newest => {
+                    format!("[stopped after {done}. Enter goes on, or write what to do next]")
                 }
+                Some(End::Whole) if limited => format!("[stopped after {done}]"),
                 Some(End::Whole) if steps > 0 && exchange.reply.is_empty() => {
                     "[the model gave no answer]".into()
                 }
                 Some(End::Whole) => String::new(),
                 Some(End::CutOff) => "[cut off by a limit on its length]".into(),
-                Some(End::Stopped) => format!("[stopped: {not_sent}]"),
-                Some(End::Failed(why)) => format!("[{}: {not_sent}]", printable(why)),
+                Some(End::Stopped) => ended("stopped"),
+                Some(End::Failed(why)) => ended(&printable(why)),
             };
             if !end.is_empty() {
                 parts.push(part(Show::Dim, &end));
@@ -379,6 +382,46 @@ impl Dialog {
             }
         }
         parts
+    }
+
+    /// What the end of a question without a reply means for what is sent next.
+    fn ended(&self, exchange: &Exchange, why: &str, newest: bool) -> String {
+        if !exchange.is_held() {
+            return if exchange.made_changes() && self.wants_tools() {
+                format!("[{why}: its changes were made, and it is part of what is sent next]")
+            } else {
+                format!("[{why}: not part of what is sent next]")
+            };
+        }
+        let done = exchange.completed();
+        let steps = count(done, "step is", "steps are");
+        let kept = if !self.wants_tools() {
+            "kept, but not sent while tools are off"
+        } else if newest {
+            "kept. Enter goes on, or write what to do instead"
+        } else {
+            "kept"
+        };
+        format!("[{why}. {steps} {kept}]")
+    }
+
+    /// Whether the next question can have tools, as far as is known.
+    fn wants_tools(&self) -> bool {
+        let able = self.details.as_ref().and_then(|details| details.tools);
+        let off = matches!(&self.start, Some(Ok(start)) if start.tools == Tools::Off);
+        able != Some(false) && (self.is_yolo() || !off)
+    }
+
+    /// Whether the model can go on without a new message from the user.
+    fn can_go_on(&self) -> bool {
+        let last = self.exchanges.last();
+        last.is_some_and(|e| e.is_held() || (e.is_replied() && stopped_after(e).is_some()))
+    }
+
+    /// What yoke has to say before the next question.
+    fn note(&self) -> Option<String> {
+        let mut before = self.exchanges.iter().rev();
+        before.find(|e| e.counts(true)).and_then(notes::after)
     }
 
     pub fn exchanges(&self) -> &[Exchange] {
@@ -790,6 +833,8 @@ impl App {
             Update::Ready(_, start) => {
                 let common = (*start).as_ref().ok().map(|start| start.common);
                 dialog.start = Some(*start);
+                // What is said about steps depends on it.
+                dialog.version += 1;
                 if let Some(common) = common {
                     self.common_is_set(common);
                 }
@@ -804,6 +849,7 @@ impl App {
                 }
                 dialog.new_model = false;
                 dialog.details = Some(details);
+                dialog.version += 1;
             }
             Update::Models(_, models) => {
                 if index == self.current && matches!(self.wait, Some(Wait::Models)) {
@@ -858,8 +904,8 @@ impl App {
             return;
         };
         let line = last.reply_line();
-        let replied = matches!(last.end, Some(End::Whole | End::CutOff));
-        if !replied && document.buffer.rope().len_chars() == 0 {
+        let done = last.is_replied() || last.is_held();
+        if !done && document.buffer.rope().len_chars() == 0 {
             // To change it, or to try again.
             let question = last.question.clone();
             if dialog.attached.is_empty() {
@@ -887,11 +933,13 @@ impl App {
             self.ask_about_tools(true);
             return;
         }
-        let question = document.buffer.rope().to_string();
-        if question.trim().is_empty() {
-            if !dialog.attached.is_empty() {
-                self.notice = "write a message to go with what is attached".into();
-            }
+        let mut question = document.buffer.rope().to_string();
+        let goes_on = question.trim().is_empty();
+        if goes_on && !dialog.attached.is_empty() {
+            self.notice = "write a message to go with what is attached".into();
+            return;
+        }
+        if goes_on && !dialog.can_go_on() {
             return;
         }
         if dialog.running.is_some() {
@@ -917,6 +965,21 @@ impl App {
         };
         let boxes = dialog.boxes(workspace.as_deref());
         let tools = dialog.tools(&boxes);
+        let running = Running::new(start.clone(), dialog.context(), dialog.approval, max_steps);
+        if goes_on {
+            if tools == Tools::Off {
+                self.notice = "turn on tools to go on: the work so far is made of them".into();
+                return;
+            }
+            if dialog.is_same_round(&start, &boxes) {
+                dialog.resume(running);
+                document.start_again("");
+                self.focus = Focus::Editor;
+                self.find_servers(id);
+                return;
+            }
+            question = notes::GO_ON.into();
+        }
         let same = dialog.exchanges.last().map(|e| &e.model) == Some(&start.model);
         let system = if same {
             String::new()
@@ -937,6 +1000,8 @@ impl App {
             tools,
             edits: start.edits || dialog.is_yolo(),
             yolo: dialog.is_yolo(),
+            keeps: true,
+            note: dialog.note().filter(|_| tools != Tools::Off),
             boxes,
             served: dialog.served(),
             system,
@@ -946,12 +1011,7 @@ impl App {
             usage: None,
             end: None,
         };
-        dialog.running = Some(Running::new(
-            start,
-            dialog.context(),
-            dialog.approval,
-            max_steps,
-        ));
+        dialog.running = Some(running);
         let line = exchange.question_line();
         dialog.exchanges.push(exchange);
         dialog.version += 1;
@@ -1105,9 +1165,12 @@ impl App {
             return;
         };
         if dialog.running.is_some() {
+            let step = dialog.close_step();
             dialog.end(End::Stopped);
             let line = dialog.exchanges.last().map(Exchange::reply_line);
-            self.add_to_file(id, line.unwrap_or_default());
+            for line in step.into_iter().chain(line) {
+                self.add_to_file(id, line);
+            }
         }
         self.keep_dialogs(Job::Close(id));
     }

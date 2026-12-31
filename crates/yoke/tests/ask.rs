@@ -302,6 +302,37 @@ fn the_terminal_uses_the_limit_too() {
     assert_eq!(last.matches("error: no more tools").count(), 1);
 }
 
+#[test]
+fn the_terminal_keeps_the_steps_of_a_stopped_question() {
+    let place = tempfile::tempdir().unwrap();
+    let workspace = place.path().join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    fs::write(workspace.join("a.txt"), "from the file\n").unwrap();
+    let (address, sent) = ollama();
+    let proxy = "http://127.0.0.1:1";
+    let mut child = start_in(place.path(), &address, proxy, Some(&workspace), &[]);
+    let mut input = child.stdin.take().unwrap();
+    // It reads the file, and then waits.
+    input.write_all(b"look and wait\n").unwrap();
+    let body = || sent.recv_timeout(Duration::from_secs(10)).unwrap();
+    body();
+    assert!(body().contains("1: from the file"));
+    kill_process(Pid::from_child(&child), Signal::INT).unwrap();
+    input.write_all(b"next\n").unwrap();
+    let next = body();
+    assert!(next.contains("look and wait") && next.contains("1: from the file"));
+    let note = "[yoke: you were interrupted after 1 step, as the user stopped you.";
+    assert!(next.contains(note) && next.contains("next"), "{next}");
+    kill_process(Pid::from_child(&child), Signal::INT).unwrap();
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        said.contains("[1 step is kept for the next question]"),
+        "{said}"
+    );
+}
+
 /// Answers a question for the external model, and passes it on.
 fn query_proxy() -> (String, Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

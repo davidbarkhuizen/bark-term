@@ -41,6 +41,7 @@ use crate::disk::{self, Done, Id, Job, Keep, Opened, Save, Watched};
 use crate::document::Document;
 use crate::draw::{Places, Scene, draw};
 use crate::prompt::{Action, FindBar, Item, List, PathField, Prompt, parse_line};
+use crate::words::count;
 use crate::{llm, themes};
 pub use dialog::Dialog;
 pub use edges::{Edges, Side, tree_moves};
@@ -720,7 +721,7 @@ impl App {
                 self.notice = match self.apply_edits(edits) {
                     Ok(0) => "nothing to replace".into(),
                     Ok(number) => {
-                        let what = workspace::count(number, "match", "matches");
+                        let what = count(number, "match", "matches");
                         format!("replaced {what}")
                     }
                     Err(why) => format!("nothing replaced: {why}"),
@@ -816,7 +817,7 @@ impl App {
                 if !self.copies.is_empty() && self.notice.is_empty() {
                     self.notice = format!(
                         "{} with unsaved text: use {} in the palette ({})",
-                        workspace::count(self.copies.len(), "recovery copy", "recovery copies"),
+                        count(self.copies.len(), "recovery copy", "recovery copies"),
                         Command::Recover.title(),
                         self.keys.keys(Command::Palette)
                     );

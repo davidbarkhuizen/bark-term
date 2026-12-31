@@ -22,6 +22,8 @@ fn exchange(question: &str, reply: &str, end: Option<End>) -> Exchange {
         tools: Tools::Off,
         edits: false,
         yolo: false,
+        keeps: true,
+        note: None,
         boxes: Boxes::default(),
         served: Served::default(),
         system: String::new(),
@@ -65,6 +67,7 @@ fn dialog() -> Vec<Exchange> {
         Some(End::Whole),
     );
     one.system = "You are small.".into();
+    one.note = Some("[yoke: you were <b>]".into());
     one.attached.push(Attachment {
         name: "src/app.rs, lines 1-2".into(),
         text: "a\n```\nb".into(),
@@ -204,6 +207,12 @@ You are small.
 ```
 
 ## You
+
+*yoke told the model: you were \\<b\\>*
+
+```text
+[yoke: you were <b>]
+```
 
 > Why does  \n> this lock?
 

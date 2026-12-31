@@ -3,7 +3,7 @@
 use yoke_syntax::markdown::{escaped, html};
 
 use super::{Asked, Export, Inside, Piece, Version};
-use crate::words::thought;
+use crate::words::{thought, told};
 
 /// The browser is told as well to load and run nothing.
 const HEAD: &str = r#"<!DOCTYPE html>
@@ -60,6 +60,7 @@ fn part(piece: &Piece) -> String {
                 &text(system),
             )
         }
+        Piece::Note(note) => folded(&escaped(&told(note)), &text(note)),
         Piece::Speaker(None) => "<section class=\"you\">\n<h2 class=\"speaker\">You</h2>\n".into(),
         Piece::Speaker(Some(model)) => {
             let model = escaped(model);

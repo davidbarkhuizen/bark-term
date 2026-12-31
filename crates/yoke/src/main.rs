@@ -8,6 +8,7 @@ mod document;
 mod draw;
 mod export;
 mod llm;
+mod notes;
 mod prompt;
 mod system;
 mod themes;

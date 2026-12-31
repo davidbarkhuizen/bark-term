@@ -299,7 +299,7 @@ fn stopping_while_a_change_is_saved_does_not_hide_it() {
     run.until("saving", |app| front(app).is_running("saving"));
     run.press("esc");
     run.until("stopped", |app| !front(app).is_replying());
-    run.shows("[stopped: its changes were made");
+    run.shows("[stopped. 1 step is kept.");
     assert_eq!(run.on_disk("a.txt"), "words\n");
     let kept = run.kept();
     let step = kept.iter().find(|line| line["from"] == "step").unwrap();
