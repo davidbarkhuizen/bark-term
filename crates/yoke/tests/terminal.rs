@@ -616,6 +616,6 @@ fn nothing_uses_the_network_before_a_dialog() {
     assert_eq!(error.kind(), ErrorKind::WouldBlock);
 
     // A dialog does use it, and is noticed here.
-    editor.send(b"\x1bOS");
+    editor.send(b"\x1by");
     editor.wait("connection", || listener.accept().is_ok());
 }

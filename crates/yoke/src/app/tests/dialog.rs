@@ -74,7 +74,7 @@ fn dialog_set(more: &str) -> (Run, Receiver<Asked>) {
     fs::write(folder.path().join("config/llm.toml"), settings).unwrap();
     fs::write(folder.path().join("a.txt"), "text\n").unwrap();
     let mut run = start_in(folder, &[]);
-    run.press("f4");
+    run.press("alt+y");
     run.header("think: default");
     run.until("details", |app| {
         let dialog = app.documents[0].dialog.as_ref().unwrap();
@@ -372,7 +372,7 @@ fn mistakes_in_the_settings_can_be_corrected() {
     let mut run = start(&[], &[]);
     fs::create_dir_all(run.path("config")).unwrap();
     fs::write(run.path("config/llm.toml"), "server = 'x'").unwrap();
-    run.press("f4");
+    run.press("alt+y");
     run.header("llm.toml: server must be");
     run.typed("a");
     let text = "server = 'ollama'\n[ollama]\naddress = 'http://127.0.0.1:1'\nmodel = 'm'";
@@ -491,7 +491,7 @@ fn dialogs_are_cleared_after_asking() {
     run.files(Command::ClearDialogs);
     assert!(run.app.notice.contains("no dialogs to delete"));
     run.exchange(&asked, "one", "reply");
-    run.press("f4");
+    run.press("alt+y");
     run.header("small");
     run.exchange(&asked, "two", "reply");
     run.press("ctrl+w");
@@ -613,7 +613,7 @@ fn a_size_that_is_known_late_counts_from_then_on() {
     let text = run.file("config/llm.toml");
     let text = text.replace("model = \"small\"", "model = \"late\"");
     fs::write(run.path("config/llm.toml"), text).unwrap();
-    run.press("f4");
+    run.press("alt+y");
     run.header("late  think: default");
     run.send("one");
     next(&asked).end();
@@ -646,7 +646,7 @@ fn without_a_model_sending_asks_for_one() {
     let path = run.path("config/llm.toml");
     let text = run.file("config/llm.toml");
     fs::write(&path, text.replace("model = \"small\"\n", "")).unwrap();
-    run.press("f4");
+    run.press("alt+y");
     run.header("no model: use Change LLM Model");
     run.send("one");
     run.until("models", |app| app.prompt.is_some());
@@ -679,7 +679,7 @@ fn the_settings_begin_as_a_template_and_apply_when_saved() {
     run.app.run_command(Command::LlmSettings);
     run.until("open", |app| app.documents[0].path.is_some());
     assert_eq!(run.text(), llm::TEMPLATE);
-    run.press("f4");
+    run.press("alt+y");
     run.header("there is no DeepSeek key");
     run.press("alt+left");
     let id = run.app.document().id;
