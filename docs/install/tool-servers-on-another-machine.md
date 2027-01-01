@@ -26,7 +26,7 @@ systemctl --user enable --now tool-servers-from@me@server.local
 
 The unit names web-tool-service and yoke-query-proxy. For others, add their names to its line `ExecStart`.
 
-**debug-sandbox-service does not need this.** It runs programs that a model has written, on a machine of its own, and has its own way to connect, with SSH certificates: [its guide](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/ssh.md). Both ways can run side by side. It is not released yet.
+**debug-sandbox-service does not need this.** It runs programs that a model has written, on a machine of its own, and has its own way to connect, with SSH certificates: [its guide](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/ssh.md). Both ways can run side by side.
 
 | | |
 |---|---|
