@@ -26,7 +26,7 @@ A **tool server** is a program of its own that has tools for a language model, o
 | SRV-2 | A server says of each tool what it does with the user's data. If something is missing or unknown there, yoke does not offer the tool |
 | SRV-3 | yoke uses a server's tools only if the user has turned on their box. A server cannot turn on anything itself |
 | SRV-4 | A server can neither replace nor imitate a tool or box that yoke has, or that another server has |
-| SRV-5 | yoke alone asks the user, reads the workspace, and cuts results. A server gets only the arguments of a call and the files named in it |
+| SRV-5 | yoke alone asks the user, reads the workspace, and cuts results. A server gets only the arguments of a call and the files named in it, with their paths in the workspace |
 | SRV-6 | Only a client with the secret can use a server, and no web page can |
 | SRV-7 | Each error has a code, and a text that the model may see |
 | SRV-8 | A call that changes something, or sends something to a third party, is never carried out twice because an answer was lost |
@@ -112,7 +112,7 @@ A server can have more, for other clients. yoke uses only these.
 |---|---|---|
 | `sends_to` | What is in the arguments goes to this third party | Shows all arguments whole and asks each time (TOOL-41). They have at most 1,000 characters together, as they are shown: a single text has the name of its argument before it. Hidden characters are removed before they are shown, and what is sent is exactly what was shown. Long parts that look like keys are marked. The header names the party (TOOL-42) |
 | `runs` | `true`: the call can run programs that a model has written | Asks once for each dialog (TOOL-19), and never in yolo mode (APPR-3): [below](#runs-programs-of-a-model). Not together with `sends_to`: yoke does not offer such a tool |
-| `files` | These arguments are paths of files in the workspace, or lists of them | Checks each by the rules of `read_file`, and sends the content |
+| `files` | These arguments are paths of files in the workspace, or lists of them | Checks each by the rules of `read_file`, and sends the content and the path in the workspace |
 | `returns` | `"stranger"`: text that anybody could have written. `"public"`: nothing of the user's, and no stranger's. `"private"`: may have something of the user's | `stranger`: says so above the result, and sends it without a question. `public`: sends it without a question. `private`: with `ask`, asks before the model gets it (TOOL-3) |
 
 **What is not clear is not offered.** Without `uses`, or with a field or value in it that yoke does not know, yoke does not offer the tool, and tells the user. `returns` is required. If a tool has `files`, its result is `private`, whatever it says.
@@ -174,10 +174,12 @@ If the server does not run, the box is left out, and the header says `web: no se
 **Files.** In the place of a path, the server gets the content:
 
 ```json
-{"arguments": {"path": {"name": "filing.pdf", "base64": "JVBERi0x…"}, "first_page": 1}}
+{"arguments": {"path": {"path": "papers/filing.pdf", "base64": "JVBERi0x…"}, "first_page": 1}}
 ```
 
-`name` is the last part of the path only. A file can have 50 MB.
+`path` is the path in the workspace, with `/`, such as `src/shop/cart.py`. It never begins with `/`, and has no `.` or `..` as a part. A server checks that again if it writes files. A server that needs only the name takes the last part, and does not keep or log the rest.
+
+It is the path of the real file, also if the model has named it in another way, or through a link. Nothing above the workspace folder is in it, and neither is the name of that folder. What is not UTF-8 in it is replaced by `U+FFFD`. A file can have 50 MB.
 
 **yoke makes the result for the model** in the same way for all servers:
 
@@ -211,9 +213,11 @@ The line about a stranger is there only for `stranger`. What yoke and the server
 | 400 | `invalid_request` | An argument is missing, unknown or wrong |
 | 401, 403 | `unauthorized`, `forbidden_origin` | Section 4 |
 | 404 | `no_such_tool`, `no_such_context` | |
+| 408 | `timeout` | The request arrived too slowly, and nothing was done |
 | 413 | `too_large` | |
 | 422 | One of the tool's own, such as `not_public` | It understood the call, and cannot do it |
 | 422 | `stopped` | The user stopped it: section 7 |
+| 422 | `answer_lost` | The call was carried out, and its answer is not kept any more: section 7 |
 | 424 | `missing` | A program or service that it needs is not there |
 | 429 | `busy` | |
 | 500 | `internal` | |
@@ -256,7 +260,7 @@ The three requests for contexts are answered with 200 and an object, which can b
 
 - Each time, it reads the server's file anew, as address and secret can have changed. It checks again who listens there, and that the tool still does with data what the user agreed to
 - The server gives the answer that it has, or waits for the call that is running. It does nothing twice (SRV-8)
-- It keeps the answer until the next call of the context, and for at least 5 minutes
+- It keeps the answer until the next call of the context, and for at least 5 minutes. But it may limit the size of the answers that it keeps from before the last call. If one is not there any more, a repeat gets 422 `answer_lost`, and nothing is done again
 - **A server that keeps a context over a restart keeps its calls and answers too.** If it loses them, it has to lose the context with them. So a repeat after a restart gives the first answer, or `no_such_context`
 - The same `request_id` with another content is 400 `invalid_request`
 - If all of that fails, the model is told that nobody knows whether the call was carried out

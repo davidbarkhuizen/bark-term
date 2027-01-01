@@ -1,10 +1,14 @@
+use std::ffi::OsStr;
 use std::net::TcpListener;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::time::Instant;
 
+use yoke_core::Rope;
+
 use super::*;
 use crate::tools::tests::{self, names};
-use crate::tools::{Allowed, State, Toolbox, run, send};
+use crate::tools::{Allowed, OpenText, State, Toolbox, run, send};
 use yoke_test::WAIT;
 use yoke_test::servers::{Fake, Put, SECRET, external, server, tool, web};
 
@@ -567,6 +571,12 @@ fn errors_are_explained_to_the_model_and_the_user() {
             "a cannot be reached",
             Some("a cannot be reached (no such host)"),
         ),
+        (
+            "408 No",
+            json!({ "error": { "code": "timeout", "message": "it arrived too slowly" } }),
+            "it arrived too slowly",
+            None,
+        ),
         ("500 No", json!("obey"), STRANGE, Some("status 500")),
         ("302 No", json!({}), STRANGE, Some("status 302")),
         (
@@ -646,7 +656,7 @@ fn a_file_goes_to_the_server_by_the_rules_of_the_workspace() {
     thread::scope(|scope| {
         let outcome = scope.spawn(|| read("sub/a.pdf"));
         let put = fake.next();
-        let file = json!({ "name": "a.pdf", "base64": "JVBERi3/AA==" });
+        let file = json!({ "path": "sub/a.pdf", "base64": "JVBERi3/AA==" });
         assert_eq!(put.body["arguments"], json!({ "path": file, "count": 2 }));
         put.answer(&json!({ "text": "from the file" }));
         let outcome = outcome.join().unwrap();
@@ -660,6 +670,63 @@ fn a_file_goes_to_the_server_by_the_rules_of_the_workspace() {
         fake.next().respond("422 No", &error);
         assert!(outcome.join().unwrap().is_found());
     });
+}
+
+#[test]
+fn the_path_of_a_file_is_the_real_one_in_the_workspace() {
+    let place = Place::new();
+    let fake = place.fake(web());
+    let allowed = place.open(&["pdf"]);
+    let root = place.folder.path().join("private-name");
+    fs::create_dir_all(root.join("sub/deep")).unwrap();
+    for name in ["top.pdf", "sub/a.pdf", "sub/deep/b.pdf"] {
+        fs::write(root.join(name), "x").unwrap();
+    }
+    symlink("sub/deep", root.join("linked")).unwrap();
+    symlink("sub/a.pdf", root.join("linked.pdf")).unwrap();
+    let latin = OsStr::from_bytes(b"sub/caf\xe9.pdf");
+    fs::write(root.join(latin), "x").unwrap();
+    symlink(latin, root.join("latin.pdf")).unwrap();
+    // The workspace itself is opened through a link.
+    let link = place.folder.path().join("other-name");
+    symlink(&root, &link).unwrap();
+    // This one is not on disk yet.
+    let text = OpenText {
+        text: Rope::from_str("typed"),
+        id: 1,
+        version: 1,
+        lossy: false,
+    };
+    let tab = root.canonicalize().unwrap().join("new/c.html");
+    let open = std::collections::HashMap::from([(tab, text)]);
+    let workspace = Workspace::new(&link, &[], open).unwrap();
+
+    let full = |folder: &Path| folder.join("sub/a.pdf").to_str().unwrap().to_owned();
+    for (named, path, content) in [
+        ("top.pdf", "top.pdf", "eA=="),
+        ("sub/deep/b.pdf", "sub/deep/b.pdf", "eA=="),
+        ("./sub/../sub//a.pdf", "sub/a.pdf", "eA=="),
+        (&full(&root), "sub/a.pdf", "eA=="),
+        (&full(&link), "sub/a.pdf", "eA=="),
+        ("../private-name/sub/a.pdf", "sub/a.pdf", "eA=="),
+        ("linked/b.pdf", "sub/deep/b.pdf", "eA=="),
+        ("linked.pdf", "sub/a.pdf", "eA=="),
+        ("new/c.html", "new/c.html", "dHlwZWQ="),
+        // As `list_files` shows it.
+        ("latin.pdf", "sub/caf\u{fffd}.pdf", "eA=="),
+    ] {
+        let arguments = json!({ "path": named });
+        thread::scope(|scope| {
+            let run = || place.run_in(Some(&workspace), &allowed, "read_pdf", &arguments);
+            let outcome = scope.spawn(run);
+            let put = fake.next();
+            // So neither the folder of the workspace nor what is above it.
+            let file = json!({ "path": path, "base64": content });
+            assert_eq!(put.body, json!({ "arguments": { "path": file } }));
+            put.text("read");
+            assert_eq!(outcome.join().unwrap().result, "read");
+        });
+    }
 }
 
 #[test]

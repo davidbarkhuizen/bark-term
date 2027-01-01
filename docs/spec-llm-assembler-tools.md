@@ -314,7 +314,7 @@ The rule of the tools specification holds: reading private files, reading hostil
 
 - **The source** of the call, or the file of `source_path`, as it is in the editor
 - **The files of `include_files`,** each by the rules of `read_file`
-- **Of a path only the last part,** as for all tool servers
+- **With each file its path in the workspace,** as for all tool servers
 - **Nothing else.** The service never learns where the workspace is, and has no key
 
 **On another machine,** these sources leave the user's machine. They go through SSH, which the service's own command `connect` keeps up. yoke itself connects only to `127.0.0.1`. The file that `connect` writes has the name of the machine as `machine`, and the question to the user names it.

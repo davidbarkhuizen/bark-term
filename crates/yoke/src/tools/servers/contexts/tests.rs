@@ -141,6 +141,13 @@ fn a_call_is_repeated_and_done_once() {
     // It never arrived.
     keeper.set(|bench| bench.drop = 1);
     assert_eq!(dialog.work("three").result, "done 3");
+
+    // The server has not kept the answer. The state is still there.
+    keeper.set(|bench| (bench.cut, bench.forgets) = (1, true));
+    requests(&keeper);
+    assert_eq!(dialog.work("four").result, "error: answer lost");
+    assert_eq!(requests(&keeper), ["POST call", "POST call"]);
+    assert_eq!(dialog.work("five").result, "done 5");
 }
 
 #[test]

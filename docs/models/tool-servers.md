@@ -18,6 +18,7 @@ They are `off` until you write that in `llm.toml`, also in yolo mode. It counts 
 - **Each search and each address is shown whole, and sent only if you agree,** as for `external-llm`. In yolo mode nobody asks. What a model puts there can have something private in it, and so can the address of a page that seems harmless. Leave `web` off in workspaces with secrets
 - **What a page says is by a stranger.** It can be wrong, or mislead the model
 - **A PDF goes to the server** without a question: on your own machine, or on [the one that you have connected](../install/tool-servers-on-another-machine.md). Its text goes to the model by the same rules as other files
+- **A server gets the files that the model names, with their paths in the workspace.** It learns neither the name of the workspace folder nor what is above it
 - **Search engines and sites see your network address**
 - **Some servers can run programs that the model has written.** yoke asks before the first one in each dialog, and says on which machine, if it is another one: `x` allows it until the tab closes, and `r` refuses. **Allow or Stop LLM Programs** in the palette takes that back and stops what runs, or agrees in advance. In yolo mode nobody asks. The sandbox of the server is what protects you, not yoke. No such server is released yet
 
