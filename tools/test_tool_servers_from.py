@@ -48,7 +48,8 @@ class Bridge(unittest.TestCase):
         self.addCleanup(bridge.terminate)
         return bridge
 
-    def serve(self, name="a-server", port=47391, **more):
+    def serve(self, name="a-server", port=17391, **more):
+        # Linux gives ports from 32768 on to any connection, so one of these could be in use.
         value = {"interface": 1, "name": name, "address": f"http://127.0.0.1:{port}"}
         made = self.there / f".{name}"
         made.write_text(json.dumps(value | {"secret": "invented"} | more))
@@ -76,9 +77,9 @@ class Bridge(unittest.TestCase):
         self.assertEqual((value["machine"], value["secret"]), ("other.test", "invented"))
         self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
         asked = (self.trial / "asked").read_text()
-        self.assertIn("-O forward -L 127.0.0.1:47391:127.0.0.1:47391 me@other.test", asked)
-        self.serve(port=47392)
-        self.wait(lambda: self.port() == "47392")
+        self.assertIn("-O forward -L 127.0.0.1:17391:127.0.0.1:17391 me@other.test", asked)
+        self.serve(port=17392)
+        self.wait(lambda: self.port() == "17392")
         (self.there / "a-server.json").unlink()
         self.wait(lambda: not file.exists())
         self.serve()
@@ -102,7 +103,7 @@ class Bridge(unittest.TestCase):
         own = self.here / "a-server.json"
         own.write_text("mine")
         self.serve()
-        self.serve("b-server", 47393)
+        self.serve("b-server", 17393)
         bridge = self.begin("a-server", "b-server")
         self.wait(lambda: self.port("b-server"))
         bridge.terminate()
@@ -111,10 +112,10 @@ class Bridge(unittest.TestCase):
         self.assertEqual(os.listdir(self.here), ["a-server.json"])
 
     def test_only_what_a_server_writes_is_taken(self):
-        self.serve("a-server", address="http://192.0.2.1:47391")
+        self.serve("a-server", address="http://192.0.2.1:17391")
         self.serve("b-server", address="http://127.0.0.1:22")
         (self.there / "c-server.json").write_text("{}")
-        self.serve("z-server", 47394)
+        self.serve("z-server", 17394)
         self.begin("a-server", "b-server", "c-server", "z-server")
         self.wait(lambda: self.port("z-server"))
         self.assertEqual(os.listdir(self.here), ["z-server.json"])
