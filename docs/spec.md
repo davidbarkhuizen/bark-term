@@ -459,7 +459,7 @@ A tool server is a program of its own that has tools for a model, such as [web-t
 | SRV-2 | A server says of each tool what it does with the user's data. If something is missing or unknown there, yoke does not offer the tool |
 | SRV-3 | yoke uses a server's tools only if the user has turned on their box. A server cannot turn on anything itself |
 | SRV-4 | A server can neither replace nor imitate a tool or box that yoke has, or that another server has |
-| SRV-5 | yoke alone asks the user, reads the workspace, and cuts results. A server gets only the arguments of a call and the files named in it |
+| SRV-5 | yoke alone asks the user, reads the workspace, and cuts results. A server gets only the arguments of a call and the files named in it, with their paths in the workspace |
 | SRV-6 | Only a client with the secret can use a server, and no web page can. yoke sends the secret only to a program of the user's |
 | SRV-7 | Each error has a code, and a text that the model may see |
 | SRV-8 | A call that changes something, or sends something to a third party, is never carried out twice because an answer was lost |

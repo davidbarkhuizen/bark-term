@@ -37,5 +37,5 @@ The unit names web-tool-service and yoke-query-proxy. For others, add their name
 | `no connection` | It tries again by itself, at least once a minute. Meanwhile yoke says `no server`, and the rest goes on |
 | Go back to servers here | `systemctl --user disable --now tool-servers-from@me@server.local`, and start those here again |
 
-- **PDF and HTML files that a model reads from your workspace go to that machine,** encrypted. yoke does not ask, as for a server here. So use only a machine that you control
+- **PDF and HTML files that a model reads from your workspace go to that machine,** encrypted, with their paths in the workspace. yoke does not ask, as for a server here. So use only a machine that you control
 - Searches and pages are then fetched from there

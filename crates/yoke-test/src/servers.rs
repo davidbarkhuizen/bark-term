@@ -222,6 +222,8 @@ pub struct Bench {
     pub cut: usize,
     /// So many of the next calls lose it before they begin.
     pub drop: usize,
+    /// It does not keep answers, only that the calls came.
+    pub forgets: bool,
     /// The name of its machine, if it says one.
     pub machine: Option<String>,
     /// Calls do not end until this is false, or they are stopped.
@@ -395,6 +397,7 @@ fn call(
     let Some(context) = bench.contexts.get_mut(&id) else {
         return gone();
     };
+    let is_repeat = context.calls.contains_key(&request);
     if let Some((before, _)) = context.calls.get(&request) {
         if *before != body["arguments"] {
             return error(400, "invalid_request");
@@ -434,6 +437,9 @@ fn call(
         context.is_some_and(|c| c.calls[&request].1.is_none())
     };
     let bench = changed.wait_while(state.lock().unwrap(), waits).unwrap();
+    if is_repeat && bench.forgets {
+        return error(422, "answer_lost");
+    }
     let context = bench.contexts.get(&id);
     context.map_or_else(gone, |c| c.calls[&request].1.clone().unwrap())
 }

@@ -207,7 +207,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | SRV-2 | `what_is_not_clear_is_not_offered`, `what_a_dialog_keeps_is_checked_again` | |
 | SRV-3 | `a_box_can_be_of_a_server`, `mistakes_are_explained`, `yolo_mode_does_not_turn_on_a_server` | |
 | SRV-4 | `two_servers_with_the_same_names_are_not_used`, `what_is_not_clear_is_not_offered` | |
-| SRV-5 | `a_file_goes_to_the_server_by_the_rules_of_the_workspace`, `a_long_result_is_read_on_without_the_server` | |
+| SRV-5 | `a_file_goes_to_the_server_by_the_rules_of_the_workspace`, `the_path_of_a_file_is_the_real_one_in_the_workspace`, `a_long_result_is_read_on_without_the_server` | |
 | SRV-6 | `a_server_is_found_only_if_nobody_else_could_be_it`, `a_port_belongs_to_one_user`, and those of [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service/tree/main/tests) | |
 | SRV-7, SRV-8, SRV-11 | `errors_are_explained_to_the_model_and_the_user`, `stopping_ends_a_call_and_the_search_for_servers`, `stopping_closes_the_connection`, `a_call_is_repeated_and_done_once`, `a_call_that_was_given_up_is_stopped_before_the_next` | |
 | SRV-9 | `a_context_is_made_once_and_ends_with_the_dialog`, `a_server_without_a_state_hears_nothing_of_contexts`, `the_model_hears_that_a_state_is_gone`, `a_dialog_that_goes_on_hears_that_its_state_is_gone`, `a_call_is_stopped_by_a_request`, `a_call_can_be_stopped_while_the_connection_is_broken`, `the_end_of_a_dialog_ends_a_call_too`, `a_state_lasts_as_long_as_the_tab_of_its_dialog`, `stopping_and_going_on_keeps_the_state`, `closing_and_quitting_do_not_wait_for_a_call`, `a_state_that_a_server_keeps_ends_with_the_program` | |

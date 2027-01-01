@@ -784,9 +784,9 @@ fn put_files(
             let path = value.as_str().unwrap_or_default();
             let none = || Failure::from(super::NO_WORKSPACE.to_owned());
             let workspace = workspace.ok_or_else(none)?;
-            let (name, bytes) = workspace.content(path, left, cancel)?;
+            let (path, bytes) = workspace.content(path, left, cancel)?;
             left -= bytes.len() as u64;
-            *value = json!({ "name": name, "base64": base64(&bytes) });
+            *value = json!({ "path": path, "base64": base64(&bytes) });
             Ok(())
         };
         match arguments.get_mut(name) {
@@ -799,7 +799,8 @@ fn put_files(
 }
 
 impl Workspace {
-    /// The name of a file that the model may see, and what is in it.
+    /// A file that the model may see: its real path in the workspace, and what
+    /// is in it. Nothing above the workspace is in that path.
     fn content(
         &self,
         path: &str,
@@ -807,7 +808,6 @@ impl Workspace {
         cancel: &AtomicBool,
     ) -> Result<(String, Vec<u8>), Failure> {
         let real = self.file(path, cancel)?;
-        let name = real.file_name().unwrap_or_default().to_string_lossy();
         let bytes = if let Some(open) = self.open.get(&real) {
             open.text.to_string().into_bytes()
         } else {
@@ -821,7 +821,7 @@ impl Workspace {
             let error = format!("{path} is too large: at most {} MB", CONTENT / 1_000_000);
             return Err(telling(error));
         }
-        Ok((name.into_owned(), bytes))
+        Ok((self.name(&real), bytes))
     }
 }
 
