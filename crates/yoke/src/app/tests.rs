@@ -1220,6 +1220,19 @@ impl Run {
         });
     }
 
+    /// The place of an item in the tree by its name.
+    #[track_caller]
+    fn row(&self, name: &str) -> usize {
+        let rows = &self.app.tree.as_ref().unwrap().rows;
+        rows.iter().position(|row| row.name == name).unwrap()
+    }
+
+    #[track_caller]
+    fn choose(&mut self, name: &str) {
+        let row = self.row(name);
+        self.app.tree.as_mut().unwrap().chosen = row;
+    }
+
     #[track_caller]
     fn searched(&mut self) {
         self.until("search", |app| {
@@ -1480,6 +1493,114 @@ fn deleting_forever_asks_again_and_keeps_open_text() {
     assert!(!path.exists());
     assert_eq!(run.text(), "a");
     assert!(run.app.document().modified());
+}
+
+const REPOSITORY: &str = ", with its Git repository and history,";
+const CHECKOUT: &str = ", a checkout of a Git repository,";
+const UNKNOWN: &str = ", which cannot be checked for a Git repository,";
+
+/// A workspace with every kind of `.git`, each in a closed folder.
+fn repositories() -> Run {
+    let folder = tempfile::tempdir().unwrap();
+    let workspace = folder.path().join("workspace");
+    let files = [
+        ("above/app/.git/HEAD", ""),
+        ("app/.git/HEAD", ""),
+        ("broken/a", ""),
+        ("file", ""),
+        ("linked/a", ""),
+        ("module/.git", "gitdir: ../app/.git"),
+        ("plain/a", ""),
+    ];
+    yoke_test::fill(&workspace, &files);
+    for (to, link) in [
+        ("nowhere", "broken/.git"),
+        ("../app/.git", "linked/.git"),
+        ("app", "link"),
+    ] {
+        std::os::unix::fs::symlink(to, workspace.join(link)).unwrap();
+    }
+    let mut run = start_in(folder, &["workspace"]);
+    run.tree_shows(&[
+        "above", "app", "broken", "link", "linked", "module", "plain", "file",
+    ]);
+    run
+}
+
+#[test]
+fn deleting_says_that_a_folder_is_a_repository() {
+    let mut run = repositories();
+    for (name, what, phrase) in [
+        ("app", "the folder ", REPOSITORY),
+        ("module", "the folder ", CHECKOUT),
+        ("linked", "the folder ", CHECKOUT),
+        ("broken", "the folder ", CHECKOUT),
+        ("link", "the folder ", ""),
+        ("plain", "the folder ", ""),
+        // It does not look further down.
+        ("above", "the folder ", ""),
+        ("file", "", ""),
+    ] {
+        let path = run.path("workspace").join(name);
+        run.choose(name);
+        run.press("delete");
+        let question = format!("Move {what}{}{phrase} to the trash?", shown(&path));
+        assert_eq!(run.question(), question);
+        run.press("esc");
+        assert!(path.exists());
+    }
+}
+
+#[test]
+fn deleting_forever_says_it_too() {
+    let mut run = repositories();
+    for (name, phrase) in [
+        ("module", CHECKOUT),
+        ("plain", ""),
+        ("file", ""),
+        ("app", REPOSITORY),
+    ] {
+        let path = run.path("workspace").join(name);
+        let refused = io::Error::other("no trash here");
+        run.app
+            .tree_changed(disk::TreeJob::Trash(path.clone()), Err(refused));
+        let path = shown(&path);
+        assert_eq!(
+            run.question(),
+            format!("The trash cannot be used: no trash here. Delete {path}{phrase} forever?")
+        );
+    }
+    assert!(run.path("workspace/app/.git/HEAD").exists());
+    run.answer("f");
+    run.notices("deleted");
+    assert!(!run.path("workspace/app").exists());
+    assert!(run.path("workspace/module").exists());
+}
+
+#[test]
+fn a_folder_that_may_not_be_entered_says_so() {
+    if fs::metadata("/proc/self").is_ok_and(|m| std::os::unix::fs::MetadataExt::uid(&m) == 0) {
+        return;
+    }
+    let mut run = workspace(&[("closed/a", ""), ("sub/b", "")]);
+    let closed = run.path("workspace/closed");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o600)).unwrap();
+    run.press("delete");
+    let delete = run.question().to_owned();
+    run.press("esc");
+    run.drag(1, 5, 2);
+    run.mouse(UP, 5, 2);
+    let drag = run.question().to_owned();
+    run.press("esc");
+    run.move_to(0, "sub");
+    let command = run.question().to_owned();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        delete,
+        format!("Move the folder {}{UNKNOWN} to the trash?", shown(&closed))
+    );
+    assert_eq!(drag, format!("Move closed{UNKNOWN} to sub?"));
+    assert_eq!(command, drag);
 }
 
 #[test]
@@ -3365,6 +3486,91 @@ fn moving_works_through_links() {
     run.notices("moved out to real");
     let link = fs::symlink_metadata(run.path("workspace/real/out")).unwrap();
     assert!(link.is_symlink() && run.path("outside/b.txt").exists());
+}
+
+#[test]
+fn dragging_a_repository_says_so() {
+    let mut run = workspace(&[("app/.git/HEAD", ""), ("module/.git", ""), ("sub/a", "")]);
+    run.drag(2, 5, 3);
+    run.mouse(UP, 5, 3);
+    assert_eq!(run.question(), format!("Move module{CHECKOUT} to sub?"));
+    run.press("esc");
+    run.drag(1, 5, 3);
+    run.mouse(UP, 5, 3);
+    assert_eq!(run.question(), format!("Move app{REPOSITORY} to sub?"));
+    run.press("esc");
+    assert!(run.app.prompt.is_none() && run.app.wait.is_none());
+    assert!(run.path("workspace/app/.git/HEAD").exists());
+    run.drag(1, 5, 3);
+    run.mouse(UP, 5, 3);
+    run.typed("m");
+    run.notices("moved app to sub");
+    assert!(run.path("workspace/sub/app/.git/HEAD").exists());
+}
+
+#[test]
+fn the_move_command_asks_about_a_repository() {
+    let mut run = workspace(&[
+        ("app/.git/HEAD", ""),
+        ("app/a.txt", "a"),
+        ("app/deep/b", ""),
+        ("module/.git", ""),
+        ("other/c", ""),
+        ("plain/d", ""),
+        ("sub/e", ""),
+    ]);
+    run.app.open(run.place.join("workspace/app/a.txt"), false);
+    run.until("open", |app| app.documents[0].path.is_some());
+    run.typed("unsaved ");
+
+    // What cannot be done is said at once.
+    for (folder, why) in [
+        (".", "app is already in the workspace folder"),
+        ("app/deep", "a folder cannot be moved into itself"),
+    ] {
+        run.move_to(0, folder);
+        assert!(run.app.prompt.is_none());
+        assert_eq!(run.app.notice, why);
+    }
+    run.app.documents[0].saving = Some(0);
+    run.move_to(0, "sub");
+    assert!(run.app.prompt.is_none());
+    assert!(run.app.notice.starts_with("still saving"));
+    run.app.documents[0].saving = None;
+    run.app.open(run.place.join("workspace/sub/app"), false);
+    run.until("new file", |app| app.documents.len() == 2);
+    run.move_to(0, "sub");
+    assert!(run.app.prompt.is_none());
+    assert!(run.app.notice.ends_with("already open in another tab"));
+    run.press("ctrl+w");
+    assert_eq!(run.app.documents.len(), 1);
+
+    // The folder goes while the question is open.
+    run.move_to(1, "other");
+    assert_eq!(run.question(), format!("Move module{CHECKOUT} to other?"));
+    fs::remove_dir_all(run.path("workspace/other")).unwrap();
+    run.typed("m");
+    assert!(run.app.notice.ends_with("other is no longer there"));
+    run.tree_shows(&["app", "module", "plain", "sub"]);
+
+    run.move_to(0, "sub");
+    assert_eq!(run.question(), format!("Move app{REPOSITORY} to sub?"));
+    run.press("esc");
+    assert!(run.app.prompt.is_none() && run.app.wait.is_none());
+    assert!(run.path("workspace/app/.git/HEAD").exists());
+    run.move_to(0, "sub");
+    run.typed("m");
+    run.notices("moved app to sub");
+    let now = run.path("workspace/sub/app/a.txt");
+    assert_eq!(run.app.document().path, Some(now));
+    assert_eq!(run.text(), "unsaved a");
+    run.tree_shows(&["module", "plain", "sub"]);
+
+    // Any other folder moves without a question.
+    run.move_to(1, "sub");
+    assert!(run.app.prompt.is_none());
+    run.notices("moved plain to sub");
+    assert!(run.path("workspace/sub/plain/d").exists());
 }
 
 // ---- the settings file ----

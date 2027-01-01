@@ -170,6 +170,7 @@ The tree shows it in a side panel.
 | TREE-9 | Move the chosen file or folder from the keyboard, with a **Workspace Tree: Move** command |
 | TREE-10 | Copy the path of a file or folder, in full or relative to the workspace folder, from the menu or the palette |
 | TREE-11 | Drag the right edge of the workspace pane, or move it with the palette. No keys by default. The pane keeps at least 10 columns, and what is beside it at least 20. The width is the same for all tabs and workspaces, and is the usual one again at the next start ([its specification](archive/spec-project-pane-edge.md)) |
+| TREE-13 | The questions before deleting and moving say when the folder has a `.git` directly in it, or when yoke cannot tell. The Move command asks too in these cases |
 
 [The workspace pane specification](archive/spec-project-pane.md) describes the menu and moving in detail.
 
