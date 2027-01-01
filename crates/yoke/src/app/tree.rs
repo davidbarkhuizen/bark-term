@@ -36,6 +36,7 @@ pub struct Tree {
     /// Something new, to choose once it is listed.
     wanted: Option<PathBuf>,
     pub drag: Option<Drag>,
+    show_git: bool,
 }
 
 /// The left button is held on something in the tree.
@@ -61,7 +62,7 @@ pub struct TreeRow {
 }
 
 impl Tree {
-    fn new(root: PathBuf) -> Self {
+    fn new(root: PathBuf, show_git: bool) -> Self {
         Self {
             expanded: HashSet::from([root.clone()]),
             root,
@@ -75,7 +76,47 @@ impl Tree {
             refresh_at: None,
             wanted: None,
             drag: None,
+            show_git,
         }
+    }
+
+    /// Whether a path is a `.git` that is not shown, or is in one.
+    fn hides(&self, path: &Path) -> bool {
+        !self.show_git && in_git(&self.root, path)
+    }
+
+    /// Chooses the folder that holds something hidden, or else the first row.
+    fn choose_above(&mut self, path: &Path) {
+        let row = |path: &Path| self.rows.iter().position(|row| row.path == path);
+        let mut above = path.ancestors().filter(|path| !self.hides(path));
+        self.chosen = above.find_map(row).unwrap_or(0);
+    }
+
+    /// Forgets what was open in a `.git` that is not shown.
+    fn close_hidden(&mut self) {
+        if self.show_git {
+            return;
+        }
+        let root = &self.root;
+        self.expanded.retain(|path| !in_git(root, path));
+        self.wanted.take_if(|path| in_git(root, path));
+    }
+
+    /// Returns false if nothing changes.
+    fn set_show_git(&mut self, show: bool) -> bool {
+        if self.show_git == show {
+            return false;
+        }
+        self.show_git = show;
+        let chosen = self.rows.get(self.chosen).map(|row| row.path.clone());
+        if let Some(path) = chosen.filter(|path| self.hides(path)) {
+            self.choose_above(&path);
+        }
+        self.close_hidden();
+        self.rebuild();
+        // Many rows may have gone.
+        self.top = self.top.min(self.last_top());
+        true
     }
 
     /// A path as it is in the workspace.
@@ -134,6 +175,9 @@ impl Tree {
 
     fn add_rows(&self, folder: &Path, depth: usize, rows: &mut Vec<TreeRow>) {
         for entry in self.listings.get(folder).into_iter().flatten() {
+            if entry.name == ".git" && !self.show_git {
+                continue;
+            }
             let path = folder.join(&entry.name);
             let expanded = self.expanded.contains(&path) && entry.kind == Kind::Folder;
             rows.push(TreeRow {
@@ -200,6 +244,17 @@ pub fn below(folder: &Path, path: &Path) -> String {
     }
 }
 
+/// Whether a path below the workspace folder is a `.git`, or is in one.
+fn in_git(root: &Path, path: &Path) -> bool {
+    let rest = path.strip_prefix(root);
+    rest.is_ok_and(|rest| rest.iter().any(|part| part == ".git"))
+}
+
+fn hidden_hint() -> String {
+    let toggle = Command::ToggleGit.title();
+    format!(".git is hidden: to see it, use {toggle}")
+}
+
 const LOOP: &str = "this link leads back to a folder above it";
 
 fn no_longer_there(path: &Path) -> String {
@@ -235,7 +290,7 @@ impl App {
         if self.root().is_some_and(|before| before != root) {
             self.end_all_programs();
         }
-        self.tree = Some(Tree::new(root.clone()));
+        self.tree = Some(Tree::new(root.clone(), self.settings.show_git));
         self.focus = Focus::Tree;
         self.watch();
         self.send(Job::List(root));
@@ -273,6 +328,15 @@ impl App {
         };
     }
 
+    /// Shows or hides `.git`, as the settings say.
+    pub(super) fn tree_follows_settings(&mut self) {
+        let show = self.settings.show_git;
+        if self.tree.as_mut().is_some_and(|t| t.set_show_git(show)) {
+            self.watch();
+            self.drag_again();
+        }
+    }
+
     pub(super) fn listed(&mut self, folder: PathBuf, result: io::Result<Vec<Entry>>) {
         let Some(tree) = &mut self.tree else { return };
         if !tree.expanded.contains(&folder) {
@@ -300,7 +364,11 @@ impl App {
                 }
             }
         }
-        // Something else may be under the pointer now.
+        self.drag_again();
+    }
+
+    /// Something else may be under the pointer now.
+    fn drag_again(&mut self) {
         if let Some(at) = self.drag_at() {
             self.drag_to(at);
         }
@@ -452,7 +520,11 @@ impl App {
     pub(super) fn act_on_clicked(&mut self, command: Command, path: PathBuf, kind: Kind) {
         let Some(tree) = &self.tree else { return };
         if path != tree.root && !tree.rows.iter().any(|row| row.path == path) {
-            self.notice = no_longer_there(&path);
+            self.notice = if tree.hides(&path) {
+                hidden_hint()
+            } else {
+                no_longer_there(&path)
+            };
             return;
         }
         let target = Some((path, kind));
@@ -889,14 +961,21 @@ impl App {
                     vec![('f', "Delete forever", Action::DeleteForever(path))],
                 );
             } else {
+                let to = match &job {
+                    TreeJob::Rename(_, to) => to,
+                    _ => path,
+                };
+                let exists = error.kind() == io::ErrorKind::AlreadyExists;
+                let hidden = exists && self.tree.as_ref().is_some_and(|tree| tree.hides(to));
                 self.notice = match (&job, &self.tree) {
-                    (TreeJob::Rename(_, to), Some(tree))
-                        if error.kind() == io::ErrorKind::AlreadyExists =>
-                    {
+                    (TreeJob::Rename(..), Some(tree)) if exists => {
                         format!("{} already exists", tree.relative(to))
                     }
                     _ => format!("{}: {error}", shown(path)),
                 };
+                if hidden {
+                    self.notice += ", but is hidden";
+                }
             }
             return;
         }
@@ -905,22 +984,20 @@ impl App {
         }
         match job {
             TreeJob::CreateFile(path) => {
-                if let Some(tree) = &mut self.tree {
-                    tree.wanted = Some(path.clone());
-                }
+                self.choose_once_listed(path.clone());
                 self.focus = Focus::Editor;
                 self.open(path, false);
             }
             TreeJob::CreateFolder(path) => {
-                if let Some(tree) = &mut self.tree {
-                    tree.wanted = Some(path);
-                }
+                self.choose_once_listed(path);
             }
             TreeJob::Rename(from, to) => {
                 self.renamed(&from, &to);
                 if let Some(folder) = to.parent().filter(|f| from.parent() != Some(f)) {
                     self.notice = format!("moved {} to {}", name(&to), self.place(folder));
                     self.send(Job::List(folder.to_owned()));
+                } else if self.tree.as_ref().is_some_and(|tree| tree.hides(&to)) {
+                    self.notice = hidden_hint();
                 }
             }
             TreeJob::Trash(path) | TreeJob::Delete(path) => {
@@ -932,6 +1009,17 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    /// Chooses something new, or says that it is hidden.
+    fn choose_once_listed(&mut self, path: PathBuf) {
+        let Some(tree) = &mut self.tree else { return };
+        if tree.hides(&path) {
+            tree.wanted = None;
+            self.notice = hidden_hint();
+        } else {
+            tree.wanted = Some(path);
         }
     }
 
@@ -962,7 +1050,10 @@ impl App {
             let row = |path: &Path| tree.rows.iter().position(|row| row.path == path);
             let folder = to.parent().unwrap_or(&tree.root);
             let open = |index: usize| tree.rows[index].expanded;
-            if folder == tree.root || row(folder).is_some_and(open) {
+            if tree.hides(to) {
+                tree.wanted = None;
+                tree.choose_above(to);
+            } else if folder == tree.root || row(folder).is_some_and(open) {
                 tree.wanted = Some(to.to_owned());
             } else {
                 // Its new folder is closed, so choose that, or what hides it.
@@ -977,6 +1068,7 @@ impl App {
             let listings = tree.listings.drain();
             let listings = listings.map(|(p, entries)| (moved(&p, from, to).unwrap_or(p), entries));
             tree.listings = listings.collect();
+            tree.close_hidden();
         }
         self.watch();
     }

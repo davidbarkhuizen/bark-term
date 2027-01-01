@@ -4,7 +4,7 @@ A workspace is a folder that you open, with everything in it. It needs no file o
 
 In the tree, `Enter` opens a file or folder and `Delete` moves it to the trash. Drag a file or folder to another folder to move it; yoke asks first, as a move cannot be undone. Right-click for a menu to create, rename, move or delete, or to copy the path, either in full or from the workspace folder on. The same actions are in the palette, under **Workspace Tree**.
 
-Before a folder with a Git repository directly in it is deleted or moved, yoke says so. It does not look further down.
+The tree leaves out `.git`, where Git keeps its data. **Workspace Tree: Show or Hide .git** changes that. Before a folder with a Git repository directly in it is deleted or moved, yoke says so. It does not look further down.
 
 Drag the line on the right of the tree to make it wider or narrower; it gets thicker where you can. **Workspace Tree: Usual Width** in the palette puts it back. If less than 80 columns are left, the preview is no longer beside the text until you make the tree narrower.
 

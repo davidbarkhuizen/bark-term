@@ -136,6 +136,7 @@ impl App {
         let before = self.settings.clone();
         self.settings.follow(&self.settings_in_file, now.clone());
         self.settings_in_file = now;
+        self.tree_follows_settings();
         if self.settings.theme != before.theme {
             self.use_theme(Why::Followed);
         }

@@ -2,7 +2,7 @@
 
 Run **Open Settings** or **Open Key Bindings** from the palette. Changes apply when you save the file. They are `settings.toml` and `keys.toml`, in `~/.config/yoke/`.
 
-`settings.toml` is created at the first start and lists every setting: the theme, soft wrap, the width of a tab, the indentation, and the line ends of copied text. **Turn Soft Wrap On or Off**, **Change Theme** and **Copy with Linux or Windows Line Ends** change the file too, and nothing else in it. A change to the file, by you or by another program, reaches every running yoke at once.
+`settings.toml` is created at the first start and lists every setting: the theme, soft wrap, the width of a tab, the indentation, the line ends of copied text, and whether the workspace tree shows `.git`. **Turn Soft Wrap On or Off**, **Change Theme**, **Copy with Linux or Windows Line Ends** and **Workspace Tree: Show or Hide .git** change the file too, and nothing else in it. A change to the file, by you or by another program, reaches every running yoke at once.
 
 ## Key bindings
 

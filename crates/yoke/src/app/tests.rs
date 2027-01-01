@@ -1530,6 +1530,15 @@ fn repositories() -> Run {
 #[test]
 fn deleting_says_that_a_folder_is_a_repository() {
     let mut run = repositories();
+    // Hidden and then shown, it is the same.
+    deleting_says_what_is_lost(&mut run);
+    run.toggle_git();
+    assert!(run.app.settings.show_git);
+    deleting_says_what_is_lost(&mut run);
+}
+
+#[track_caller]
+fn deleting_says_what_is_lost(run: &mut Run) {
     for (name, what, phrase) in [
         ("app", "the folder ", REPOSITORY),
         ("module", "the folder ", CHECKOUT),
@@ -3571,6 +3580,523 @@ fn the_move_command_asks_about_a_repository() {
     assert!(run.app.prompt.is_none());
     run.notices("moved plain to sub");
     assert!(run.path("workspace/sub/plain/d").exists());
+}
+
+// ---- `.git` in the tree ----
+
+/// A workspace with a settings file.
+fn workspace_with(settings: &str, files: &[(&str, &str)]) -> Run {
+    let folder = tempfile::tempdir().unwrap();
+    yoke_test::fill(&folder.path().join("workspace"), files);
+    yoke_test::fill(folder.path(), &[(SETTINGS, settings)]);
+    start_in(folder, &["workspace"])
+}
+
+const HINT: &str = ".git is hidden: to see it, use Workspace Tree: Show or Hide .git";
+
+impl Run {
+    fn toggle_git(&mut self) {
+        self.app.run_command(Command::ToggleGit);
+    }
+
+    /// Changes the settings as another yoke would.
+    fn show_git(&mut self, show: bool) {
+        fs::write(self.path(SETTINGS), format!("show-git = {show}\n")).unwrap();
+        self.read_settings();
+        assert_eq!(self.app.settings.show_git, show);
+    }
+
+    /// Opens a folder in the tree, and waits for what is in it.
+    #[track_caller]
+    fn unfold(&mut self, row: usize) {
+        self.app.tree.as_mut().unwrap().chosen = row;
+        self.app.activate_tree_row();
+        self.until("folder", |app| {
+            let rows = &app.tree.as_ref().unwrap().rows;
+            let inside = rows.get(row + 1).is_some_and(|r| r.depth > rows[row].depth);
+            rows[row].expanded && inside
+        });
+    }
+
+    /// The folders that are open, and so watched.
+    fn folders(&self) -> Vec<String> {
+        let tree = self.app.tree.as_ref().unwrap();
+        let folders = tree.folders();
+        let mut folders: Vec<_> = folders.iter().map(|f| below(&tree.root, f)).collect();
+        folders.sort();
+        folders
+    }
+}
+
+#[test]
+fn the_tree_leaves_out_git() {
+    let folder = tempfile::tempdir().unwrap();
+    let workspace = folder.path().join("workspace");
+    let files = [
+        (".GIT", ""),
+        (".git/HEAD", ""),
+        (".github/a", ""),
+        (".gitignore", ""),
+        ("bare.git/HEAD", ""),
+        ("sub/.git/HEAD", ""),
+        ("sub/broken/a", ""),
+        ("sub/file/.git", ""),
+        ("sub/link/a", ""),
+    ];
+    yoke_test::fill(&workspace, &files);
+    for (to, link) in [("nowhere", "sub/broken/.git"), ("../.git", "sub/link/.git")] {
+        std::os::unix::fs::symlink(to, workspace.join(link)).unwrap();
+    }
+    let mut run = start_in(folder, &["workspace"]);
+    run.tree_shows(&[".github", "bare.git", "sub", ".GIT", ".gitignore"]);
+    assert_eq!(run.chosen(), ".github");
+    run.unfold(2);
+    for row in [5, 3] {
+        run.unfold(row);
+    }
+    // This one has nothing else.
+    run.choose("file");
+    run.press("enter");
+    let all = [
+        ".github",
+        "bare.git",
+        "sub",
+        "  broken",
+        "    a",
+        "  file",
+        "  link",
+        "    a",
+        ".GIT",
+        ".gitignore",
+    ];
+    run.tree_shows(&all);
+    run.until("list", |app| app.wait.is_none());
+    // A listing that is made again has it too.
+    fs::write(run.path("workspace/sub/file/b"), "").unwrap();
+    run.app.run_command(Command::RefreshTree);
+    let mut all = all.to_vec();
+    all.insert(6, "    b");
+    run.tree_shows(&all);
+
+    // A file or a link at the top.
+    for link in [None, Some("a.txt"), Some("nowhere")] {
+        let folder = yoke_test::folder(&[("workspace/a.txt", "")]);
+        let git = folder.path().join("workspace/.git");
+        match link {
+            None => fs::write(git, "").unwrap(),
+            Some(to) => std::os::unix::fs::symlink(to, git).unwrap(),
+        }
+        let mut run = start_in(folder, &["workspace"]);
+        run.tree_shows(&["a.txt"]);
+        run.toggle_git();
+        run.tree_shows(&[".git", "a.txt"]);
+    }
+}
+
+#[test]
+fn git_as_the_workspace_shows_its_contents() {
+    for (place, shows) in [
+        ("workspace/.git", &["hooks", "HEAD"][..]),
+        ("workspace/.git/hooks", &["a"][..]),
+    ] {
+        let folder = yoke_test::folder(&[
+            ("workspace/.git/HEAD", ""),
+            ("workspace/.git/hooks/a", ""),
+            ("workspace/.git/hooks/.git", ""),
+        ]);
+        let mut run = start_in(folder, &[place]);
+        run.tree_shows(shows);
+        // Nothing here counts as hidden, except another `.git`.
+        let root = run.path(place);
+        run.app.accept_name(Naming::Folder(root.clone()), "new");
+        run.until("new folder", |app| {
+            let tree = app.tree.as_ref().unwrap();
+            tree.rows.get(tree.chosen).is_some_and(|r| r.name == "new")
+        });
+        assert_ne!(run.app.notice, HINT);
+        fs::write(root.join("new/b"), "").unwrap();
+        let row = run.row("new");
+        run.unfold(row);
+        run.toggle_git();
+        run.toggle_git();
+        assert_eq!(run.folders(), ["", "new"]);
+        assert_eq!(run.chosen(), "new");
+    }
+}
+
+#[test]
+fn a_workspace_with_only_git_looks_empty() {
+    let mut run = workspace_with("", &[(".git/HEAD", "")]);
+    run.toggle_git();
+    run.tree_shows(&[".git"]);
+    run.toggle_git();
+    assert!(run.tree().is_empty());
+    // Nothing is chosen, and keys and the mouse do nothing.
+    run.mouse(LEFT, 5, 1);
+    run.press("enter");
+    run.press("delete");
+    assert!(run.app.prompt.is_none());
+}
+
+#[test]
+fn showing_git_is_kept_in_the_settings() {
+    let text = |rest: &str| format!("# mine\ntheme = 'dark' # why\n{rest}");
+    let mut run = workspace_with(&text(""), &[(".git/HEAD", ""), ("a.txt", "")]);
+    run.tree_shows(&["a.txt"]);
+    run.toggle_git();
+    assert_eq!(run.tree(), [".git", "a.txt"]);
+    run.written();
+    assert_eq!(run.app.notice, ".git is now shown in the workspace tree");
+    assert_eq!(run.file(SETTINGS), text("show-git = true\n"));
+    let mut run = run.again(&["workspace"]);
+    run.tree_shows(&[".git", "a.txt"]);
+    // While the tree is not there to be seen.
+    run.press("f6");
+    run.toggle_git();
+    run.written();
+    assert_eq!(run.app.notice, ".git is now hidden in the workspace tree");
+    assert_eq!(run.file(SETTINGS), text("show-git = false\n"));
+    assert!(!run.app.tree.as_ref().unwrap().visible);
+    run.press("f6");
+    assert_eq!(run.tree(), ["a.txt"]);
+
+    // Without a workspace, it counts for the next one.
+    let mut run = with_settings("");
+    fs::create_dir_all(run.path("workspace/.git")).unwrap();
+    run.toggle_git();
+    run.written();
+    assert_eq!(run.app.notice, ".git is now shown in the workspace tree");
+    assert_eq!(run.file(SETTINGS), "show-git = true\n");
+    run.app.open(run.path("workspace"), false);
+    run.until("workspace", |app| app.tree.is_some());
+    run.tree_shows(&[".git"]);
+
+    // It stays in use if it cannot be written.
+    let mut run = workspace_with("colour = 1\n", &[(".git/HEAD", ""), ("a.txt", "")]);
+    run.tree_shows(&["a.txt"]);
+    run.toggle_git();
+    run.written();
+    assert!(run.app.notice.contains("but not kept: there is no setting"));
+    assert_eq!(run.tree(), [".git", "a.txt"]);
+}
+
+#[test]
+fn the_tree_follows_the_settings_file() {
+    let folder = yoke_test::folder(&[
+        (SETTINGS, "theme = 'mine'\n"),
+        ("config/themes/mine.toml", ""),
+        ("workspace/.git/HEAD", ""),
+        ("workspace/a.txt", ""),
+    ]);
+    let mut one = start_at(folder.path(), &["workspace"]);
+    let mut two = start_at(folder.path(), &["workspace"]);
+    for run in [&mut one, &mut two] {
+        run.tree_shows(&["a.txt"]);
+        run.until("theme", |app| app.theme_asked.is_none());
+        run.app.notice.clear();
+    }
+    one.toggle_git();
+    two.tree_shows(&[".git", "a.txt"]);
+    assert_eq!(two.app.notice, "settings applied from the file");
+    one.written();
+
+    // Saved in a tab, where the theme still has to be read.
+    let path = two.path(SETTINGS);
+    two.app.open(path, false);
+    two.until("open", |app| app.documents[0].path.is_some());
+    for (show, tree) in [(false, &["a.txt"][..]), (true, &[".git", "a.txt"][..])] {
+        two.press("ctrl+a");
+        two.event(Event::Paste(format!("theme = 'mine'\nshow-git = {show}\n")));
+        two.app.notice.clear();
+        two.press("ctrl+s");
+        // The last message, which comes once the theme has been read.
+        two.notices("saved and applied");
+        assert_eq!(two.app.settings.show_git, show);
+        assert_eq!(two.tree(), tree);
+        one.tree_shows(tree);
+    }
+}
+
+#[test]
+fn hiding_git_closes_it_and_moves_the_cursor() {
+    let files = [
+        (".git/hooks/x", ""),
+        (".git/HEAD", ""),
+        ("app/c", ""),
+        ("sub/.git/refs/y", ""),
+        ("sub/b.txt", ""),
+        ("a.txt", ""),
+    ];
+    let mut run = workspace_with("show-git = true\n", &files);
+    run.tree_shows(&[".git", "app", "sub", "a.txt"]);
+    run.unfold(2);
+    for (row, name) in [
+        (0, "app"),
+        (1, "app"),
+        (2, "app"),
+        (3, "app"),
+        (4, "app"),
+        (5, "sub"),
+        (6, "sub"),
+        (7, "sub"),
+        (8, "sub"),
+        (9, "b.txt"),
+        (10, "a.txt"),
+    ] {
+        run.unfold(3);
+        run.unfold(4);
+        run.unfold(0);
+        run.unfold(1);
+        run.tree_shows(&[
+            ".git", "  hooks", "    x", "  HEAD", "app", "sub", "  .git", "    refs", "      y",
+            "  b.txt", "a.txt",
+        ]);
+        run.app.tree.as_mut().unwrap().chosen = row;
+        run.toggle_git();
+        assert_eq!(run.tree(), ["app", "sub", "  b.txt", "a.txt"]);
+        assert_eq!(run.chosen(), name, "{row}");
+        assert_eq!(run.folders(), ["", "sub"]);
+        // It is closed when it is shown again.
+        run.toggle_git();
+        let shown = [".git", "app", "sub", "  .git", "  b.txt", "a.txt"];
+        assert_eq!(run.tree(), shown);
+        assert_eq!(run.chosen(), name, "{row}");
+        assert_eq!(run.folders(), ["", "sub"]);
+    }
+
+    // What changes in it is no longer reported.
+    run.unfold(0);
+    run.toggle_git();
+    let (done, finished) = channel();
+    run.app.send(Job::Finish(done));
+    finished.recv_timeout(WAIT).unwrap();
+    while run.messages.try_recv().is_ok() {}
+    fs::write(run.path("workspace/.git/new"), "").unwrap();
+    fs::write(run.path("workspace/sub/new"), "").unwrap();
+    let sub = run.path("workspace/sub");
+    let mut changed = HashSet::new();
+    while !changed.contains(&sub) {
+        if let Message::Done(Done::FoldersChanged(folders)) =
+            run.messages.recv_timeout(WAIT).unwrap()
+        {
+            changed.extend(folders);
+        }
+    }
+    assert_eq!(changed, HashSet::from([sub]));
+}
+
+#[test]
+fn a_new_git_that_gets_hidden_does_not_move_the_cursor_later() {
+    let mut run = workspace_with("show-git = true\n", &[("a.txt", ""), ("b.txt", "")]);
+    run.tree_shows(&["a.txt", "b.txt"]);
+    run.choose("b.txt");
+    let git = run.path("workspace/.git");
+    fs::create_dir(&git).unwrap();
+    // It is hidden before it is listed.
+    run.app
+        .tree_changed(disk::TreeJob::CreateFolder(git), Ok(()));
+    run.toggle_git();
+    run.toggle_git();
+    run.tree_shows(&[".git", "a.txt", "b.txt"]);
+    assert_eq!(run.chosen(), "b.txt");
+}
+
+#[test]
+fn a_long_git_that_is_hidden_leaves_the_rows_in_sight() {
+    let names: Vec<String> = (10..60).map(|n| format!(".git/{n}")).collect();
+    let mut files: Vec<_> = names.iter().map(|name| (name.as_str(), "")).collect();
+    files.extend([("sub/x", ""), ("a.txt", ""), ("b.txt", ""), ("c.txt", "")]);
+    let top = |run: &Run| run.app.tree.as_ref().unwrap().top;
+    // In it, and below it.
+    for (row, name) in [(50, "sub"), (54, "c.txt")] {
+        let mut run = workspace_with("show-git = true\n", &files);
+        run.tree_shows(&[".git", "sub", "a.txt", "b.txt", "c.txt"]);
+        run.unfold(0);
+        run.app.tree.as_mut().unwrap().chosen = row;
+        run.screen();
+        assert!(top(&run) > 40);
+        run.toggle_git();
+        // The mouse comes before the next drawing.
+        run.event(mouse_event(MouseEventKind::Down(MouseButton::Right), 5, 2));
+        assert_eq!(run.chosen(), "a.txt");
+        run.press("esc");
+        run.choose(name);
+        let screen = run.screen();
+        for (row, item) in ["▸ sub", "  a.txt", "  b.txt", "  c.txt"]
+            .iter()
+            .enumerate()
+        {
+            let mark = if item.ends_with(name) { '>' } else { ' ' };
+            let wanted = format!("{mark}{item}");
+            assert!(screen[row + 1].starts_with(&wanted), "{screen:?}");
+        }
+    }
+    // While something is dragged.
+    let mut run = workspace_with("show-git = true\n", &files);
+    run.tree_shows(&[".git", "sub", "a.txt", "b.txt", "c.txt"]);
+    run.unfold(0);
+    run.app.tree.as_mut().unwrap().chosen = 54;
+    run.drag(10, 5, 1);
+    assert!(top(&run) > 40);
+    run.show_git(false);
+    let screen = run.screen();
+    assert!(screen[1].starts_with("+▸ sub"), "{screen:?}");
+    assert!(screen[4].starts_with(">  c.txt"), "{screen:?}");
+    assert!(screen[11].ends_with("move c.txt to sub"), "{screen:?}");
+}
+
+#[test]
+fn a_tab_of_a_file_in_git_stays() {
+    let files = [(".git/config", "old\n"), ("a.txt", "")];
+    let mut run = workspace_with("show-git = true\n", &files);
+    run.tree_shows(&[".git", "a.txt"]);
+    run.unfold(0);
+    run.press("down");
+    run.press("enter");
+    run.until("open", |app| app.documents[0].path.is_some());
+    run.typed("unsaved ");
+    run.toggle_git();
+    assert_eq!(run.tree(), ["a.txt"]);
+    assert_eq!(run.text(), "unsaved old\n");
+    run.save();
+    assert_eq!(run.file("workspace/.git/config"), "unsaved old\n");
+    fs::write(run.path("workspace/.git/config"), "new\n").unwrap();
+    run.notices("reloaded");
+    assert_eq!(run.text(), "new\n");
+}
+
+#[test]
+fn a_drag_follows_when_git_is_hidden() {
+    let files = [(".git/HEAD", ""), ("sub/b", ""), ("a.txt", "")];
+    let mut run = workspace_with("show-git = true\n", &files);
+    run.tree_shows(&[".git", "sub", "a.txt"]);
+    run.drag(1, 5, 2);
+    assert!(run.drags());
+    run.show_git(false);
+    assert!(!run.drags());
+    run.show_git(true);
+    run.drag(3, 5, 1);
+    assert!(run.status().ends_with("move a.txt to .git"));
+    run.show_git(false);
+    assert!(run.status().ends_with("move a.txt to sub"));
+    run.mouse(UP, 5, 1);
+    assert_eq!(run.question(), "Move a.txt to sub?");
+}
+
+#[test]
+fn git_can_be_made_while_it_is_hidden() {
+    let files = [("app/x", ""), ("one/y", ""), ("two/z", ""), ("a.txt", "a")];
+    let mut run = workspace(&files);
+    let root = run.path("workspace");
+    let at = |name: &str| root.join(name);
+    // An open folder gets the name.
+    run.unfold(0);
+    run.choose("app");
+    run.app.accept_name(Naming::Rename(at("app")), ".git");
+    run.tree_shows(&["one", "two", "a.txt"]);
+    assert_eq!(run.app.notice, HINT);
+    assert_eq!((run.chosen(), run.folders()), ("one", vec![String::new()]));
+    assert!(at(".git/x").exists());
+
+    // Nothing is replaced, and it says what is not seen.
+    let exists = format!(
+        "{}: File exists (os error 17), but is hidden",
+        shown(&at(".git"))
+    );
+    for (naming, message) in [
+        (Naming::File(root.clone()), exists.as_str()),
+        (Naming::Folder(root.clone()), exists.as_str()),
+        (
+            Naming::Rename(at("one")),
+            ".git already exists, but is hidden",
+        ),
+    ] {
+        run.app.notice.clear();
+        run.app.accept_name(naming, ".git");
+        run.until("refusal", |app| !app.notice.is_empty());
+        assert_eq!(run.app.notice, message);
+    }
+    // Other names are as before.
+    run.app.accept_name(Naming::Rename(at("one")), "two");
+    run.notices("two already exists");
+    assert_eq!(run.app.notice, "two already exists");
+
+    // In a closed folder and in an open one.
+    run.unfold(0);
+    run.choose("a.txt");
+    run.app.notice.clear();
+    run.app.accept_name(Naming::Folder(at("two")), ".git");
+    run.notices(HINT);
+    assert!(at("two/.git").is_dir());
+    run.app.notice.clear();
+    run.app.accept_name(Naming::File(at("one")), ".git");
+    run.until("open", |app| app.documents[0].path.is_some());
+    assert_eq!(run.app.document().path, Some(at("one/.git")));
+    assert_eq!(run.app.notice, HINT);
+
+    // Showing it later does not move the cursor.
+    run.toggle_git();
+    run.tree_shows(&[".git", "one", "  .git", "  y", "two", "a.txt"]);
+    run.app.run_command(Command::RefreshTree);
+    fs::write(at("b.txt"), "").unwrap();
+    run.tree_shows(&[".git", "one", "  .git", "  y", "two", "a.txt", "b.txt"]);
+    assert_eq!(run.chosen(), "a.txt");
+}
+
+#[test]
+fn moving_into_a_hidden_git_chooses_what_holds_it() {
+    let files = [
+        (".git/hooks/x", ""),
+        ("first/z", ""),
+        ("one/two/.git/hooks/y", ""),
+        ("a.txt", ""),
+        ("b.txt", ""),
+        ("c.txt", ""),
+    ];
+    let mut run = workspace(&files);
+    run.tree_shows(&["first", "one", "a.txt", "b.txt", "c.txt"]);
+    run.move_to(2, ".git/hooks");
+    run.notices("moved a.txt to .git/hooks");
+    run.tree_shows(&["first", "one", "b.txt", "c.txt"]);
+    assert_eq!(run.chosen(), "first");
+    run.unfold(1);
+    run.tree_shows(&["first", "one", "  two", "b.txt", "c.txt"]);
+    run.move_to(3, "one/two/.git/hooks");
+    run.notices("moved b.txt to one/two/.git/hooks");
+    run.tree_shows(&["first", "one", "  two", "c.txt"]);
+    assert_eq!(run.chosen(), "two");
+    // What holds it cannot be seen either.
+    run.choose("one");
+    run.app.activate_tree_row();
+    run.tree_shows(&["first", "one", "c.txt"]);
+    run.move_to(2, "one/two/.git/hooks");
+    run.notices("moved c.txt to one/two/.git/hooks");
+    run.tree_shows(&["first", "one"]);
+    assert_eq!(run.chosen(), "one");
+}
+
+#[test]
+fn a_menu_for_git_says_that_it_is_hidden() {
+    let files = [(".git/HEAD", ""), ("a.txt", "")];
+    let mut run = workspace_with("show-git = true\n", &files);
+    run.tree_shows(&[".git", "a.txt"]);
+    run.mouse(RIGHT, 5, 1);
+    run.show_git(false);
+    run.pick("Delete");
+    assert!(run.app.prompt.is_none());
+    assert_eq!(run.app.notice, HINT);
+}
+
+#[test]
+fn search_leaves_out_git_even_if_it_is_shown() {
+    let files = [(".git/config", "needle"), ("a.txt", "needle")];
+    let mut run = workspace_with("show-git = true\n", &files);
+    run.tree_shows(&[".git", "a.txt"]);
+    run.press("alt+f");
+    run.typed("needle");
+    run.press("enter");
+    run.searched();
+    assert_eq!(run.app.results.as_ref().unwrap().matches(), 1);
 }
 
 // ---- the settings file ----
