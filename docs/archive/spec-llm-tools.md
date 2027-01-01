@@ -218,7 +218,7 @@ The last row means that a server error in step 15 loses fourteen steps of work. 
 - One question covers all calls of a step. Asking for each would teach the user to press `s` without reading.
 - A step in which every call failed is sent without asking. The errors contain only what the model said itself.
 - The question appears only while the dialog's tab is in front and no other prompt is open. Otherwise the title of the tab gets a `?` in front, and the question appears when the user goes there. It follows the rule for questions that appear by themselves: keys are ignored until none has come for half a second, as they may have been meant as text. That now holds for all such questions: otherwise, somebody typing on would answer with the first letter that fits.
-- For Ollama on the user's own network, it names the address: `to Ollama at jebel.local:11434?`
+- For Ollama on the user's own network, it names the address: `to Ollama at server.local:11434?`
 
 **Commands**
 

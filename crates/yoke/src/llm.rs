@@ -1182,7 +1182,7 @@ mod tests {
             ("[deepseek]\nkey = 'x'", "no setting \"key\""),
             ("[deepseek]\nthink = 'xhigh'", "think for deepseek"),
             ("[ollama]\nmodel = 1", "model must be"),
-            ("[ollama]\naddress = 'jebel'", "not an address"),
+            ("[ollama]\naddress = 'server'", "not an address"),
             ("[ollama]\nnum-ctx = 0", "num-ctx must be"),
             ("[ollama]\ntools = true", "tools must be"),
         ] {
