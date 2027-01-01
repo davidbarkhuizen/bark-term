@@ -1,0 +1,15 @@
+# For the user's own systemd. What is behind @ is the other machine, such as
+# tool-servers-from@me@server.local. See "Tool servers on another machine" in the README.
+[Unit]
+Description=Tool servers of %i, by SSH
+
+[Service]
+# Names of servers that do not run there do no harm.
+ExecStart=%h/.local/bin/tool-servers-from %i web-tool-service yoke-query-proxy
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+MemoryMax=200M
+
+[Install]
+WantedBy=default.target

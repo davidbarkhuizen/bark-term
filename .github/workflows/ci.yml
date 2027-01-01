@@ -24,6 +24,7 @@ jobs:
       # For the test of the launcher.
       - run: sudo apt-get update && sudo apt-get install -y desktop-file-utils
       - run: cargo test --workspace --locked
+      - run: python3 tools/test_tool_servers_from.py
 
   oldest-rust:
     runs-on: ubuntu-24.04

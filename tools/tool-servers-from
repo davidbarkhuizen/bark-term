@@ -1,0 +1,203 @@
+#!/usr/bin/python3 -I
+"""Makes tool servers of another machine appear here, by one SSH connection.
+
+    tool-servers-from MACHINE NAME [NAME …]
+
+For each NAME, the file by which yoke finds a server is copied from there, with the name of the
+machine in it, and its port on 127.0.0.1 is passed on. If the connection breaks, the files are
+deleted, and it begins again. Each port is the same on both sides, as servers check it.
+The interface: https://github.com/davidbarkhuizen/yoke/blob/main/docs/spec-tool-servers.md
+"""
+
+import json
+import os
+import re
+import selectors
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+# Runs there: says what the files are whenever that changes, and a sign of life in between.
+WATCH = r"""
+import json, os, sys, time
+folder = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "tool-servers")
+last, said = None, 0.0
+while True:
+    now = {}
+    for name in sys.argv[1:]:
+        try:
+            with open(os.path.join(folder, name + ".json")) as file:
+                now[name] = file.read(10000)
+        except OSError:
+            pass
+    if now != last or time.monotonic() - said > 10:
+        print(json.dumps(now), flush=True)
+        last, said = now, time.monotonic()
+    time.sleep(1)
+"""
+SILENT = 35
+NAME = r"[a-z0-9-]{1,40}"
+
+
+class Lost(Exception):
+    pass
+
+
+def say(text: str) -> None:
+    print(text, flush=True)
+
+
+def place() -> Path:
+    path = Path(os.environ["XDG_RUNTIME_DIR"]) / "tool-servers"
+    path.mkdir(mode=0o700, exist_ok=True)
+    found = path.lstat()
+    if path.is_symlink() or found.st_uid != os.getuid() or found.st_mode & 0o077:
+        sys.exit(f"{path} is not a folder for you alone")
+    return path
+
+
+def read(text: str, name: str, machine: str) -> tuple[int, str] | None:
+    """The port and the file for here, if it is what a server writes."""
+    try:
+        value = json.loads(text)
+        port = int(re.fullmatch(r"http://127\.0\.0\.1:([0-9]{1,5})", value["address"])[1])
+        right = value["name"] == name and isinstance(value["secret"], str) and 1023 < port < 65536
+    except (ValueError, TypeError, KeyError):
+        return None
+    return (port, json.dumps(value | {"machine": machine})) if right else None
+
+
+def is_free(port: int) -> bool:
+    """Asked first, as ssh complains in the log each time."""
+    with socket.socket() as one:
+        one.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            one.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+class Bridge:
+    def __init__(self, machine: str, names: list[str]):
+        self.machine, self.names, self.folder = machine, names, place()
+        self.control = str(Path(os.environ["XDG_RUNTIME_DIR"]) / f"tool-servers-{os.getpid()}.ssh")
+        self.here: dict[str, tuple[int, str]] = {}
+        self.told: dict[str, str] = {}
+
+    def tell(self, name: str, text: str) -> None:
+        """Each thing once, and not each second."""
+        if self.told.get(name) != text:
+            self.told[name] = text
+            say(f"{name}: {text}")
+
+    def forward(self, what: str, port: int) -> bool:
+        way = f"127.0.0.1:{port}:127.0.0.1:{port}"
+        done = subprocess.run(
+            ["ssh", "-S", self.control, "-O", what, "-L", way, self.machine],
+            capture_output=True, timeout=10,
+        )  # fmt: skip
+        return done.returncode == 0
+
+    def remove(self, name: str, connected: bool = True) -> None:
+        port, text = self.here.pop(name)
+        target = self.folder / f"{name}.json"
+        try:
+            # A server that was started here meanwhile has its own.
+            if target.read_text() == text:
+                target.unlink()
+        except OSError:
+            pass
+        if connected:
+            self.forward("cancel", port)
+
+    def update(self, there: dict[str, str]) -> None:
+        for name in self.names:
+            new = read(there[name], name, self.machine.split("@")[-1]) if name in there else None
+            if self.here.get(name) == new and (new is None or self.is_there(name)):
+                if new is None:
+                    self.tell(name, f"does not run on {self.machine}")
+                continue
+            if name in self.here:
+                self.remove(name)
+            if new is None:
+                continue
+            target = self.folder / f"{name}.json"
+            if target.exists():
+                self.tell(name, "a server with this name runs here, so that one is used")
+                continue
+            if not is_free(new[0]) or not self.forward("forward", new[0]):
+                self.tell(name, f"port {new[0]} is not free here")
+                continue
+            handle, made = tempfile.mkstemp(dir=self.folder, prefix=".new-")
+            with os.fdopen(handle, "w") as file:
+                file.write(new[1])
+            os.replace(made, target)
+            self.here[name] = new
+            self.tell(name, f"is here now, from {self.machine}, port {new[0]}")
+
+    def is_there(self, name: str) -> bool:
+        try:
+            return (self.folder / f"{name}.json").read_text() == self.here[name][1]
+        except OSError:
+            return False
+
+    def connect(self) -> bool:
+        """Goes on until the connection is gone. Says whether there was one."""
+        watch = "exec python3 -I -u -c '" + WATCH.replace("'", "'\\''") + "' " + " ".join(self.names)
+        command = [
+            "ssh", "-M", "-S", self.control, "-T", "-a", "-x",
+            "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10",
+            "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2", "-o", "ControlPersist=no",
+            self.machine, watch,
+        ]  # fmt: skip
+        ssh = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        begun, rest = False, b""
+        ready = selectors.DefaultSelector()
+        ready.register(ssh.stdout, selectors.EVENT_READ)
+        try:
+            while ready.select(SILENT):
+                piece = os.read(ssh.stdout.fileno(), 65536)
+                if not piece or len(rest) > 100_000:
+                    break
+                *lines, rest = (rest + piece).split(b"\n")
+                if lines:
+                    begun = True
+                    self.update(json.loads(lines[-1]))
+        except (ValueError, subprocess.TimeoutExpired) as error:
+            say(f"{type(error).__name__} from the connection")
+        finally:
+            for name in list(self.here):
+                self.remove(name, connected=False)
+            self.told.clear()
+            ssh.terminate()
+            ssh.wait()
+            Path(self.control).unlink(missing_ok=True)
+        return begun
+
+    def run(self) -> None:
+        wait = 1
+        while True:
+            wait = 1 if self.connect() else min(wait * 2, 60)
+            say(f"no connection to {self.machine}. Trying again in {wait} s")
+            time.sleep(wait)
+
+
+def main() -> None:
+    machine, *names = sys.argv[1:] or [""]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.@_-]*", machine) or not names:
+        sys.exit(__doc__)
+    if not all(re.fullmatch(NAME, name) for name in names):
+        sys.exit("a name has only small letters, digits and -")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        Bridge(machine, names).run()
+    except KeyboardInterrupt:
+        pass
+
+
+main()

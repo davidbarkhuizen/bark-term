@@ -467,7 +467,7 @@ A tool server is a program of its own that has tools for a model, such as [web-t
 | SRV-13 | The user can set an email address once, in yoke, for all servers. They pass it on only to a third party whose rules ask programs for one, and only encrypted |
 | SRV-14 | No program that a model has written runs on a server before the user has agreed to that in the dialog, unless [yolo mode](archive/spec-llm-approval.md#4-yolo-mode) is on. One answer holds for a server and its machine until the tab closes, and can be taken back. That stops what runs |
 
-No server uses SRV-9 and SRV-14 yet, so they were tried only with a stand-in in the tests. SRV-12 is by design, and was not tried with SSH.
+No server uses SRV-9 and SRV-14 yet, so they were tried only with a stand-in in the tests. SRV-12 was tried by hand on 1 January 2027, with web-tool-service and yoke-query-proxy on another machine and [`tools/tool-servers-from`](../tools/tool-servers-from) between them: that program has its own tests, and yoke has no code for it.
 
 Some are only proposed, and are not built: TOOL-18 to TOOL-28 in [tools for assembler](spec-llm-assembler-tools.md).
 
