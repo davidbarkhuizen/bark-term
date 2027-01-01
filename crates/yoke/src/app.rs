@@ -1923,6 +1923,7 @@ impl App {
             Command::ChangeThinking => self.change_thinking(),
             Command::ChangeTools => self.change_tools(),
             Command::ToggleEdits => self.toggle_edits(),
+            Command::TogglePrograms => self.toggle_programs(),
             Command::ChangeApproval => self.change_approval(),
             Command::ToggleYolo => self.toggle_yolo(),
             Command::DeleteLeft if self.detach() => {}
@@ -2480,6 +2481,9 @@ impl App {
             Action::Approval(approval) => self.set_approval(approval),
             Action::Tools(id, answer) => self.answer_about_tools(id, answer),
             Action::Edits(id, agreed) => self.answer_about_changes(id, agreed),
+            Action::Programs(id, places, agreed) => {
+                self.answer_about_programs(id, &places, agreed);
+            }
             Action::Outside(id, asks, agreed) => {
                 self.answer_about_question(id, &asks, agreed);
             }

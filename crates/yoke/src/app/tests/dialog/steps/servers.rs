@@ -96,7 +96,8 @@ fn a_dialog_keeps_the_tools_that_it_had() {
     };
     assert_eq!(count(&run), 1);
     let folder = run.folder.take().unwrap();
-    drop(run);
+    // It waits until the file of the dialog is free.
+    run.app.close();
     let mut run = start_in(folder, &[]);
     // The workspace is open again. Its tree would leave too little room.
     run.app.toggle_tree();

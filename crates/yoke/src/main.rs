@@ -51,7 +51,9 @@ An LLM-integrated work environment for the terminal.
                                changes are shown and not saved
        --boxes NAME,...        open these toolboxes: workspace, time, or one of
                                a tool server, such as external-llm. You agree
-                               in the terminal to whatever goes to others
+                               in the terminal to whatever goes to others. A
+                               box that runs programs of the model runs them
+                               without a question
        --offer NAME,...        let the model open these itself
        --prompt FILE           replace the system prompt by the text of a file
   yoke --install-desktop       add an icon among your apps, and to Open With

@@ -220,6 +220,7 @@ They are `off` until you write that in `llm.toml`, also in yolo mode. It counts 
 - **What a page says is by a stranger.** It can be wrong, or mislead the model
 - **A PDF goes to the server on your own machine** without a question. Its text goes to the model by the same rules as other files
 - **Search engines and sites see your network address**
+- **Some servers can run programs that the model has written.** yoke asks before the first one in each dialog, and says on which machine, if it is another one: `x` allows it until the tab closes, and `r` refuses. **Allow or Stop LLM Programs** in the palette takes that back and stops what runs, or agrees in advance. In yolo mode nobody asks. The sandbox of the server is what protects you, not yoke. No such server is released yet
 
 **`email = "me@example.com"`,** at the top of the settings, is for sites that refuse programs without an address to write to. yoke gives it to every tool server that you use. web-tool-service passes it on only to Wikipedia and its sister sites and to the SEC, only by `https`. The model never sees it. It is not set unless you do.
 
@@ -302,7 +303,7 @@ The key for DeepSeek comes from the variable `DEEPSEEK_API_KEY`, or from the fil
 
 `yoke --ask ollama` or `--ask deepseek` asks each line that you type, without the interface. With a folder after it, the model may list, read and search the files there, except those that Git ignores. What it finds is sent to the server without asking. If the server is away, it is asked again for 10 minutes. `Ctrl+C` stops a question, and its finished steps go with the next.
 
-`--boxes NAME,...` opens [toolboxes](#toolboxes), and `--offer NAME,...` lets the model open them. With `external-llm` or `web`, yoke asks in the terminal before anything is sent: `w` or `r`, and `Enter`. Without a terminal, it refuses. `--prompt FILE` replaces the system prompt by the text of a file.
+`--boxes NAME,...` opens [toolboxes](#toolboxes), and `--offer NAME,...` lets the model open them. With `external-llm` or `web`, yoke asks in the terminal before anything is sent: `w` or `r`, and `Enter`. Without a terminal, it refuses. A box that runs programs of the model runs them without a question, as you named it. `--prompt FILE` replaces the system prompt by the text of a file.
 
 ## Settings
 

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use ureq::{Agent, Error, Timeout};
 
+use super::programs::NOT_ASKED;
 use super::{Answer, CHANGED, MORE, Place, ServerTool, Servers, Trouble, UNREACHABLE};
 use super::{local, post, read, trouble};
 
@@ -43,7 +44,8 @@ pub struct Contexts(Arc<Shared>);
 #[derive(Debug)]
 struct Shared {
     all: Mutex<BTreeMap<String, Arc<Mutex<Context>>>>,
-    /// The dialog has ended, so nothing begins any more.
+    /// The dialog has ended, or the user has stopped all of it. Nothing begins
+    /// any more.
     ended: AtomicBool,
     patience: Duration,
 }
@@ -80,7 +82,7 @@ impl Contexts {
         }))
     }
 
-    fn has_ended(&self) -> bool {
+    pub(super) fn has_ended(&self) -> bool {
         self.0.ended.load(Ordering::Relaxed)
     }
 
@@ -145,7 +147,7 @@ impl Servers {
         };
         let why = |what: &str| format!("{} {what}", tool.server);
         if mem::take(&mut context.lost) {
-            let why = why("has not kept the state from before this dialog was closed");
+            let why = why("does not have the state from before any more");
             return Err(trouble(GONE, why));
         }
         let request = random();
@@ -206,7 +208,9 @@ impl Servers {
         // Everything is looked at again, as the server can be another one now.
         let place = match self.unchanged(call.tool) {
             Ok(place) => place,
-            Err(error) if !call.sent || error.0 == CHANGED => return End::Answered(Err(error)),
+            Err(error) if !call.sent || [CHANGED, NOT_ASKED].contains(&&*error.0) => {
+                return End::Answered(Err(error));
+            }
             Err((_, why)) => return End::Broken(why.unwrap_or_default()),
         };
         let id = context.id.get_or_insert_with(random).clone();
@@ -261,13 +265,29 @@ impl Servers {
         true
     }
 
+    /// Ends the contexts as `end` does, for a dialog that goes on. Also returns
+    /// its new ones. The model hears that the ones from before are gone.
+    pub fn begin_anew(&self) -> (Contexts, Vec<JoinHandle<()>>) {
+        let (names, ends) = self.end_all();
+        let contexts = Contexts::with(self.contexts.0.patience);
+        for name in names {
+            contexts.lose(&name);
+        }
+        (contexts, ends)
+    }
+
     /// Ends the contexts of the dialog, in threads of their own. A call that is
     /// running has to be stopped too.
     pub fn end(&self) -> Vec<JoinHandle<()>> {
+        self.end_all().1
+    }
+
+    fn end_all(&self) -> (Vec<String>, Vec<JoinHandle<()>>) {
         let mut all = lock(&self.contexts.0.all);
         self.contexts.0.ended.store(true, Ordering::Relaxed);
-        let all = mem::take(&mut *all).into_iter();
-        let ends = all.map(|(server, context)| {
+        let all = mem::take(&mut *all);
+        let names = all.keys().cloned().collect();
+        let ends = all.into_iter().map(|(server, context)| {
             let servers = self.clone();
             thread::spawn(move || {
                 let context = lock(&context);
@@ -280,7 +300,7 @@ impl Servers {
                 }
             })
         });
-        ends.collect()
+        (names, ends.collect())
     }
 }
 

@@ -27,6 +27,7 @@ use crate::config;
 use crate::notes;
 use crate::round::Round;
 use crate::system;
+use crate::tools::servers::Programs;
 use crate::tools::{self, Allowed, Asking, Asks, Known, Limit, Outcome, Servers, Workspace};
 use crate::tries::{self, Tries};
 use crate::words::{kept, like_a_key, names};
@@ -642,6 +643,8 @@ pub fn ask_each_line(
     let servers = Servers {
         folder: config::servers(),
         email: start.email.clone(),
+        // The user has named the boxes, and nobody is asked.
+        programs: Programs::anywhere(),
         ..Servers::default()
     };
     let _ends = EndsContexts(servers.clone());
@@ -655,6 +658,11 @@ pub fn ask_each_line(
         allowed.served = found.served;
         for name in others.iter().filter(|name| !allowed.served.has(name)) {
             eprintln!("[{}: no server]", printable(name));
+        }
+        let places = servers.places(&allowed.served.that_run());
+        if !places.is_empty() {
+            let places = tools::servers::shown_places(&places);
+            eprintln!("[the model may run programs {places}, without a question]");
         }
     }
 

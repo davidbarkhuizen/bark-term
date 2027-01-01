@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use yoke_core::Rope;
@@ -11,6 +12,7 @@ use crate::disk::Id;
 use crate::export::{Format, Version};
 use crate::llm::Tools;
 use crate::tools::Asks;
+use crate::tools::servers::Where;
 
 /// What a prompt can lead to.
 #[derive(Clone, Debug)]
@@ -53,6 +55,8 @@ pub enum Action {
     Tools(Id, ToolAnswer),
     /// Whether the changes that a model proposes in this dialog are made.
     Edits(Id, bool),
+    /// Whether programs of the model in this dialog may run there.
+    Programs(Id, BTreeSet<Where>, bool),
     /// Whether this is sent to a third party, for a model in this dialog.
     Outside(Id, Asks, bool),
     /// Open an address in the browser.
@@ -101,7 +105,7 @@ impl Prompt {
         }
     }
 
-    /// Whether it asks to send something for a model, or to change files.
+    /// Whether it asks to run or send something for a model, or to change files.
     /// Closing that changes nothing.
     pub fn is_about_tools(&self) -> bool {
         let Self::Choice { options, .. } = self else {
@@ -113,7 +117,10 @@ impl Prompt {
                 (
                     _,
                     _,
-                    Action::Tools(..) | Action::Edits(..) | Action::Outside(..)
+                    Action::Programs(..)
+                        | Action::Tools(..)
+                        | Action::Edits(..)
+                        | Action::Outside(..)
                 ),
                 ..
             ]

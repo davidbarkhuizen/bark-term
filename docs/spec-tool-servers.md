@@ -1,6 +1,6 @@
 # Tool servers: the common interface
 
-Proposed and [reviewed](#11-the-review) on 31 December 2026. **Built on the same day, except for `runs`,** the question before a program of a model runs ([section 5](#uses-what-a-tool-does-with-the-users-data)). **`runs` is on hold, decided by the owner on 31 December 2026 [O].** Until it is built, yoke does not offer a tool that has it, and says so. This document stays open for that.
+Proposed and [reviewed](#11-the-review) on 31 December 2026. **Built on the same day, except for `runs`,** the question before a program of a model runs ([section 5](#runs-programs-of-a-model)). **That was built on 1 January 2027,** against a stand-in, as no real server needs it yet.
 
 A **tool server** is a program of its own that has tools for a language model, over HTTP. This document says how yoke and such a server talk, so that **a new server needs no new code in yoke.** What a single server does is in its own specification.
 
@@ -48,7 +48,7 @@ At its start, a server writes `$XDG_RUNTIME_DIR/tool-servers/NAME.json`, mode 06
 - The secret has 256 random bits and is new at each start. The file is written whole, by renaming, and deleted at the end
 - yoke reads the folder when a dialog needs it, and never writes there. It takes only regular files that belong to the user and that nobody else can read, with an address on `127.0.0.1`
 - **Before it sends the secret, yoke looks up in `/proc/net/tcp` whose program listens there.** It must be one of the user's. Otherwise another user of the machine could take the port of a server that has crashed, and get the secret and the files
-- **`machine`,** a further field, is optional: the name of another machine on which the server runs, 1 to 100 visible characters. Not read yet: it comes with `runs`
+- **`machine`,** a further field, is optional: the name of another machine on which the server runs, 1 to 100 visible characters. The question about programs shows it. If it is there and not clear, yoke does not use the server
 - **From another machine,** a connection by SSH puts the same file there ([how](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#from-another-machine-ssh-with-certificates)). yoke does not know the difference, but for `machine`
 - yoke starts no server. The user does, or `systemd`
 
@@ -111,7 +111,7 @@ A server can have more, for other clients. yoke uses only these.
 | Field | Means | What yoke does |
 |---|---|---|
 | `sends_to` | What is in the arguments goes to this third party | Shows all arguments whole and asks each time (TOOL-41). They have at most 1,000 characters together, as they are shown: a single text has the name of its argument before it. Hidden characters are removed before they are shown, and what is sent is exactly what was shown. Long parts that look like keys are marked. The header names the party (TOOL-42) |
-| `runs` | `true`: the call can run programs that a model has written | Asks once for each dialog (TOOL-19), and never in yolo mode (APPR-3). One answer holds for all tools with `runs`, so a server marks every one that starts or moves a program. If the user takes it back, yoke ends the context. The question names the `machine` ([section 3](#3-finding-a-server)). On hold and not built, so the tool is not offered |
+| `runs` | `true`: the call can run programs that a model has written | Asks once for each dialog (TOOL-19), and never in yolo mode (APPR-3): [below](#runs-programs-of-a-model). Not together with `sends_to`: yoke does not offer such a tool |
 | `files` | These arguments are paths of files in the workspace, or lists of them | Checks each by the rules of `read_file`, and sends the content |
 | `returns` | `"stranger"`: text that anybody could have written. `"public"`: nothing of the user's, and no stranger's. `"private"`: may have something of the user's | `stranger`: says so above the result, and sends it without a question. `public`: sends it without a question. `private`: with `ask`, asks before the model gets it (TOOL-3) |
 
@@ -127,6 +127,23 @@ A server can have more, for other clients. yoke uses only these.
 - A tool or box with a name that yoke has itself is left out, and the user is told. If two servers have the same name, neither is used until the user stops one (SRV-4)
 - `external-llm` was a box of yoke's own up to version 0.6.0. Now it is a name like any other, which yoke-query-proxy uses
 - At most 40 tools for each server, 1,000 characters for a description, 200 for a purpose and 40 for `sends_to`. Control and hidden characters make it invalid
+
+### `runs`: programs of a model
+
+A server marks every tool that starts a program of a model or moves one on. yoke asks before any call of the step runs:
+
+```
+Let this dialog run programs on sandbox-host?  [x] Allow  [r] Refuse  [Esc] Look first
+```
+
+- **One answer holds** for all such tools of that server, until the tab closes. A dialog that is opened again asks again
+- **It holds for one machine.** yoke compares the `machine` before each call. If the connection to another machine is gone and the server now runs here, that is another question. Without `machine`, the question says `with` and the name of the server
+- **If the user refuses,** these calls get `error: the user refused`. The others of the step go on, and the next one asks again
+- **Allow or Stop LLM Programs** takes it back, or agrees in advance. Taking it back stops a call that is running, and ends the context. The dialog goes on: that call gets `error: the user stopped this`, and the next one is told that the state is gone
+- **Turning off tools, and opening another workspace,** do the same
+- The header says `programs` while the model may run them without a question
+- **In yolo mode nobody asks.** What ran then is no agreement for afterwards. **A classifier** sees the calls, and answers only for that step
+- **`--ask` does not ask** before programs, as the user names each box in the command. It says where they may run
 
 ### What a dialog keeps
 
@@ -246,7 +263,7 @@ The three requests for contexts are answered with 200 and an object, which can b
 
 **A context has one call at a time.** A second one gets 429 `busy`, except with the same `request_id`. yoke itself waits until a call has ended or was given up before it sends the next one of that dialog, also after `Esc`.
 
-**The end.** When the tab of the dialog closes, when yoke quits, and at the end of `--ask`, yoke sends `DELETE` once, in the background. Quitting waits half a second for it at most. As it can be lost, and yoke can crash, a server ends a context that was not used for a time that it chooses.
+**The end.** When the tab of the dialog closes, when yoke quits, at the end of `--ask`, when the user turns off tools or stops programs, and when they open another workspace, yoke sends `DELETE` once, in the background. Quitting waits half a second for it at most. As it can be lost, and yoke can crash, a server ends a context that was not used for a time that it chooses.
 
 **A dialog that is opened again has a new context.** The model still reads there what it did before. So if it had used the server, its first call is not sent, and it is told that the state is gone.
 
@@ -297,8 +314,8 @@ web = "off"
 3. Search and PDF: only in the server. **Built**
 4. `yoke-query-proxy` moves to this interface, and `external-llm` leaves yoke's code. **Built.** The proxy keeps its older interface for other programs and for yoke up to 0.6.0
 5. yoke's side of a state for a dialog, section 7. **Built,** in `tools/servers/contexts.rs`, against a stand-in in the tests, as no real server needs it yet
-6. `runs`. **On hold [O]**
-7. `debug-sandbox-service`, with section 7. It needs `runs`
+6. `runs`. **Built** on 1 January 2027, also against a stand-in
+7. `debug-sandbox-service`, with section 7 and `runs`
 
 The tests of sections 3, 4 and 6 are written so that they can be run against any server.
 

@@ -6,6 +6,7 @@ mod edits;
 mod files;
 mod moving;
 mod outside;
+mod programs;
 mod recovery;
 mod servers;
 mod yolo;

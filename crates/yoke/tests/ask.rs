@@ -10,7 +10,7 @@ use std::thread;
 
 use rustix::process::{Pid, Signal, kill_process};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-use yoke_test::servers::{Fake, Keeper, bench, external};
+use yoke_test::servers::{Fake, Keeper, bench, external, lab};
 use yoke_test::{Request, WAIT, respond};
 
 /// Nothing is there, so going through it would fail.
@@ -54,8 +54,10 @@ fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
     let creates = has("make one") && !has("tool_name");
     let opens = has("which day") && !has("tool_name");
     let outside = has("ask others") && !has("tool_name");
+    let runs = has("run it") && !has("tool_name");
     let works = has("at the bench") && !has("tool_name");
     let calls = works
+        || runs
         || edits
         || creates
         || opens
@@ -66,6 +68,8 @@ fn answer(mut stream: TcpStream, asked: impl Fn(String)) {
     if calls {
         let function = if works {
             r#"{"name":"work","arguments":{"text":"one"}}"#
+        } else if runs {
+            r#"{"name":"run","arguments":{"text":"one"}}"#
         } else if outside {
             r#"{"name":"query_external_llm","arguments":{"question":"Which\nversion?"}}"#
         } else if edits {
@@ -491,4 +495,20 @@ fn a_state_that_a_server_keeps_ends_with_the_program() {
     assert!(sent.try_iter().last().unwrap().contains("done 1"));
     let requests = keeper.now().requests.join(", ");
     assert_eq!(requests, "PUT context, POST call, DELETE context");
+}
+
+#[test]
+fn the_terminal_runs_programs_without_a_question() {
+    let folder = tempfile::tempdir().unwrap();
+    let (address, sent) = ollama();
+    let keeper = Keeper::new(&folder.path().join("tool-servers"), lab());
+    keeper.on("sandbox-host");
+    let options = ["--boxes", "bench"];
+    let child = start_in(folder.path(), &address, NOWHERE, None, &options);
+    let output = answers(child, "run it\n");
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{errors}");
+    let said = "[the model may run programs on sandbox-host, without a question]";
+    assert!(errors.contains(said), "{errors}");
+    assert!(sent.try_iter().last().unwrap().contains("done 1"));
 }

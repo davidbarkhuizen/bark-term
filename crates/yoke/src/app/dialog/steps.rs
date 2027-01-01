@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use yoke_llm::{Call, Details, Server, Stop, ask};
 use yoke_tui::printable;
 
+use super::programs::{self, Wanted};
 use super::{App, AppMessage, Dialog, Update};
 use crate::approval::{
     self, About, Approval, By, Classifier, Decision, Policy, Proposed, Ruling, Verdict,
@@ -20,6 +21,7 @@ use crate::disk::Id;
 use crate::llm::{Common, Start, Tools};
 use crate::prompt::{Action, Item, List, Prompt, ToolAnswer};
 use crate::round::Round;
+use crate::tools::servers::{May, Programs};
 use crate::tools::{
     self, Asking, Asks, Boxes, Limit, Outcome, Served, Servers, State, Toolbox, servers,
 };
@@ -50,6 +52,8 @@ pub(super) struct Running {
     pub calls: Vec<Call>,
     /// Something of the last step has gone to a third party.
     went_outside: bool,
+    /// What the last reply wants to run.
+    pub programs: Wanted,
     /// The user has stopped it, but the server has not confirmed that.
     pub stopping: bool,
 }
@@ -109,6 +113,7 @@ impl Running {
             since: Instant::now(),
             calls: Vec::new(),
             went_outside: false,
+            programs: Wanted::default(),
             stopping: false,
         }
     }
@@ -154,7 +159,7 @@ impl Running {
     }
 
     /// Whether something may be done, as it is set now.
-    fn decides(&self, about: About) -> Ruling {
+    pub fn decides(&self, about: About) -> Ruling {
         let policy = Policy {
             approval: self.approval,
             tools: self.start.tools,
@@ -312,6 +317,8 @@ impl Dialog {
     fn decided_about(&mut self, about: About) -> Vec<&mut Outcome> {
         let calls = self.step_mut().into_iter().flat_map(|step| &mut step.calls);
         let one = |(_, outcome): &&mut (Call, Outcome)| match about {
+            // They are not in a step yet.
+            About::Programs => false,
             About::Results => outcome.is_found(),
             About::Question => outcome.asks.is_some(),
             About::Changes => outcome.change.is_some(),
@@ -326,8 +333,13 @@ impl Dialog {
 
     /// What a classifier has said before the user was asked, for the question.
     fn asks_because(&mut self, about: About) -> String {
-        let verdict = self.decided_about(about).into_iter().next();
-        let verdict = verdict.and_then(|outcome| outcome.verdict.as_deref());
+        let verdict = if about == About::Programs {
+            let running = self.running.as_ref();
+            running.and_then(|running| running.programs.verdict.as_deref())
+        } else {
+            let outcome = self.decided_about(about).into_iter().next();
+            outcome.and_then(|outcome| outcome.verdict.as_deref())
+        };
         verdict.map_or(String::new(), |Verdict { from, reason, .. }| {
             format!(" ({from}: {})", printable(reason))
         })
@@ -335,8 +347,16 @@ impl Dialog {
 
     /// The same for a classifier.
     fn action(&self, about: About) -> Option<approval::Action> {
+        if about == About::Programs {
+            let places = &self.running.as_ref()?.programs.places;
+            return Some(approval::Action::Run {
+                calls: self.calls_that_run(),
+                place: servers::shown_places(places),
+            });
+        }
         let calls = &self.step()?.calls;
         Some(match about {
+            About::Programs => return None,
             About::Results => approval::Action::Send {
                 results: calls
                     .iter()
@@ -405,6 +425,9 @@ impl Dialog {
                 shown += ", but no files";
             } else if matches!(&self.start, Some(Ok(start)) if start.edits || self.is_yolo()) {
                 shown += ", edits";
+            }
+            if self.may_run_programs() {
+                shown += ", programs";
             }
             // The one for the workspace is what everybody expects.
             for toolbox in boxes.open().filter(|t| *t != Toolbox::Workspace) {
@@ -542,7 +565,7 @@ impl App {
     }
 
     /// How a dialog reaches tool servers.
-    fn servers(&mut self, id: Id) -> Servers {
+    pub(super) fn servers(&mut self, id: Id) -> Servers {
         let folder = self.files.servers.clone();
         let dialog = self.dialog(id);
         let running = dialog.as_ref().and_then(|dialog| dialog.running.as_ref());
@@ -554,6 +577,8 @@ impl App {
                 .map(|dialog| dialog.kept.clone())
                 .unwrap_or_default(),
             contexts: dialog.map(|d| d.contexts.clone()).unwrap_or_default(),
+            // Only a step has any.
+            programs: Programs::default(),
         }
     }
 
@@ -652,17 +677,16 @@ impl App {
 
     /// The model wants tools to be run.
     pub(super) fn run_tools(&mut self, id: Id) {
-        let workspace = self.workspace_for_edits(id);
-        let servers = self.servers(id);
         let Some(dialog) = self.dialog(id) else {
             return;
         };
         let last = dialog.exchanges.last();
         let steps = last.map_or(0, |exchange| exchange.steps.len());
-        let mut allowed = last.map(Exchange::allowed).unwrap_or_default();
-        let (Some(number), Some(running)) = (dialog.next_run(), &mut dialog.running) else {
+        let allowed = last.map(Exchange::allowed).unwrap_or_default();
+        let Some(running) = &mut dialog.running else {
             return;
         };
+        running.programs = Wanted::default();
         if running.stopping {
             self.stop_exchange(id);
             return;
@@ -674,19 +698,42 @@ impl App {
         } else {
             None
         };
-        allowed.edits &= running.decides(About::Changes) != Ruling::Refuse;
-        let calls = running.calls.clone();
+        let servers = allowed.that_run(&running.calls);
         if let Some(why) = why {
             running.round.last = true;
-            self.tools_ran(id, tools::refuse_all(&calls, why));
-            return;
+            let refused = tools::refuse_all(&running.calls, why);
+            self.tools_ran(id, refused);
+        } else if servers.is_empty() {
+            self.start_tools(id, Programs::default());
+        } else {
+            self.ask_about_programs(id, servers);
         }
+    }
+
+    /// Runs the calls of the last reply, and their programs where they may.
+    pub(super) fn start_tools(&mut self, id: Id, programs: Programs) {
+        let workspace = self.workspace_for_edits(id);
+        let mut servers = self.servers(id);
+        let Some(dialog) = self.dialog(id) else {
+            return;
+        };
+        let last = dialog.exchanges.last();
+        let mut allowed = last.map(Exchange::allowed).unwrap_or_default();
+        let (Some(number), Some(running)) = (dialog.next_run(), &mut dialog.running) else {
+            return;
+        };
+        allowed.edits &= running.decides(About::Changes) != Ruling::Refuse;
+        let calls = running.calls.clone();
+        let runs = programs.may != May::Refused && !allowed.that_run(&calls).is_empty();
+        servers.programs = programs;
         let is_no_file = |call: &Call| {
             let other = allowed.served.tool(&call.name);
             tools::is_harmless(call) || other.is_some_and(|tool| !tool.takes_files())
         };
         let searches = calls.iter().any(tools::is_search);
-        let what = if searches {
+        let what = if runs {
+            "running programs"
+        } else if searches {
             "searching"
         } else if calls.iter().all(is_no_file) {
             "using tools"
@@ -713,7 +760,9 @@ impl App {
         };
         let calls = std::mem::take(&mut running.calls);
         running.went_outside = false;
-        let outcomes = running.round.take(&calls, outcomes);
+        let mut outcomes = running.round.take(&calls, outcomes);
+        let programs = std::mem::take(&mut running.programs);
+        programs.note(&exchange.served, &calls, &mut outcomes);
         exchange.steps.push(Step {
             thinking: std::mem::take(&mut exchange.thinking),
             text: std::mem::take(&mut exchange.reply),
@@ -726,9 +775,10 @@ impl App {
         self.rule(id, About::Results);
     }
 
-    /// Decides about what waits in the last step: first what was found, then the
-    /// questions for third parties, one after the other. Changes come last, so
-    /// that nothing can say afterwards that they were not made.
+    /// Decides about what waits: programs before a step, and then in the last
+    /// step. First what was found, then the questions for third parties, one
+    /// after the other. Changes come last, so that nothing can say afterwards
+    /// that they were not made.
     pub(super) fn rule(&mut self, id: Id, about: About) {
         let Some(dialog) = self.dialog(id) else {
             return;
@@ -741,6 +791,8 @@ impl App {
             // The user has turned off tools or edits meanwhile. Without tools,
             // nothing else of the step counts either.
             (Ruling::Refuse, About::Results) => self.refuse(id),
+            // That refuses all of the calls.
+            (Ruling::Refuse, About::Programs) => self.run_tools(id),
             (_, About::Results) if !waits => self.rule(id, About::Question),
             (_, About::Question) if !waits => self.rule(id, About::Changes),
             (_, About::Changes) if !waits => self.send_step(id),
@@ -760,7 +812,8 @@ impl App {
         let step = self.dialog(id).and_then(Dialog::step_mut);
         let calls = step.into_iter().flat_map(|step| &mut step.calls);
         for (_, outcome) in calls.filter(|(_, outcome)| outcome.is_found()) {
-            outcome.by = Some(by);
+            // For a program, somebody has allowed more than this.
+            outcome.by.get_or_insert(by);
         }
         self.rule(id, About::Question);
     }
@@ -869,6 +922,7 @@ impl App {
         };
         match dialog.waits_for() {
             None => {}
+            Some(About::Programs) => self.decide_programs(id, Some(by)),
             Some(About::Results) => self.send_results(id, by),
             Some(About::Changes) => self.decide_changes(id, Some(by)),
             Some(About::Question) => {
@@ -913,6 +967,11 @@ impl App {
             return;
         }
         let answer = verdict.answer;
+        if about == About::Programs
+            && let Some(running) = &mut dialog.running
+        {
+            running.programs.verdict = Some(Box::new(verdict.clone()));
+        }
         for outcome in dialog.decided_about(about) {
             outcome.verdict = Some(Box::new(verdict.clone()));
         }
@@ -920,6 +979,7 @@ impl App {
         match (answer, about) {
             (Decision::Ask, _) => {}
             (Decision::Allow, _) => self.allow(id, By::Classifier),
+            (Decision::Refuse, About::Programs) => self.decide_programs(id, None),
             (Decision::Refuse, About::Results) => self.refuse(id),
             (Decision::Refuse, About::Question) => {
                 if let Some(asks) = self.dialog(id).and_then(|dialog| dialog.asks()) {
@@ -996,8 +1056,8 @@ impl App {
         };
         let because = dialog.waits_for().map(|about| dialog.asks_because(about));
         let because = because.unwrap_or_default();
-        let step = last_step(&mut dialog.exchanges);
-        let (Some(step), Some(running)) = (step, &mut dialog.running) else {
+        let programs = dialog.question_about_programs();
+        let Some(running) = &mut dialog.running else {
             return;
         };
         let Doing::Waiting { asked, about } = &mut running.doing else {
@@ -1007,8 +1067,18 @@ impl App {
             return;
         }
         *asked = true;
+        if *about == About::Programs {
+            if let Some((question, places)) = programs {
+                let options = programs::options(id, places);
+                self.show_question(question + &because, options, expected);
+            }
+            return;
+        }
+        let Some(step) = last_step(&mut dialog.exchanges) else {
+            return;
+        };
         match about {
-            About::Results => {}
+            About::Programs | About::Results => {}
             About::Question => {
                 let Some(asks) = step.calls.iter().find_map(|(_, o)| o.asks.clone()) else {
                     return;
@@ -1172,7 +1242,10 @@ impl App {
             && options.iter().any(|(.., action)| {
                 matches!(
                     action,
-                    Action::Tools(..) | Action::Edits(..) | Action::Outside(..)
+                    Action::Programs(..)
+                        | Action::Tools(..)
+                        | Action::Edits(..)
+                        | Action::Outside(..)
                 )
             })
         {
@@ -1263,8 +1336,15 @@ impl App {
             self.notice = UNTIL_THEN.into();
         } else if tools != Tools::Off {
             self.warn_without_git(id);
-        } else if dialog.is_waiting() || dialog.is_deciding().is_some() {
-            self.refuse(id);
+        } else {
+            let programs = dialog.is_at(About::Programs);
+            let waits = dialog.is_waiting() || dialog.is_deciding().is_some();
+            self.end_programs(id);
+            if programs {
+                self.rule(id, About::Programs);
+            } else if waits {
+                self.refuse(id);
+            }
         }
     }
 

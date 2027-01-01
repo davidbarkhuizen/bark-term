@@ -49,6 +49,8 @@ pub struct Tool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Uses {
     pub sends_to: Option<String>,
+    /// It can run programs that a model has written.
+    pub runs: bool,
     /// These arguments are paths.
     pub files: Vec<String>,
     pub returns: Returns,
@@ -76,7 +78,7 @@ fn name(value: &Value) -> Option<String> {
 }
 
 /// Text in which everything can be seen.
-fn plain(value: &Value, most: usize) -> Option<String> {
+pub(super) fn plain(value: &Value, most: usize) -> Option<String> {
     let text = value.as_str()?;
     let good = !text.trim().is_empty() && text.chars().count() <= most;
     (good && !text.chars().any(is_hidden)).then(|| text.to_owned())
@@ -177,6 +179,7 @@ impl Uses {
         let fields = value.as_object().ok_or("it does not say what it uses")?;
         let mut uses = Self {
             sends_to: None,
+            runs: false,
             files: Vec::new(),
             returns: Returns::Private,
         };
@@ -193,13 +196,15 @@ impl Uses {
                     let returns = value.as_str().and_then(Returns::parse);
                     uses.returns = returns.ok_or_else(wrong)?;
                 }
-                "runs" if *value == false => {}
-                "runs" => return Err("yoke cannot ask about running programs yet".into()),
+                "runs" => uses.runs = value.as_bool().ok_or_else(wrong)?,
                 _ => return Err(wrong()),
             }
         }
         if !fields.contains_key("returns") {
             return Err("it does not say what it returns".into());
+        }
+        if uses.runs && uses.sends_to.is_some() {
+            return Err("it runs programs and sends to others, which are two questions".into());
         }
         if !uses.files.is_empty() {
             if uses.sends_to.is_some() {
@@ -214,6 +219,10 @@ impl Uses {
         let mut uses = json!({ "returns": self.returns.name() });
         if let Some(party) = &self.sends_to {
             uses["sends_to"] = party.as_str().into();
+        }
+        // Older versions cannot read a dialog with it.
+        if self.runs {
+            uses["runs"] = true.into();
         }
         if !self.files.is_empty() {
             uses["files"] = self.files.clone().into();

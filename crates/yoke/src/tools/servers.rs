@@ -4,8 +4,9 @@
 
 mod contexts;
 mod info;
+mod programs;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Read;
@@ -23,7 +24,9 @@ use yoke_llm::{Call, Tool};
 
 pub use self::contexts::{Contexts, finish};
 pub use self::info::is_name;
-use self::info::{FIRST, Info, Returns};
+use self::info::{FIRST, Info, Returns, plain};
+pub use self::programs::{Agreed, May, Programs, Where, shown as shown_places};
+use self::programs::{NOT_ASKED, STOPPED};
 use super::text::{clean, readable};
 use super::{Arguments, Asking, Asks, Failure, LONGEST, Outcome, Workspace, local, telling};
 
@@ -66,6 +69,10 @@ const UNREACHABLE: &str = "the tool cannot be reached. Go on without it";
 const CHANGED: &str = "this tool is not what it was. Go on without it";
 const STRANGE: &str = "the tool gave an answer that yoke does not understand";
 pub const REFUSED: &str = "the user refused to send this";
+pub use self::programs::REFUSED as NOT_RUN;
+
+/// The most characters of the name of a machine.
+const MACHINE: usize = 100;
 
 /// An error for the model, and what the user sees.
 type Trouble = (String, Option<String>);
@@ -108,6 +115,12 @@ impl Served {
             context: info.context,
             tool: tool.clone(),
         })
+    }
+
+    /// The servers that run programs of a model.
+    pub fn that_run(&self) -> BTreeSet<String> {
+        let running = self.all().filter(|(_, tool)| tool.uses.runs);
+        running.map(|(info, _)| info.name.clone()).collect()
     }
 
     /// The name of a box, and the third parties that get something.
@@ -162,6 +175,11 @@ impl ServerTool {
 
     pub fn takes_files(&self) -> bool {
         !self.tool.uses.files.is_empty()
+    }
+
+    /// The server, if the tool can run programs that a model has written.
+    pub fn runs(&self) -> Option<&str> {
+        self.tool.uses.runs.then_some(&*self.server)
     }
 
     fn sends(&self) -> bool {
@@ -309,6 +327,8 @@ impl Kept {
 struct Place {
     address: String,
     secret: String,
+    /// The name of the machine, if it is another one.
+    machine: Option<String>,
 }
 
 impl Place {
@@ -337,6 +357,7 @@ pub struct Servers {
     pub email: Option<String>,
     pub kept: Kept,
     pub contexts: Contexts,
+    pub programs: Programs,
 }
 
 impl Servers {
@@ -461,6 +482,10 @@ impl Servers {
             });
             return outcome;
         }
+        let runs = tool.runs().is_some();
+        if runs && self.programs.is_refused() {
+            return Outcome::refused(call, NOT_RUN);
+        }
         if let Err(failure) = put_files(tool, &mut fitted.arguments, workspace, cancel) {
             return super::outcome(call, Err(failure));
         }
@@ -468,12 +493,19 @@ impl Servers {
         if cancel.load(Ordering::Relaxed) {
             return Outcome::refused(call, "stopped");
         }
+        // The user can take back what they agreed to, and the dialog goes on.
+        let is_stopped =
+            || (runs && self.programs.are_stopped()) || (tool.context && self.contexts.has_ended());
+        if is_stopped() {
+            return Outcome::refused(call, STOPPED);
+        }
         let (send, answer) = channel();
         let report = move |outcome| drop(send.send(outcome));
         let _asking = self.start(tool, call, key, fitted.arguments, report);
         loop {
             match answer.recv_timeout(Duration::from_millis(50)) {
                 Ok(outcome) => return outcome,
+                Err(_) if is_stopped() => return Outcome::refused(call, STOPPED),
                 Err(RecvTimeoutError::Timeout) if !cancel.load(Ordering::Relaxed) => {}
                 Err(_) => return Outcome::refused(call, "stopped"),
             }
@@ -567,6 +599,11 @@ impl Servers {
             (error, why)
         };
         let place = self.place(&tool.server).map_err(named)?;
+        // The user has agreed to one machine, and not to any that comes later.
+        if tool.runs().is_some() && !self.programs.may_run(&tool.server, &place) {
+            let why = format!("{} is not where you allowed programs", tool.server);
+            return Err(trouble(NOT_ASKED, why));
+        }
         let (now, _) = describe(&place).map_err(named)?;
         let same = now.tools.iter().find(|now| now.name == tool.tool.name);
         if now.name != tool.server
@@ -688,6 +725,13 @@ fn read_place(folder: &Path, name: &str) -> Result<Place, String> {
     if file["interface"] != INTERFACE || file["name"] != name {
         return Err(OTHER_VERSION.into());
     }
+    let machine = match &file["machine"] {
+        Value::Null => None,
+        name => {
+            let wrong = || format!("yoke does not understand \"machine\" in {}", path.display());
+            Some(plain(name, MACHINE).ok_or_else(wrong)?)
+        }
+    };
     let table = fs::read_to_string("/proc/net/tcp").unwrap_or_default();
     match listener(&table, port) {
         None => return Err("it does not run".into()),
@@ -699,6 +743,7 @@ fn read_place(folder: &Path, name: &str) -> Result<Place, String> {
     Ok(Place {
         address: format!("http://127.0.0.1:{port}"),
         secret: secret.to_owned(),
+        machine,
     })
 }
 

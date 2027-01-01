@@ -389,7 +389,7 @@ The header says `tools: ask, edits, [assembler]`. Rows are as for other tools. M
 |---|---|
 | Finding a server, its tools and boxes, files in place of paths, long results | Built |
 | `context`: a state for each dialog, repeating and stopping | Built, against a stand-in |
-| `runs`: the question, its answer in the `Dialog`, the command to take it back, and `machine` | On hold |
+| `runs`: the question, its answer in the `Dialog`, the command to take it back, and `machine` | Built, against a stand-in |
 | Many steps of a session in a row as one row | Open. The rows of other tools gain from it too |
 
 - **No sandbox, no GDB and no process handling in yoke.** This is the main gain from the service.
@@ -448,11 +448,11 @@ At least 20 small tasks for each server: write a program with known output, repa
 |---|---|---|---|
 | 1 | `context` | yoke | **Done** with 0.7.0 |
 | 2 | The service, up to its step 6 | Its own repository | [Its section 14](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#14-order-of-work) |
-| 3 | `runs`: the question, the command and the rows | yoke | TOOL-18 to TOOL-28, with both model servers |
+| 3 | `runs`: the question and the command | yoke | **Done** on 1 January 2027. Still open: many steps of a session in one row, and trying it with both model servers |
 | 4 | The trial of section 13, with the tools for building and running, then with those for debugging | yoke | Section 13 is done |
 | 5 | README, the other specifications, and the checks by hand | yoke | [checks.md](checks.md) has a row for each requirement |
 
-Step 3 needs only a stand-in for the service, and can be done at any time. It is on hold until the owner says so.
+Step 3 needed only a stand-in for the service, so it was done before step 2.
 
 ## 15. Open questions
 
@@ -503,7 +503,7 @@ What was found, and where this document deals with it.
 
 ## 17. Changes to other documents
 
-None is made yet. When this is built:
+[spec.md](spec.md), the README and the checks have the question about programs. When the rest is built:
 
 - **[spec.md](spec.md):** a debugger, and linters if the linter is built, in "Out of scope"; a link to this document
 - **README** and **[checks.md](checks.md):** the settings, the command, the service, and a row for each requirement
