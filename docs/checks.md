@@ -214,7 +214,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | WORK-1 | `nothing_that_a_model_or_user_reads_says_project` | |
 | WORK-2 | `mistakes_are_explained` | |
 | WORK-3 | `files_that_are_no_dialog_are_refused` | |
-| WORK-4 | `only_files_that_git_tracks_are_reached` | |
+| WORK-4 | `searches_what_git_would_track`, `a_path_is_judged_as_when_going_through_the_folder`, `nothing_private_is_reached`, `a_file_is_not_created_where_it_could_not_be_seen` | |
 | LAST-1 | `the_workspace_opens_again_whatever_was_opened_in_it`, `the_last_file_opens_again_without_a_path`, `a_new_file_is_the_last_one_once_it_is_saved` | |
 | LAST-2 | `the_last_file_opens_again_without_a_path`, `the_last_location_opens_again_also_from_the_launcher` | |
 | LAST-3 | `passing_files_and_settings_are_not_the_last_location`, `files_that_others_hand_over_are_passing` | 1 |
