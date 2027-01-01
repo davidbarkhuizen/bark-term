@@ -81,6 +81,16 @@ pub fn bench() -> Value {
     info
 }
 
+/// The same, with a tool that runs programs of a model.
+pub fn lab() -> Value {
+    let mut info = bench();
+    info["name"] = "lab".into();
+    let uses = json!({ "returns": "public", "runs": true });
+    let tools = info["tools"].as_array_mut().unwrap();
+    tools.push(tool("run", "bench", "text", uses));
+    info
+}
+
 /// Says that a server is there, with these fields instead of the right ones.
 fn announce(file: &Path, port: u16, secret: &str, other: &Value) {
     let mut text = json!({
@@ -212,6 +222,8 @@ pub struct Bench {
     pub cut: usize,
     /// So many of the next calls lose it before they begin.
     pub drop: usize,
+    /// The name of its machine, if it says one.
+    pub machine: Option<String>,
     /// Calls do not end until this is false, or they are stopped.
     pub hold: bool,
 }
@@ -283,14 +295,24 @@ impl Keeper {
         self.back();
     }
 
+    /// Says that it is on this machine.
+    pub fn on(&self, machine: &str) {
+        self.now().machine = Some(machine.into());
+        self.back();
+    }
+
     /// Nobody finds it any more.
     pub fn away(&self) {
         fs::remove_file(&self.file).unwrap();
     }
 
     pub fn back(&self) {
-        let secret = self.now().secret.clone();
-        announce(&self.file, *self.port.lock().unwrap(), &secret, &json!({}));
+        let (secret, machine) = {
+            let now = self.now();
+            (now.secret.clone(), now.machine.clone())
+        };
+        let machine = json!({ "machine": machine });
+        announce(&self.file, *self.port.lock().unwrap(), &secret, &machine);
     }
 }
 

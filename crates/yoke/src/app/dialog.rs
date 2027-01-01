@@ -3,6 +3,7 @@
 
 mod edits;
 mod export;
+mod programs;
 mod steps;
 
 use std::collections::BTreeSet;
@@ -22,7 +23,7 @@ use self::edits::{Files, is_open};
 use self::steps::Running;
 use super::preview::Page;
 use super::{App, Focus, Message as AppMessage, Wait, age, shown};
-use crate::approval::{Approval, Verdict};
+use crate::approval::{About, Approval, Verdict};
 use crate::dialogs::{Attachment, Done, End, Entry, Exchange, Job, Step, now};
 use crate::disk::Id;
 use crate::document::Document;
@@ -30,7 +31,7 @@ use crate::llm::{self, Common, Start, Tools, Want, Wanted};
 use crate::notes;
 use crate::prompt::{Action, Item, List, Prompt};
 use crate::system;
-use crate::tools::servers::{self, Contexts, Kept};
+use crate::tools::servers::{self, Agreed, Contexts, Kept, Where};
 use crate::tools::{self, Outcome, Seen, Servers, marked};
 use crate::tries::Tries;
 use crate::words::{
@@ -67,6 +68,10 @@ pub enum Update {
     WorkedOut(u64, Vec<Outcome>),
     /// What a classifier says about the last step.
     Decided(u64, Verdict),
+    /// Where the programs of the last reply would run.
+    Places(u64, BTreeSet<Where>),
+    /// The user lets programs run there.
+    Agreed(BTreeSet<Where>),
     /// What tool servers have.
     Servers(u64, servers::Found),
     /// The pause is over.
@@ -114,6 +119,8 @@ pub struct Dialog {
     kept: Kept,
     /// What tool servers keep for it.
     contexts: Contexts,
+    /// Where the user lets the model run programs.
+    agreed: Agreed,
     /// Counts the requests and the runs of tools, as their ends can be late.
     runs: u64,
     /// Raised by every change to what is shown.
@@ -390,6 +397,17 @@ impl Dialog {
                 });
             }
             parts.push(part(Show::Markdown, &exchange.reply));
+            if arriving && self.is_at(About::Programs) {
+                for call in self.calls_that_run() {
+                    let name = printable(&call.name);
+                    parts.push(part(
+                        Show::Dim,
+                        &format!("[wants to run a program: {name}]"),
+                    ));
+                    let arguments = tools::asked_outside(&call);
+                    parts.extend(arguments.map(|text| part(Show::Plain, &text)));
+                }
+            }
             let limited = stopped_after(exchange).is_some();
             let end = match (&exchange.end, words::end(exchange)) {
                 (None, _) => match self.running.as_ref().and_then(|r| r.waits_because()) {
@@ -704,6 +722,7 @@ impl App {
             approval: self.approval,
             kept: Kept::default(),
             contexts,
+            agreed: Agreed::default(),
             runs: 0,
             version: 0,
             worker,
@@ -976,6 +995,7 @@ impl App {
             | Update::Again(number)
             | Update::Server(number, _)
             | Update::Decided(number, _)
+            | Update::Places(number, _)
             | Update::Servers(number, _)
                 if dialog.is_late(number) => {}
             Update::Reply(_, event) => {
@@ -1001,6 +1021,8 @@ impl App {
             Update::Loaded(_, files) => self.make_changes(id, files),
             Update::WorkedOut(_, outcomes) => self.worked_out_again(id, outcomes),
             Update::Decided(_, verdict) => self.decided(id, verdict),
+            Update::Places(_, places) => self.places_found(id, places),
+            Update::Agreed(places) => self.agreed_to_programs(id, places),
             Update::Servers(_, found) => self.servers_found(id, found),
         }
     }

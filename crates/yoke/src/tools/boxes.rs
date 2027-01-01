@@ -1,7 +1,7 @@
 //! Toolboxes: named sets of tools. A model has the tools of those that are
 //! open, and can open those that are on offer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use yoke_llm::{Call, Tool};
@@ -302,6 +302,21 @@ impl Allowed {
             .filter(|(name, _)| Toolbox::named(name).is_none());
         let has = open.any(|(toolbox, _)| self.has(toolbox, name));
         has.then(|| self.served.tool(name)).flatten()
+    }
+
+    /// The servers that run programs in these calls. A box that one of them
+    /// opens is open for the ones after it.
+    pub fn that_run(&self, calls: &[Call]) -> BTreeSet<String> {
+        let mut then = self.clone();
+        let mut servers = BTreeSet::new();
+        for call in calls {
+            if is_opening(call) {
+                let _ = named_in(call).map(|name| then.open(&name));
+            } else if let Some(tool) = then.server_tool(&call.name) {
+                servers.extend(tool.runs().map(str::to_owned));
+            }
+        }
+        servers
     }
 
     fn has(&self, toolbox: &str, tool: &str) -> bool {

@@ -214,6 +214,9 @@ impl App {
         }
         self.remember(root.clone());
         self.stop_search();
+        if self.root().is_some_and(|before| before != root) {
+            self.end_all_programs();
+        }
         self.tree = Some(Tree::new(root.clone()));
         self.focus = Focus::Tree;
         self.watch();

@@ -15,6 +15,8 @@ use crate::words::names;
 /// What a model wants to do, in the order in which it is decided.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum About {
+    /// Programs of the model run. That comes before any call of a step.
+    Programs,
     /// What the tools found is sent to the model.
     Results,
     /// A question goes to a third party. Each is decided alone.
@@ -98,11 +100,11 @@ impl Policy {
 
     fn by_settings(self, about: About) -> Decision {
         match (about, self.tools) {
-            (About::Results | About::Question, Tools::Off) => Decision::Refuse,
+            (About::Programs | About::Results | About::Question, Tools::Off) => Decision::Refuse,
             (About::Results, Tools::On) => Decision::Allow,
             // Whatever the setting for tools is, nothing goes to a third party
-            // before the user has agreed to it.
-            (About::Results, Tools::Ask) | (About::Question, _) => Decision::Ask,
+            // before the user has agreed to it, and no program runs.
+            (About::Results, Tools::Ask) | (About::Programs | About::Question, _) => Decision::Ask,
             (About::Changes, _) if self.edits => Decision::Ask,
             (About::Changes, _) => Decision::Refuse,
         }
@@ -113,6 +115,12 @@ impl Policy {
 /// model says about it, as that could be meant to persuade.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// Programs that these calls can run. If that is allowed, it is for them
+    /// alone.
+    Run {
+        calls: Vec<Call>,
+        place: String,
+    },
     Send {
         /// Each call, and what came of it.
         results: Vec<(Call, String)>,
@@ -207,19 +215,24 @@ pub fn verdict(judge: Judge, classifier: Classifier, action: Action, limit: Dura
 mod tests {
     use super::*;
 
-    const ALL: [About; 3] = [About::Results, About::Question, About::Changes];
+    const ALL: [About; 4] = [
+        About::Programs,
+        About::Results,
+        About::Question,
+        About::Changes,
+    ];
 
     #[test]
     fn the_settings_decide_about_every_action() {
         use Decision::{Allow, Ask, Refuse};
         for (tools, edits, expected) in [
-            (Tools::Off, false, [Refuse, Refuse, Refuse]),
-            (Tools::Ask, false, [Ask, Ask, Refuse]),
-            (Tools::On, false, [Allow, Ask, Refuse]),
+            (Tools::Off, false, [Refuse, Refuse, Refuse, Refuse]),
+            (Tools::Ask, false, [Ask, Ask, Ask, Refuse]),
+            (Tools::On, false, [Ask, Allow, Ask, Refuse]),
             // Tools can be turned off after a change was proposed.
-            (Tools::Off, true, [Refuse, Refuse, Ask]),
-            (Tools::Ask, true, [Ask, Ask, Ask]),
-            (Tools::On, true, [Allow, Ask, Ask]),
+            (Tools::Off, true, [Refuse, Refuse, Refuse, Ask]),
+            (Tools::Ask, true, [Ask, Ask, Ask, Ask]),
+            (Tools::On, true, [Ask, Allow, Ask, Ask]),
         ] {
             let decided = |approval| {
                 let policy = Policy {
@@ -239,7 +252,7 @@ mod tests {
             let context = format!("{tools:?}, {edits}");
             let settings = decided(Approval::Settings);
             assert_eq!(settings, rulings(Ruling::Ask), "{context}");
-            assert_eq!(decided(Approval::Yolo), [Ruling::Allow(By::Yolo); 3]);
+            assert_eq!(decided(Approval::Yolo), [Ruling::Allow(By::Yolo); 4]);
             // A classifier is only asked where the user would be.
             for answer in Decision::ALL {
                 let classifier = Classifier::StandIn(answer);

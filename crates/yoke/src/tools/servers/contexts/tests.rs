@@ -76,7 +76,7 @@ fn a_context_is_made_once_and_ends_with_the_dialog() {
     let expected = "PUT context, POST call, POST call, PUT context, POST call, DELETE context";
     assert_eq!(requests(&keeper).join(", "), expected);
     // Nothing begins afterwards, and there is nothing more to end.
-    assert_eq!(dialog.work("four").result, "error: stopped");
+    assert_eq!(dialog.work("four").result, "error: the user stopped this");
     dialog.end();
     assert!(requests(&keeper).is_empty());
 }

@@ -156,8 +156,12 @@ fn what_is_not_clear_is_not_offered() {
             "yoke does not understand its \"sends_to\"",
         ),
         (
-            uses(json!({ "returns": "public", "runs": true })),
-            "yoke cannot ask about running programs yet",
+            uses(json!({ "returns": "public", "runs": "yes" })),
+            "yoke does not understand its \"runs\"",
+        ),
+        (
+            uses(json!({ "returns": "public", "runs": true, "sends_to": "x" })),
+            "it runs programs and sends to others, which are two questions",
         ),
         (
             uses(json!({ "returns": "public", "sends_to": "x", "files": ["text"] })),
@@ -749,4 +753,63 @@ fn a_question_for_another_model_goes_there_as_it_is_shown() {
     let outcome = answer.recv_timeout(WAIT).unwrap();
     assert_eq!(outcome.why.as_deref(), Some("status 307"));
     assert!(other.accept().is_err());
+}
+
+#[test]
+fn programs_run_only_where_the_user_has_agreed() {
+    use yoke_test::servers::{Keeper, lab};
+    let mut place = Place::new();
+    let keeper = Keeper::new(place.servers.folder.as_ref().unwrap(), lab());
+    let allowed = place.open(&["bench"]);
+    assert_eq!(allowed.served.that_run(), BTreeSet::from(["lab".into()]));
+    // It is kept in the file of a dialog.
+    let kept = Served::from_json(&allowed.served.to_json()).unwrap();
+    assert_eq!(kept, allowed.served);
+    let text = json!({ "text": "one" });
+    let here = place.servers.places(&allowed.served.that_run());
+    assert_eq!(shown_places(&here), "with lab");
+
+    // Nothing is agreed to unless somebody says so.
+    let refused = place.run(&allowed, "run", &text);
+    assert_eq!(refused.result, "error: the user refused");
+    assert_eq!(place.run(&allowed, "work", &text).result, "done 1");
+
+    let agreed = Agreed::default();
+    place.servers.programs = agreed.programs(May::Only(here));
+    assert_eq!(place.run(&allowed, "run", &text).result, "done 2");
+    // Another machine is another question, and the other way round.
+    keeper.on("sandbox-host");
+    let there = place.servers.places(&allowed.served.that_run());
+    assert_eq!(shown_places(&there), "on sandbox-host");
+    let moved = place.run(&allowed, "run", &text);
+    assert_eq!(moved.result, format!("error: {NOT_ASKED}"));
+    place.servers.programs = agreed.programs(May::Only(there));
+    assert_eq!(place.run(&allowed, "run", &text).result, "done 3");
+    keeper.set(|bench| bench.machine = None);
+    keeper.back();
+    let moved = place.run(&allowed, "run", &text);
+    assert_eq!(moved.result, format!("error: {NOT_ASKED}"));
+    place.servers.programs = Programs::anywhere();
+    assert_eq!(place.run(&allowed, "run", &text).result, "done 4");
+
+    // A name that cannot be read is no name.
+    for name in ["", " ", "a\nb", "a\u{202e}b", &"x".repeat(101)] {
+        keeper.on(name);
+        let none = place.servers.places(&allowed.served.that_run());
+        assert!(none.is_empty(), "{name:?}");
+    }
+    assert_eq!(keeper.now().done.len(), 4);
+}
+
+#[test]
+fn a_box_that_a_step_opens_counts_for_what_it_runs() {
+    use yoke_test::servers::{Keeper, lab};
+    let place = Place::new();
+    let _keeper = Keeper::new(place.servers.folder.as_ref().unwrap(), lab());
+    let mut allowed = place.open(&["bench"]);
+    allowed.boxes.set_named("bench", State::Offer);
+    let run = call("run", &json!({ "text": "one" }));
+    let open = call("open_toolbox", &json!({ "name": "bench" }));
+    assert!(allowed.that_run(&[run.clone(), open.clone()]).is_empty());
+    assert_eq!(allowed.that_run(&[open, run]).len(), 1);
 }
