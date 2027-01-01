@@ -206,6 +206,24 @@ fn no_longer_there(path: &Path) -> String {
     format!("{} is no longer there", shown(path))
 }
 
+/// What a question says after the name of a folder with a Git repository
+/// directly in it.
+fn repository(path: &Path) -> &'static str {
+    // Moving or deleting a link leaves the folder that it leads to.
+    if path.symlink_metadata().is_ok_and(|item| !item.is_dir()) {
+        return "";
+    }
+    match path.join(".git").symlink_metadata() {
+        Ok(git) if git.is_dir() => ", with its Git repository and history,",
+        // The history of a submodule or worktree is elsewhere.
+        Ok(_) => ", a checkout of a Git repository,",
+        Err(error) => match error.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => "",
+            _ => ", which cannot be checked for a Git repository,",
+        },
+    }
+}
+
 impl App {
     pub(super) fn open_folder(&mut self, root: PathBuf) {
         // At the start, it could hide that there is unsaved text to recover.
@@ -620,11 +638,7 @@ impl App {
             };
             return;
         };
-        let from = tree.relative(&drag.from);
-        self.prompt = Some(Prompt::Choice {
-            question: format!("Move {from} to {}?", self.place(&folder)),
-            options: vec![('m', "Move", Action::Move(drag.from, folder))],
-        });
+        self.ask_to_move(drag.from, folder);
     }
 
     // ---- moving ----
@@ -665,15 +679,29 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn move_into(&mut self, from: &Path, folder: &Path) {
-        // Things may have changed since the question was asked.
+    /// The new path of something that moves to a folder. If it cannot move,
+    /// says why.
+    fn may_move(&mut self, from: &Path, folder: &Path) -> Option<PathBuf> {
         if let Err(why) = self.check_move(from, folder) {
             self.notice = why;
-        } else if let Some(name) = from.file_name() {
-            let to = folder.join(name);
-            if self.is_taken(&to) {
-                return;
-            }
+            return None;
+        }
+        let to = folder.join(from.file_name()?);
+        (!self.is_taken(&to)).then_some(to)
+    }
+
+    fn ask_to_move(&mut self, from: PathBuf, folder: PathBuf) {
+        let Some(tree) = &self.tree else { return };
+        let what = tree.relative(&from) + repository(&from);
+        self.prompt = Some(Prompt::Choice {
+            question: format!("Move {what} to {}?", self.place(&folder)),
+            options: vec![('m', "Move", Action::Move(from, folder))],
+        });
+    }
+
+    pub(super) fn move_into(&mut self, from: &Path, folder: &Path) {
+        // Things may have changed since the question was asked.
+        if let Some(to) = self.may_move(from, folder) {
             self.send(Job::Tree(TreeJob::Rename(from.to_owned(), to)));
         }
     }
@@ -719,7 +747,11 @@ impl App {
         } else {
             real
         };
-        self.move_into(from, &folder);
+        if repository(from).is_empty() {
+            self.move_into(from, &folder);
+        } else if self.may_move(from, &folder).is_some() {
+            self.ask_to_move(from.to_owned(), folder);
+        }
     }
 
     // ---- changing ----
@@ -831,7 +863,11 @@ impl App {
             ""
         };
         self.prompt = Some(Prompt::Choice {
-            question: format!("Move {what}{} to the trash?", shown(&path)),
+            question: format!(
+                "Move {what}{}{} to the trash?",
+                shown(&path),
+                repository(&path)
+            ),
             options: vec![('m', "Move to trash", Action::Trash(path))],
         });
     }
@@ -846,8 +882,9 @@ impl App {
             if let TreeJob::Trash(path) = job {
                 self.ask(
                     format!(
-                        "The trash cannot be used: {error}. Delete {} forever?",
-                        shown(&path)
+                        "The trash cannot be used: {error}. Delete {}{} forever?",
+                        shown(&path),
+                        repository(&path)
                     ),
                     vec![('f', "Delete forever", Action::DeleteForever(path))],
                 );
