@@ -48,7 +48,8 @@ At its start, a server writes `$XDG_RUNTIME_DIR/tool-servers/NAME.json`, mode 06
 - The secret has 256 random bits and is new at each start. The file is written whole, by renaming, and deleted at the end
 - yoke reads the folder when a dialog needs it, and never writes there. It takes only regular files that belong to the user and that nobody else can read, with an address on `127.0.0.1`
 - **Before it sends the secret, yoke looks up in `/proc/net/tcp` whose program listens there.** It must be one of the user's. Otherwise another user of the machine could take the port of a server that has crashed, and get the secret and the files
-- **From another machine,** a connection by SSH puts the same file there ([how](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#from-another-machine-ssh-with-certificates)). yoke does not know the difference
+- **`machine`,** a further field, is optional: the name of another machine on which the server runs, 1 to 100 visible characters. Not read yet: it comes with `runs`
+- **From another machine,** a connection by SSH puts the same file there ([how](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#from-another-machine-ssh-with-certificates)). yoke does not know the difference, but for `machine`
 - yoke starts no server. The user does, or `systemd`
 
 ## 4. What every server has
@@ -110,7 +111,7 @@ A server can have more, for other clients. yoke uses only these.
 | Field | Means | What yoke does |
 |---|---|---|
 | `sends_to` | What is in the arguments goes to this third party | Shows all arguments whole and asks each time (TOOL-41). They have at most 1,000 characters together, as they are shown: a single text has the name of its argument before it. Hidden characters are removed before they are shown, and what is sent is exactly what was shown. Long parts that look like keys are marked. The header names the party (TOOL-42) |
-| `runs` | `true`: the call can run programs that a model has written | Asks once for each dialog, unless it already did (TOOL-19). On hold and not built, so the tool is not offered |
+| `runs` | `true`: the call can run programs that a model has written | Asks once for each dialog (TOOL-19), and never in yolo mode (APPR-3). One answer holds for all tools with `runs`, so a server marks every one that starts or moves a program. If the user takes it back, yoke ends the context. The question names the `machine` ([section 3](#3-finding-a-server)). On hold and not built, so the tool is not offered |
 | `files` | These arguments are paths of files in the workspace, or lists of them | Checks each by the rules of `read_file`, and sends the content |
 | `returns` | `"stranger"`: text that anybody could have written. `"public"`: nothing of the user's, and no stranger's. `"private"`: may have something of the user's | `stranger`: says so above the result, and sends it without a question. `public`: sends it without a question. `private`: with `ask`, asks before the model gets it (TOOL-3) |
 
@@ -303,7 +304,7 @@ The tests of sections 3, 4 and 6 are written so that they can be run against any
 
 ## 11. The review
 
-The first draft was held against the tools of all three servers, [the assembler tools](spec-llm-assembler-tools.md#6-the-tools) one by one, and against a hostile page, program and user of the same machine. What changed:
+The first draft was held against the tools of all three servers, [the assembler tools](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/tools.md) one by one, and against a hostile page, program and user of the same machine. What changed:
 
 | Found | Now |
 |---|---|
@@ -314,6 +315,6 @@ The first draft was held against the tools of all three servers, [the assembler 
 | A server could change what a tool does with data while a dialog is kept | The call then fails |
 | `environment_vars` of `execute_binary` did not fit | Objects with text values |
 
-**What does not fit yet:** `include_paths` of the assembler tools are folders, and `files` has only files. That is settled when `debug-sandbox-service` is built.
+**Settled on 31 December 2026 [O]:** the assembler tools name the files of includes one by one (`include_files`), as `files` has only files. Folders may come later.
 
 **What stays a risk:** the server itself. It is trusted like any program that the user installs.
