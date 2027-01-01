@@ -1399,6 +1399,7 @@ impl App {
                     self.settings_in_file = settings;
                 });
                 self.settings_seen = Ok(Some(text));
+                self.tree_follows_settings();
                 if result.is_ok() && !self.use_theme(settings::Why::Saved) {
                     // The message comes when the theme does.
                     return;
@@ -2025,6 +2026,14 @@ impl App {
             Command::WidenTree => self.move_tree_edge(Some(true)),
             Command::UsualTree => self.move_tree_edge(None),
             Command::ToggleTree => self.toggle_tree(),
+            Command::ToggleGit => {
+                let show = !self.settings.show_git;
+                self.settings.show_git = show;
+                self.tree_follows_settings();
+                let now = if show { "shown" } else { "hidden" };
+                let notice = format!(".git is now {now} in the workspace tree");
+                self.change_setting("show-git", show.to_string(), notice);
+            }
             Command::RefreshTree => self.refresh_tree(),
             Command::TreeNewFile | Command::TreeNewFolder | Command::TreeRename => {
                 self.ask_tree_name(command, self.tree_choice());

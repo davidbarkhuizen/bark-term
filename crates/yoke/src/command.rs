@@ -119,6 +119,7 @@ pub enum Command {
     WidenTree,
     UsualTree,
     ToggleTree,
+    ToggleGit,
     RefreshTree,
     TreeNewFile,
     TreeNewFolder,
@@ -427,6 +428,12 @@ pub const COMMANDS: &[Entry] = &[
         "toggle-tree",
         "Show or Hide Workspace Tree",
         &["f6"],
+    ),
+    entry(
+        C::ToggleGit,
+        "toggle-git",
+        "Workspace Tree: Show or Hide .git",
+        &[],
     ),
     entry(
         C::RefreshTree,
