@@ -35,5 +35,6 @@ Specifications, results and plans of finished work. They say why something was b
 | [spec-launcher.md](spec-launcher.md) | An icon and a launcher for the desktop | DESK-1 to DESK-4 | 31 December 2026 |
 | [spec-last-location.md](spec-last-location.md) | Opening the last workspace or file again | LAST-1 to LAST-6 | 31 December 2026 |
 | [spec-llm-mark-only-in-box.md](spec-llm-mark-only-in-box.md) | The mark before the user's text only in the message box | LLM-35 | 31 December 2026 |
+| [spec-hide-git.md](spec-hide-git.md) | Hiding `.git` in the tree, and a warning for repositories | TREE-12, TREE-13, CONF-10 | 1 January 2027 |
 
 When a feature is built, its requirements go into the specification, and its own document comes here.

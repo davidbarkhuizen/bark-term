@@ -170,13 +170,14 @@ The tree shows it in a side panel.
 | TREE-9 | Move the chosen file or folder from the keyboard, with a **Workspace Tree: Move** command |
 | TREE-10 | Copy the path of a file or folder, in full or relative to the workspace folder, from the menu or the palette |
 | TREE-11 | Drag the right edge of the workspace pane, or move it with the palette. No keys by default. The pane keeps at least 10 columns, and what is beside it at least 20. The width is the same for all tabs and workspaces, and is the usual one again at the next start ([its specification](archive/spec-project-pane-edge.md)) |
+| TREE-12 | The tree leaves out every file and folder called `.git`. **Workspace Tree: Show or Hide .git** changes that. No key by default ([its specification](archive/spec-hide-git.md)) |
 | TREE-13 | The questions before deleting and moving say when the folder has a `.git` directly in it, or when yoke cannot tell. The Move command asks too in these cases |
 
 [The workspace pane specification](archive/spec-project-pane.md) describes the menu and moving in detail.
 
 Creating, renaming and moving use an operation that fails if the target exists, rather than checking first. If the filesystem cannot do this for a rename or a move, it is refused with a message.
 
-If the trash is unavailable, permanent deletion needs a separate confirmation. The tree shows all files, including hidden and ignored ones. It must not loop on symbolic links that point back to a parent folder. There is one workspace folder per window.
+If the trash is unavailable, permanent deletion needs a separate confirmation. The tree shows all files, including hidden and ignored ones, but `.git` only if the user wants it (TREE-12). It must not loop on symbolic links that point back to a parent folder. There is one workspace folder per window.
 
 ## The last location
 
@@ -245,6 +246,7 @@ Other tabs, cursors and open folders do not come back. [Its specification](archi
 | CONF-7 | A command chooses the theme |
 | CONF-8 | Soft wrap is on by default |
 | CONF-9 | When the settings file changes on disk, every running editor applies it at once |
+| CONF-10 | The setting `show-git` says whether the tree shows `.git`. It is `false` by default |
 
 [The settings specification](archive/spec-settings.md) has the details.
 

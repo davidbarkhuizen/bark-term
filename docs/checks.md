@@ -59,7 +59,8 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | TREE-9 | `the_move_command_asks_for_a_folder`, `moving_works_through_links` | |
 | TREE-10 | `paths_are_copied_from_the_tree`, `commands_in_the_tree_say_what_is_missing` | |
 | TREE-11 | `the_usual_width_of_the_tree_is_as_before`, `the_edge_of_the_tree_can_be_dragged`, `the_tree_keeps_its_width`, `dragging_the_edge_of_the_tree_ends_without_a_release_too`, `the_edge_of_the_tree_leaves_its_neighbours_alone`, `the_mouse_holds_one_edge`, `a_wider_tree_can_hide_the_preview_and_bring_it_back`, `search_results_and_dialogs_fit_beside_a_wide_tree`, `commands_move_the_edge_of_the_tree` | 20 |
-| TREE-13 | `deleting_says_that_a_folder_is_a_repository`, `deleting_forever_says_it_too`, `a_folder_that_may_not_be_entered_says_so`, `dragging_a_repository_says_so`, `the_move_command_asks_about_a_repository` | |
+| TREE-12 | `the_tree_leaves_out_git`, `git_as_the_workspace_shows_its_contents`, `a_workspace_with_only_git_looks_empty`, `hiding_git_closes_it_and_moves_the_cursor`, `a_new_git_that_gets_hidden_does_not_move_the_cursor_later`, `a_long_git_that_is_hidden_leaves_the_rows_in_sight`, `a_tab_of_a_file_in_git_stays`, `a_drag_follows_when_git_is_hidden`, `git_can_be_made_while_it_is_hidden`, `moving_into_a_hidden_git_chooses_what_holds_it`, `a_menu_for_git_says_that_it_is_hidden`, `search_leaves_out_git_even_if_it_is_shown` | 22 |
+| TREE-13 | `deleting_says_that_a_folder_is_a_repository`, `deleting_forever_says_it_too`, `a_folder_that_may_not_be_entered_says_so`, `dragging_a_repository_says_so`, `the_move_command_asks_about_a_repository` | 22 |
 | MD-1, MD-3 | `a_preview_beside_the_source_follows_edits`, `a_preview_in_a_narrow_window_replaces_the_source`, `a_preview_scrolls_with_the_source_and_by_itself`, `a_preview_follows_what_is_typed_at_the_end`, `a_preview_follows_again_after_its_page_was_shorter`, `a_narrow_preview_opens_at_the_place_of_the_text`, `nothing_of_the_text_shows_through_a_preview_in_its_place` | |
 | MD-6 | `the_edge_of_a_preview_can_be_dragged`, `dragging_the_edge_ends_without_a_release_too`, `the_edge_leaves_its_neighbours_alone`, `commands_move_the_edge_of_a_preview`, `a_preview_in_use_keeps_its_place_when_it_gets_wider` | 18 |
 | MD-7 | `a_handle_reaches_both_ends_and_stays_where_it_is_put`, `a_preview_has_a_scroll_bar`, `the_scroll_bar_of_a_preview_can_be_dragged`, `dragging_the_bar_of_a_preview_ends_without_a_release_too`, `the_bars_the_edge_and_a_selection_stay_apart`, `a_new_layout_does_not_let_go_of_the_bar`, `a_prompt_that_opens_by_itself_ends_what_the_mouse_holds`, `a_held_bar_belongs_to_one_document`, `a_handle_that_got_smaller_stays_under_the_mouse`, `taking_the_edge_ends_the_other_holds`, `the_handle_of_a_preview_has_the_colour_of_bars` | 19 |
@@ -74,6 +75,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | CONF-7 | `change_theme_applies_and_keeps_a_valid_theme` | |
 | CONF-8 | `lines_wrap_unless_the_settings_say_otherwise` | |
 | CONF-9 | `a_changed_settings_file_reaches_every_editor`, `a_read_from_before_a_change_does_not_undo_it` | |
+| CONF-10 | `templates_give_the_defaults`, `mistakes_are_explained`, `showing_git_is_kept_in_the_settings`, `the_tree_follows_the_settings_file` | 22 |
 | DESK-1, DESK-2 | `the_launcher_is_two_files_that_can_be_taken_away`, `the_icon_is_small_and_has_nothing_from_elsewhere` | 21 |
 | DESK-3 | `the_launcher_is_two_files_that_can_be_taken_away` | 21 |
 | DESK-4 | `any_path_is_written_so_that_it_can_be_started`, `the_launcher_is_two_files_that_can_be_taken_away` | 21 |
@@ -284,6 +286,7 @@ Do these in Ptyxis, and again in tmux.
 19. Show the preview of a long Markdown file, and drag the handle on its right to both ends, with each theme. The text stays. Scroll the text: the preview follows again. In tmux, release over another pane and move back: the page stays.
 20. Open a workspace, and drag the line on the right of its pane. It gets thicker, and long names appear. Show a preview, and make the pane wide until the preview goes, and narrow until it is back. In tmux, release over another pane and move back: the line stays.
 21. Run `yoke --install-desktop`. yoke is among the apps with its icon, and starts. With Ptyxis, the dock shows its icon, and two windows are one entry. In Files, open a text file, two files, a folder and a file with a space in its name with yoke. Double-click a `.txt`, a `.md` and a `.toml` file: they open where they did before. After `yoke --remove-desktop`, the icon is gone.
+22. Open a repository that has another one in a folder. No `.git` is in the tree. Press `Delete` on that folder: the question names its repository. Press `Esc`. Move it with **Workspace Tree: Move**: yoke asks. Show `.git` from the palette: it appears, also in a second yoke. Quit and start again: it is still there.
 
 ### Results on 29 December 2026
 
