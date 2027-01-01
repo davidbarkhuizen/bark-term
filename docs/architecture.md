@@ -95,6 +95,7 @@ The versions are in `Cargo.toml` and `Cargo.lock`. The minimum Rust version is 1
 - **Terminal:** snapshots of the screen, and runs in a pseudo-terminal for start-up, resizing, crashes, lost connections, and shortcuts whose bytes arrive 50 ms apart.
 - **Dialogs:** a server inside the test. No test uses a key or the network.
 - **Servers on another machine:** `tools/test_tool_servers_from.py`, with a stand-in for `ssh`. CI runs it.
+- **Links in the documents:** `tools/check_links.py`, also in CI. It looks at files and headings of this repository, and not at the web.
 - **Speed and memory:** `tools/measure.py`, against [the targets](spec.md#speed-and-size).
 
 CI runs formatting, `clippy`, the tests, a build with the oldest supported Rust, and a check of the licences and vulnerabilities of dependencies on every pull request.

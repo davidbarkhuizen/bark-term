@@ -1,5 +1,5 @@
 # For the user's own systemd. What is behind @ is the other machine, such as
-# tool-servers-from@me@server.local. See "Tool servers on another machine" in the README.
+# tool-servers-from@me@server.local. See docs/install/tool-servers-on-another-machine.md.
 [Unit]
 Description=Tool servers of %i, by SSH
 
