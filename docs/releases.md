@@ -4,7 +4,8 @@ Every feature in the [specification](spec.md) works. [The checks](checks.md) say
 
 | Version | Day | |
 |---|---|---|
-| 0.8.0 | 1 January 2027 | Asks once in each dialog before a [tool server](models/tool-servers.md) runs programs that the model has written |
+| 0.9.0 | 1 January 2027 | Hides `.git` in the workspace tree, and says when a folder that you delete or move holds a Git repository. Can use [tool servers of another machine](install/tool-servers-on-another-machine.md) by SSH. Restart every running yoke: older ones refuse the new setting |
+| 0.8.0 | | Asks once in each dialog before a [tool server](models/tool-servers.md) runs programs that the model has written |
 | 0.7.0 | 31 December 2026 | Asks another model through a tool server like any other. Can use servers that keep a state for a dialog |
 | 0.6.0 | | `Alt+Y` opens a new dialog, instead of `F4` |
 | 0.5.0 | | Opens the last workspace or file again if you start it without one |
