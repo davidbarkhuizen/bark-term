@@ -1,0 +1,31 @@
+# What is new
+
+Every feature in the [specification](spec.md) works. [The checks](checks.md) say what was tested, and how. The programs are [on GitHub](https://github.com/davidbarkhuizen/yoke/releases).
+
+| Version | Day | |
+|---|---|---|
+| 0.8.0 | 1 January 2027 | Asks once in each dialog before a [tool server](models/tool-servers.md) runs programs that the model has written |
+| 0.7.0 | 31 December 2026 | Asks another model through a tool server like any other. Can use servers that keep a state for a dialog |
+| 0.6.0 | | `Alt+Y` opens a new dialog, instead of `F4` |
+| 0.5.0 | | Opens the last workspace or file again if you start it without one |
+| 0.4.2 | | Tells a model when a search shows only a part of a long line, and which arguments a tool has |
+| 0.4.1 | | Marks what you write only in the box at the bottom, no longer in the messages |
+| 0.4.0 | | [An icon for your apps](install/desktop-icon.md) |
+| 0.3.0 | | A model can move, delete and merge files |
+| 0.2.6 | | Shows in per cent how much of the context a dialog fills, and marks what you wrote |
+| 0.2.5 | | Keeps the work of a model when it is interrupted, waits for a server that is away, and lets you set how many steps a question may have |
+| 0.2.4 | | A model can search the web and read pages and PDF files, by [tool servers](models/tool-servers.md) |
+| 0.2.3 | | [Exports dialogs](models/exporting.md) as Markdown and HTML |
+| 0.2.2 | | A place for [a classifier](models/approval.md#a-classifier-in-place-of-you) that approves in place of you, with a stand-in until there is a real one |
+| 0.2.1 | | A model can create and replace files, and what you agree to is saved |
+| 0.2.0 | 31 December 2026 | [Yolo mode](models/approval.md#yolo-mode), and workspaces in place of projects: see [what to change](models/from-0.1-to-0.2.md) |
+| 0.1.9 | 30 December 2026 | Tells a model its name |
+| 0.1.8 | | Shows its version in the top left |
+| 0.1.7 | | Models can query another model |
+| 0.1.6 | | Toolboxes for language models |
+| 0.1.5 | | Can copy to browsers on GNOME |
+| 0.1.4 | | Without the keys that moved the edges |
+| 0.1.3 | | A movable edge for the workspace tree |
+| 0.1.2 | | Scroll bars, and a movable edge for the preview |
+| 0.1.1 | | Small fixes |
+| 0.1 | 30 December 2026 | The first one |

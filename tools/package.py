@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds a release archive in target/package.
 
-It holds the program, the README, our licence and those of every library in the program.
+It holds the program, the README and the documents, our licence and those of every library in the program.
 """
 
 import json
@@ -71,7 +71,8 @@ def main():
     name = f"yoke-{version}-{TARGET.split('-')[0]}-linux"
     archive = os.path.join(folder, name + ".tar.gz")
     with tarfile.open(archive, "w:gz") as tar:
-        for path in ["target/release/yoke", "README.md", "LICENSE", third]:
+        # The README leads to the documents.
+        for path in ["target/release/yoke", "README.md", "docs", "LICENSE", third]:
             tar.add(os.path.join(ROOT, path), f"{name}/{os.path.basename(path)}", filter=owned_by_root)
     print(f"{archive}: {os.path.getsize(archive) / 1e6:.1f} MB")
     for title in missing:

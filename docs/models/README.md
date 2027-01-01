@@ -1,0 +1,33 @@
+# Dialogs with a language model
+
+| | |
+|---|---|
+| [Connecting a model](../install/language-models.md) | Ollama or DeepSeek, from the beginning |
+| [Tools](tools.md) | What a model may read and change in your workspace |
+| [Approval](approval.md) | Yolo mode, and a classifier in place of you |
+| [Toolboxes](toolboxes.md) | Which tools a model has |
+| [Tool servers](tool-servers.md) | The web, PDF files, and other programs |
+| [Copying and exporting](exporting.md) | Also opening dialogs from before |
+| [Settings](settings.md) | `llm.toml`, the key, and what the model is told |
+| [Without the interface](asking-from-the-shell.md) | `yoke --ask` |
+| [From 0.1 to 0.2](from-0.1-to-0.2.md) | What to change in old settings |
+
+## Writing and waiting
+
+`Alt+Y` opens a tab for a dialog with a model on DeepSeek or on your own [Ollama](https://ollama.com) server. Write in the box at the bottom. `Enter` sends, `Alt+Enter` adds a line, and `Esc` stops a reply. A question that was stopped or failed comes back to the box, and is not part of what is sent next.
+
+**If the model had used tools for it, that work is kept.** Press `Enter` in the empty box, and the model goes on where it was. Or write something else: the finished steps go with your message, and a note from yoke says that they are the model's own. The note is a row under *You*. This holds after `Esc`, after an error, and when you open the dialog again later. To be rid of the steps, begin a new dialog.
+
+**If the server cannot be reached, is busy, or breaks off a reply, yoke waits and asks again by itself,** after 2 seconds at first and then up to once a minute, for as long as it takes. The dialog says why, and when it tries next. `Enter` in the empty box tries at once, and `Esc` stops. No tool runs twice for this. After 5 replies in a row that broke off halfway, yoke stops, as DeepSeek may charge for each. A wrong key, missing credit or an unknown model end the question at once.
+
+The row at the top names the server and the model. It says `remote` if messages leave your network, and `remote?` if that is not known. Only what you write or attach in dialogs is sent, unless you turn on tools.
+
+**Attach Selection or File to LLM Dialog**, in the palette, takes what is selected in a file, or all of it, as it is in the tab. Use it in the file, or in the dialog for the file that you were in last. What is attached is listed above the box and goes with the next message; `Backspace` at the start of the box removes the last one.
+
+What the model thought before a reply is folded into one row, such as `▸ thinking: 1204 characters`. Click on it to show or hide it, or press `F9`, choose it with `Tab` and press `Enter`.
+
+Drag the bar on the right of the messages to scroll them. At the end, they follow a reply as it arrives.
+
+## The context, and changing the model
+
+The top row also shows how much of the model's context the dialog fills: in per cent after the server, then in tokens. It says when the context is nearly full. There is no percentage before the first reply, or if the server does not say how large the context is. Ollama says so once the model is loaded, and `num-ctx` in the settings sets it. **Change LLM Server**, **Change LLM Model** and **Change LLM Thinking** in the palette are for the dialog in front. The new server gets the whole dialog with the next message.

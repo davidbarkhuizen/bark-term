@@ -278,7 +278,7 @@ Do these in Ptyxis, and again in tmux.
 14. Run **Copy LLM Dialog**, quit yoke, and paste. The whole dialog is there.
 15. Copy text with Windows line ends in another program. Paste it into yoke with `Ctrl+V`, with the terminal's own paste command, and with tmux's. There are no extra empty lines.
 16. Choose Windows line ends, copy, and run `wl-paste | od -c`. Each line ends with `\r\n`. Change back, and copy again. Each line ends with `\n`.
-17. Over SSH, copy from a dialog in a terminal that accepts OSC 52. The text arrives. In Ptyxis nothing is copied, as the README says.
+17. Over SSH, copy from a dialog in a terminal that accepts OSC 52. The text arrives. In Ptyxis nothing is copied, as [the guide](guide/copying-over-ssh.md) says.
 18. Show the preview of a Markdown file, and drag its left edge. The line gets thicker, and both sides follow. In tmux, release over another pane and move back: the edge stays.
 19. Show the preview of a long Markdown file, and drag the handle on its right to both ends, with each theme. The text stays. Scroll the text: the preview follows again. In tmux, release over another pane and move back: the page stays.
 20. Open a workspace, and drag the line on the right of its pane. It gets thicker, and long names appear. Show a preview, and make the pane wide until the preview goes, and narrow until it is back. In tmux, release over another pane and move back: the line stays.
