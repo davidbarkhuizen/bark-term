@@ -190,7 +190,7 @@ Tools come in toolboxes. If tools are on or set to `ask`, each box is `off`, on 
 
 **`external-llm` sends something to a third party.** So yoke shows you each question whole and asks, also with tools `on`, unless yolo mode is on: `w` sends it, `r` refuses, `Esc` lets you look first. Read it before you agree, as a file that the model has read can mislead it into putting something private there. yoke marks long strings without a space, which can be keys. The box is best left off in workspaces with secrets. While it is open, the top row says `external-llm: brave.ai`, from your first question on. What was sent is kept in the dialog, and the answer goes to the model without another question.
 
-It belongs to [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy), a [tool server](#tool-servers) that you start yourself, on the same machine:
+It belongs to [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy), a [tool server](#tool-servers) that you start yourself:
 
 ```toml
 [toolboxes]
@@ -201,7 +201,7 @@ yoke finds it while it runs, and needs no address. **If you used it with yoke 0.
 
 ### Tool servers
 
-Tool servers have toolboxes too. They are programs of their own, which you install and start, on the machine where yoke runs. yoke-query-proxy, for `external-llm`, is one. [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service) has two boxes, and [its README](https://github.com/davidbarkhuizen/web-tool-service#install) says how to install, start and update it:
+Tool servers have toolboxes too. They are programs of their own, which you install and start, on the machine where yoke runs or [on another one](#tool-servers-on-another-machine). yoke-query-proxy, for `external-llm`, is one. [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service) has two boxes, and [its README](https://github.com/davidbarkhuizen/web-tool-service#install) says how to install, start and update it:
 
 | | |
 |---|---|
@@ -218,7 +218,7 @@ They are `off` until you write that in `llm.toml`, also in yolo mode. It counts 
 
 - **Each search and each address is shown whole, and sent only if you agree,** as for `external-llm`. In yolo mode nobody asks. What a model puts there can have something private in it, and so can the address of a page that seems harmless. Leave `web` off in workspaces with secrets
 - **What a page says is by a stranger.** It can be wrong, or mislead the model
-- **A PDF goes to the server on your own machine** without a question. Its text goes to the model by the same rules as other files
+- **A PDF goes to the server** without a question: on your own machine, or on [the one that you have connected](#tool-servers-on-another-machine). Its text goes to the model by the same rules as other files
 - **Search engines and sites see your network address**
 - **Some servers can run programs that the model has written.** yoke asks before the first one in each dialog, and says on which machine, if it is another one: `x` allows it until the tab closes, and `r` refuses. **Allow or Stop LLM Programs** in the palette takes that back and stops what runs, or agrees in advance. In yolo mode nobody asks. The sandbox of the server is what protects you, not yoke. No such server is released yet
 
@@ -230,6 +230,46 @@ They are `off` until you write that in `llm.toml`, also in yolo mode. It counts 
 | The model says that it has no such tool | The box was off when the dialog began: begin a new one. On `offer`, the model opens the box itself, and only then is it in the top row. If it does not, tell it to, or set `open` |
 | The bottom row names a problem, such as a program that is not installed | It comes from the server, whose README says what to do |
 | `no search engine answered` | See [the README of web-tool-service](https://github.com/davidbarkhuizen/web-tool-service#if-something-goes-wrong) |
+
+### Tool servers on another machine
+
+If you have another computer with Linux that is on most of the time, the tool servers can run there, and need no memory here. `tool-servers-from` makes them appear on this one, by SSH. yoke uses them as if they ran here, and the servers stay closed to the rest of the network.
+
+**On the other machine,** install and start the servers as their READMEs say. So that they also run while nobody is logged in there:
+
+```
+sudo loginctl enable-linger $USER
+```
+
+**Here:**
+
+1. SSH has to work by a key and without a question: `ssh -o BatchMode=yes me@server.local true` says nothing. The machine has to be known already, so connect once by hand before. A key with a passphrase works only if `ssh-agent` is there for programs of `systemd`
+2. Install the program, which needs Python and `ssh`, and start it now and with each login. Put your own name and machine in place of `me@server.local`:
+
+```
+mkdir -p ~/.local/bin ~/.config/systemd/user
+curl -fLo ~/.local/bin/tool-servers-from https://raw.githubusercontent.com/davidbarkhuizen/yoke/main/tools/tool-servers-from
+chmod +x ~/.local/bin/tool-servers-from
+curl -fLo ~/.config/systemd/user/tool-servers-from@.service https://raw.githubusercontent.com/davidbarkhuizen/yoke/main/tools/tool-servers-from@.service
+systemctl --user daemon-reload
+systemctl --user enable --now tool-servers-from@me@server.local
+```
+
+3. Turn off the same servers here, as **one that runs here is always used first:** `systemctl --user disable --now searxng web-tool-service`
+
+The unit names web-tool-service and yoke-query-proxy. For others, add their names to its line `ExecStart`.
+
+| | |
+|---|---|
+| What is connected? | `journalctl --user -u 'tool-servers-from@*'` |
+| `a server with this name runs here` | Stop the one here, if you want that of the other machine |
+| `port … is not free here` | Each port is the same on both sides. Stop what has it here, often the same server |
+| `does not run on …` | Start the server there |
+| `no connection` | It tries again by itself, at least once a minute. Meanwhile yoke says `no server`, and the rest goes on |
+| Go back to servers here | `systemctl --user disable --now tool-servers-from@me@server.local`, and start those here again |
+
+- **PDF and HTML files that a model reads from your workspace go to that machine,** encrypted. yoke does not ask, as for a server here. So use only a machine that you control
+- Searches and pages are then fetched from there
 
 ### What the model is told
 

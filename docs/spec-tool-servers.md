@@ -45,11 +45,11 @@ At its start, a server writes `$XDG_RUNTIME_DIR/tool-servers/NAME.json`, mode 06
 ```
 
 - `NAME` is the name of the server: 1 to 40 lower-case letters, digits and `-`
-- The secret has 256 random bits and is new at each start. The file is written whole, by renaming, and deleted at the end
+- The secret has 256 random bits, written in letters and digits only, and is new at each start. The file is written whole, by renaming, and deleted at the end
 - yoke reads the folder when a dialog needs it, and never writes there. It takes only regular files that belong to the user and that nobody else can read, with an address on `127.0.0.1`
 - **Before it sends the secret, yoke looks up in `/proc/net/tcp` whose program listens there.** It must be one of the user's. Otherwise another user of the machine could take the port of a server that has crashed, and get the secret and the files
 - **`machine`,** a further field, is optional: the name of another machine on which the server runs, 1 to 100 visible characters. The question about programs shows it. If it is there and not clear, yoke does not use the server
-- **From another machine,** a connection by SSH puts the same file there ([how](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#from-another-machine-ssh-with-certificates)). yoke does not know the difference, but for `machine`
+- **From another machine,** a connection by SSH puts the same file there. [`tools/tool-servers-from`](../tools/tool-servers-from) does that for any server that runs as the user ([how to use it](../README.md#tool-servers-on-another-machine)). It passes on the same port, as `Host` has it, adds `machine`, and deletes the file if the connection is lost. A machine for programs that nobody has checked needs more ([how](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/spec.md#from-another-machine-ssh-with-certificates)). yoke does not know the difference, but for `machine`
 - yoke starts no server. The user does, or `systemd`
 
 ## 4. What every server has
