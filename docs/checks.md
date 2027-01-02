@@ -41,6 +41,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | EDIT-22 | `tmux_knows_what_it_has_pasted`, `the_newest_buffer_that_fits_is_taken`, `a_tmux_that_fails_or_hangs_is_given_up`, `tmux_is_asked_only_if_line_ends_may_be_doubled`, `a_paste_that_tmux_knows_better_waits_for_it`, `a_paste_in_tmux_gets_the_line_ends_that_were_copied` | 15 |
 | EDIT-23 | `other_programs_get_one_kind_of_line_end`, `copies_have_the_line_ends_of_the_setting`, `a_command_changes_the_line_ends_of_copies`, `mistakes_are_explained` | 16 |
 | EDIT-24 | `copying_nothing_keeps_the_clipboard` | |
+| EDIT-25 | `the_rest_of_a_broken_paste_is_dropped`, `the_rest_of_a_broken_paste_is_never_typed`, `a_paste_that_never_ends_keeps_its_text` | |
 | FIND-1, FIND-2, FIND-3 | `finds_while_typing_and_steps_through`, `a_search_does_not_move_the_cursor_of_another_tab`, `matches_do_not_span_lines`, `the_start_and_end_of_the_text_are_not_those_of_a_block`, `a_line_pasted_into_a_prompt_loses_its_ending` | |
 | FIND-4, FIND-5 | `replaces_one_or_all_with_groups`, `a_great_many_replacements_are_one_quick_step` | |
 | FIND-6 | `patterns_are_checked_and_shown` | |
@@ -145,7 +146,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-64 | `a_header_that_does_not_fit_says_so` | |
 | TOOL-1 | `files_are_listed_read_and_searched`, `a_model_can_read_a_workspace` | Tab 9 |
 | TOOL-2 | `tools_can_be_changed_for_a_dialog`, `another_server_has_a_setting_of_its_own`, `the_settings_for_models_are_read_and_mistakes_explained` | |
-| TOOL-3 | `nothing_that_a_tool_found_is_sent_before_the_user_agrees`, `the_user_can_refuse_or_always_agree`, `a_dialog_behind_another_tab_does_not_interrupt` | Tab 9, 10 |
+| TOOL-3 | `nothing_that_a_tool_found_is_sent_before_the_user_agrees`, `an_error_is_neither_counted_nor_refused`, `the_user_can_refuse_or_always_agree`, `a_dialog_behind_another_tab_does_not_interrupt` | Tab 9, 10 |
 | TOOL-4 | `nothing_private_is_reached` | |
 | TOOL-5 | `steps_are_shown_folded_and_sent_again`, `calls_have_short_labels` | Tab 9 |
 | TOOL-6 | `a_question_with_tools_can_be_stopped_anywhere` | |

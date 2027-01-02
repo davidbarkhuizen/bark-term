@@ -1035,10 +1035,10 @@ impl App {
             .flat_map(|step| &mut step.calls)
         {
             // About changes, and about questions for others, there is another
-            // question. What was answered already is not lost.
+            // question. What was answered already is not lost, and neither are
+            // errors that say nothing of a file.
             let own = outcome.change.is_some() || outcome.asks.is_some();
-            let harmless = outcome.harmless && outcome.asks.is_none();
-            if (all || !own) && !harmless {
+            if outcome.is_found() || (all && own) {
                 outcome.refuse(call, REFUSED);
             }
         }
@@ -1095,8 +1095,7 @@ impl App {
                 return;
             }
         }
-        let found = step.calls.iter();
-        let found = found.filter(|(_, o)| o.change.is_none() && o.asks.is_none() && !o.harmless);
+        let found = step.calls.iter().filter(|(_, o)| o.is_found());
         let found: Vec<_> = found.map(|(_, outcome)| outcome.result.len()).collect();
         let bytes: usize = found.iter().sum();
         let results = count(found.len(), "result", "results");

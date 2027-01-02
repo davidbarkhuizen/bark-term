@@ -101,6 +101,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 | EDIT-22 | A paste has as many line ends as the text that was copied, also with tmux's paste command where yoke can ask that tmux |
 | EDIT-23 | Text that is copied for other programs has Linux line ends (LF) or Windows line ends (CRLF), as the user chooses. Linux is the default. Pasting it in yoke gives the line ends of the file it goes to |
 | EDIT-24 | Copying or cutting when there is nothing to copy says so, and keeps the clipboard |
+| EDIT-25 | If a paste breaks off for 2 seconds, what has arrived is pasted, and yoke says so. The rest is dropped, and never read as keys. If its end never comes, keys work again after a pause |
 
 [The editor menu specification](archive/spec-editor-menu.md) and [that of line ends and copying](archive/spec-clipboard.md) have the details.
 

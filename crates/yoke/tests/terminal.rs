@@ -325,6 +325,18 @@ esac
 }
 
 #[test]
+fn the_rest_of_a_broken_paste_is_never_typed() {
+    let folder = folder(&[("a.txt", "")]);
+    let mut editor = Editor::start(folder.path(), &["a.txt"]);
+    editor.send(b"\x1b[200~one\rtwo");
+    editor.shows("the paste broke off");
+    editor.send(b" three\rfour\x1b[201~end\x13");
+    editor.shows("saved");
+    let text = fs::read_to_string(folder.path().join("a.txt")).unwrap();
+    assert_eq!(text, "one\ntwoend");
+}
+
+#[test]
 fn signals_restore_the_terminal_and_keep_the_text() {
     for signal in [Signal::HUP, Signal::TERM, Signal::INT] {
         let folder = folder(&[("a.txt", "one\n")]);

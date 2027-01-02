@@ -26,6 +26,8 @@ pub enum Event {
     Key(KeyEvent),
     Mouse(MouseEvent),
     Paste(String),
+    /// The paste before this had no end yet. What comes next is dropped.
+    PasteBroke,
 }
 
 #[derive(Default)]
@@ -33,6 +35,10 @@ pub struct Parser {
     pending: Vec<u8>,
     /// Pasted text so far, while a paste is arriving.
     paste: Option<Vec<u8>>,
+    /// A paste broke off. Its rest must not be read as keys, so all is dropped
+    /// until its end. `pending` has only what may be a part of that, and is
+    /// empty as long as nothing has come.
+    broken: bool,
 }
 
 enum Parsed {
@@ -63,15 +69,23 @@ impl Parser {
     /// Whether a reply or title has begun. They arrive in one go, so more bytes
     /// must not extend the wait: it may have been a key press after all.
     pub fn in_string(&self) -> bool {
-        self.paste.is_none() && matches!(self.pending[..], [0x1b, b']' | b'P' | b'_' | b'^', _, ..])
+        let typed = self.paste.is_none() && !self.broken;
+        typed && matches!(self.pending[..], [0x1b, b']' | b'P' | b'_' | b'^', _, ..])
     }
 
     /// Settles what is pending, because nothing more has arrived.
     pub fn expire(&mut self, events: &mut Vec<Event>) {
         if let Some(mut paste) = self.paste.take() {
-            // The end was lost. Keep the text rather than ignore the keyboard.
+            // The rest is late, or the end was lost.
             paste.append(&mut self.pending);
-            events.push(paste_event(&paste));
+            events.extend([paste_event(&paste), Event::PasteBroke]);
+            self.broken = true;
+            return;
+        }
+        if self.broken {
+            // The end was lost. Do not ignore the keyboard for ever.
+            self.broken = false;
+            self.pending.clear();
             return;
         }
         match self.pending[..] {
@@ -92,6 +106,16 @@ impl Parser {
 
     fn parse(&mut self, events: &mut Vec<Event>) {
         loop {
+            if self.broken {
+                let Some(end) = find(&self.pending, PASTE_END) else {
+                    let part = PASTE_END.len() - 1;
+                    self.pending
+                        .drain(..self.pending.len().saturating_sub(part));
+                    return;
+                };
+                self.pending.drain(..end + PASTE_END.len());
+                self.broken = false;
+            }
             if let Some(paste) = &mut self.paste {
                 // The end may have begun in the part already searched.
                 let from = paste.len().saturating_sub(PASTE_END.len());
@@ -501,8 +525,36 @@ mod tests {
         let (mut parser, mut events) = (Parser::default(), vec![]);
         parser.feed(b"\x1b[200~abc\x1b[20", &mut events);
         parser.expire(&mut events);
-        assert_eq!(events, [Event::Paste("abc\x1b[20".into())]);
+        let text = Event::Paste("abc\x1b[20".into());
+        assert_eq!(events, [text, Event::PasteBroke]);
+        // The keyboard works again after a pause.
+        events.clear();
+        parser.feed(b"x\r\x1b]", &mut events);
+        assert!(events.is_empty() && !parser.in_string());
+        assert_eq!(parser.wait(), Some(AFTER_PART));
+        parser.expire(&mut events);
+        assert!(events.is_empty());
+        assert_eq!(parser.wait(), None);
         parser.feed(b"x", &mut events);
-        assert_eq!(events.len(), 2);
+        assert_eq!(events, [key(KeyCode::Char('x'), NONE)]);
+    }
+
+    #[test]
+    fn the_rest_of_a_broken_paste_is_dropped() {
+        let rest = b"more\rand \x1b[A more\r\x1b[201~\r";
+        for size in [1, 2, 3, 5, 7, 1000] {
+            let (mut parser, mut events) = (Parser::default(), vec![]);
+            parser.feed(b"\x1b[200~abc", &mut events);
+            parser.expire(&mut events);
+            events.clear();
+            // However long it takes until something comes.
+            assert_eq!(parser.wait(), None);
+            for part in rest.chunks(size) {
+                parser.feed(part, &mut events);
+            }
+            let enter = key(KeyCode::Enter, NONE);
+            assert_eq!(events, [enter], "in pieces of {size}");
+            assert_eq!(parser.wait(), None);
+        }
     }
 }
