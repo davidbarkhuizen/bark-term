@@ -196,7 +196,7 @@ Other tabs, cursors and open folders do not come back. [Its specification](archi
 
 | ID | Requirement |
 |---|---|
-| MD-1 | Toggle a preview beside the source (`F8`), or in place of it when the window is narrow |
+| MD-1 | Toggle a preview beside the source (`Alt+P`), or in place of it when the window is narrow |
 | MD-2 | Render the supported elements listed below |
 | MD-3 | Update the preview while typing without slowing the editor; it scrolls with the source |
 | MD-4 | Open web links in the browser and relative file links in the editor; show the address when no browser is available |

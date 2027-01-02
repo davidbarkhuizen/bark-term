@@ -296,7 +296,7 @@ fn a_stopped_question_comes_back_and_is_not_sent_again() {
 fn a_dialog_is_not_a_file() {
     let (mut run, _asked) = dialog();
     run.typed("words");
-    for key in ["ctrl+s", "alt+s", "ctrl+f", "ctrl+r", "f3", "f8"] {
+    for key in ["ctrl+s", "alt+s", "ctrl+f", "ctrl+r", "f3", "alt+p"] {
         run.press(key);
         assert!(run.app.notice.contains("nothing in an LLM dialog"), "{key}");
         assert!(run.app.prompt.is_none(), "{key}");

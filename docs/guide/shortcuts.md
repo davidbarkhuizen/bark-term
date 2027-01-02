@@ -17,7 +17,7 @@
 | `Alt+C`, `Alt+W`, `Alt+X` | Find with matching case, whole words, or a regular expression |
 | `Alt+F`, `Alt+R` | Find, replace in the whole workspace |
 | `F6` | Show or hide the workspace tree |
-| `F8` | Show or hide the Markdown preview |
+| `Alt+P` | Show or hide the Markdown preview |
 | `F9` | Move between the text, the tree, the preview or the messages of a dialog, and the search results |
 | `Alt+Y` | New dialog with a language model |
 

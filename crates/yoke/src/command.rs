@@ -326,7 +326,7 @@ pub const COMMANDS: &[Entry] = &[
         C::TogglePreview,
         "toggle-preview",
         "Show or Hide Markdown Preview",
-        &["f8"],
+        &["alt+p"],
     ),
     entry(
         C::EdgeLeft,
