@@ -130,6 +130,12 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-49 | `the_user_sees_the_pause_and_can_end_it`, `without_a_step_the_question_comes_back_from_a_pause` | |
 | LLM-50 | `pauses_grow_and_have_no_end`, `replies_that_break_off_are_not_asked_for_without_end`, `replies_that_keep_breaking_off_hold_the_question` | |
 | LLM-51 | `each_failure_says_whether_to_try_again`, `the_terminal_waits_for_a_server_that_is_away` | |
+| LLM-52 | `thinking_has_a_colour_of_its_own`, `the_template_shows_the_dark_theme`, `a_theme_changes_only_what_it_lists` | Tab 7 |
+| LLM-53 | `opened_thinking_stays_open_and_in_place`, `thinking_that_is_not_opened_passes_by` | Tab 7 |
+| LLM-54 | `opened_thinking_stays_open_and_in_place`, `opened_thinking_stays_open_when_its_step_ends`, `thinking_stays_open_where_the_user_scrolls_up`, `a_reply_that_is_asked_for_again_begins_folded` | Tab 7 |
+| LLM-55 | `opened_thinking_stays_open_and_in_place`, `only_the_user_follows_again_after_opening` | Tab 7 |
+| LLM-56 | `a_mark_says_that_there_is_more_below`, `only_the_user_follows_again_after_opening` | |
+| LLM-57 | `the_wheel_scrolls_while_yoke_asks_about_a_tool` | |
 | TOOL-1 | `files_are_listed_read_and_searched`, `a_model_can_read_a_workspace` | Tab 9 |
 | TOOL-2 | `tools_can_be_changed_for_a_dialog`, `another_server_has_a_setting_of_its_own`, `the_settings_for_models_are_read_and_mistakes_explained` | |
 | TOOL-3 | `nothing_that_a_tool_found_is_sent_before_the_user_agrees`, `the_user_can_refuse_or_always_agree`, `a_dialog_behind_another_tab_does_not_interrupt` | Tab 9, 10 |
@@ -345,7 +351,7 @@ The tab, for both servers:
 4. Press `Ctrl+Q` with an unsent message. It asks first.
 5. Change the server, the model and the thinking in the middle of a dialog. The next reply still knows the first message.
 6. Attach a selection that is not saved, and ask about it.
-7. Show and hide past thinking, by mouse and by keyboard, also in a dialog that was opened again.
+7. Show and hide past thinking, by mouse and by keyboard, also in a dialog that was opened again. Open thinking while it grows, and read it to its end while the reply goes on. Its colour can be read in the three themes, `terminal` on a light and a dark background.
 8. Kill yoke during a second reply, and open the dialog again. The first exchange is there, and the second question says that no reply was kept.
 9. With a workspace open and tools on `ask`, ask something that needs a file. Close the question with `Esc`, look at the result, press `Enter`, and send it.
 10. Refuse once, and then use Always. The next steps go out without a question.

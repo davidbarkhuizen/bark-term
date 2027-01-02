@@ -24,9 +24,9 @@ The row at the top names the server and the model. It says `remote` if messages 
 
 **Attach Selection or File to LLM Dialog**, in the palette, takes what is selected in a file, or all of it, as it is in the tab. Use it in the file, or in the dialog for the file that you were in last. What is attached is listed above the box and goes with the next message; `Backspace` at the start of the box removes the last one.
 
-What the model thought before a reply is folded into one row, such as `▸ thinking: 1204 characters`. Click on it to show or hide it, or press `F9`, choose it with `Tab` and press `Enter`.
+What the model thinks is in a colour of its own, below a row such as `▸ thinking: 1204 characters`. It passes by while it grows, and then folds into that row. Click on the row to show or hide it, or press `F9`, choose it with `Tab` and press `Enter`. This works while the model is still thinking too. What you open stays open until you close it.
 
-Drag the bar on the right of the messages to scroll them. At the end, they follow a reply as it arrives.
+Drag the bar on the right of the messages to scroll them. At the end, they follow a reply as it arrives. They stop when you scroll up or open a row, so that you can read in peace. `↓ more below`, above the box, says that the end is out of sight. Click on it to go there and follow again, or press `End` or `Ctrl+End` in the messages (`F9` takes you there). While yoke asks you about a tool, you can scroll the messages with the mouse wheel.
 
 ## The context, and changing the model
 

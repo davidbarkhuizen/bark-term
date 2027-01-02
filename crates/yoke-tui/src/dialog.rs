@@ -22,6 +22,10 @@ pub enum Show {
     Dim,
     /// The same, as a link to the address that `fold` gives this number.
     Fold(usize),
+    /// What a model thought.
+    Thinking,
+    /// The row that this belongs to, like `Fold`.
+    ThinkingFold(usize),
     /// Lines that a change takes away.
     Removed,
     Added,
@@ -110,6 +114,8 @@ fn lay_out(part: &Part, request: &DialogRequest) -> Sheet {
         Show::Plain => plain(&part.text, theme.text, request),
         Show::Dim => plain(&part.text, theme.dim, request),
         Show::Fold(number) => linked(&part.text, theme.dim, fold(number), request),
+        Show::Thinking => plain(&part.text, theme.thinking, request),
+        Show::ThinkingFold(number) => linked(&part.text, theme.thinking, fold(number), request),
         Show::Removed => plain(&part.text, theme.text.patch(theme.removed), request),
         Show::Added => plain(&part.text, theme.text.patch(theme.added), request),
         Show::File => {
@@ -240,6 +246,25 @@ mod tests {
             let sheet = plain(source, request.theme.text, &request);
             let copied = sheet.text(sheet.place(0, 0), sheet.end());
             assert_eq!(copied, source, "{width}");
+        }
+    }
+
+    #[test]
+    fn thinking_has_a_colour_of_its_own() {
+        for (name, theme) in crate::theme::THEMES {
+            let request = DialogRequest {
+                theme,
+                ..request(40, &[])
+            };
+            let colour = |show| {
+                let area = ratatui::layout::Rect::new(0, 0, 40, 1);
+                let mut screen = ratatui::buffer::Buffer::empty(area);
+                lay_out(&part(show, "text"), &request).draw(&mut screen, area, 0, None, &theme);
+                Some(screen[(0, 0)].fg)
+            };
+            assert_eq!(colour(Show::Thinking), theme.thinking.fg, "{name}");
+            assert_eq!(colour(Show::ThinkingFold(0)), theme.thinking.fg, "{name}");
+            assert_ne!(colour(Show::Fold(0)), theme.thinking.fg, "{name}");
         }
     }
 

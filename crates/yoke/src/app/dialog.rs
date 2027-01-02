@@ -48,6 +48,9 @@ const LISTED: usize = 50;
 /// The most to attach at once, in bytes.
 const LARGEST: usize = 256_000;
 
+/// Marks a row whose inside is shown.
+const OPEN: char = '▾';
+
 /// The fewest rows of the message box.
 const BOX: u16 = 3;
 
@@ -131,11 +134,11 @@ pub struct Dialog {
     pub page: Page,
     /// Keeps the end in sight while a reply grows.
     at_end: bool,
-    /// The rows that are unfolded. They are counted from the top, and new ones
-    /// only come at the end.
+    /// The rows that the user has opened, or closed if they begin open. They
+    /// are counted from the top, and new ones only come at the end.
     unfolded: BTreeSet<usize>,
-    /// The version that changed that, until its rows are here. Those above
-    /// must stay where they are.
+    /// The version that changed that, until its rows are here. The end may be
+    /// in sight then.
     folding: Option<u64>,
 }
 
@@ -262,13 +265,15 @@ impl Dialog {
     pub fn follow(&mut self) {
         // What is being selected stays where it is.
         let selects = self.page.selection().is_some();
-        if self.at_end && self.folding.is_none() && !selects {
+        if self.at_end && !selects {
             self.page.top = usize::MAX;
         }
         self.page.keep_inside();
         if self.folding.is_some_and(|v| v <= self.page.sheet.version) {
             self.folding = None;
-            self.scrolled();
+            if self.page.is_at_end() {
+                self.scrolled();
+            }
         }
     }
 
@@ -279,11 +284,51 @@ impl Dialog {
         }
         self.version += 1;
         self.folding = Some(self.version);
+        if self.rows().get(number) == Some(&true) {
+            self.page.held = Some(number);
+        } else if self.page.held == Some(number) {
+            self.page.held = None;
+        }
+        self.scrolled();
     }
 
-    /// The user may have scrolled.
+    /// Whether each of the rows that fold is open.
+    fn rows(&self) -> Vec<bool> {
+        let parts = self.parts().into_iter();
+        let rows = parts.filter(|p| matches!(p.show, Show::Fold(_) | Show::ThinkingFold(_)));
+        rows.map(|part| part.text.starts_with(OPEN)).collect()
+    }
+
+    /// The rows at the end are gone. Others will get their numbers.
+    fn forget_rows(&mut self) {
+        let rows = self.rows().len();
+        self.unfolded.retain(|row| *row < rows);
+        self.page.held = self.page.held.filter(|row| *row < rows);
+    }
+
+    /// Whether the model is thinking, as far as is known.
+    fn is_thinking(&self) -> bool {
+        let last = self.exchanges.last();
+        last.is_some_and(|e| e.end.is_none() && e.reply.is_empty() && !e.thinking.is_empty())
+    }
+
+    /// The user may have scrolled, opened a row or gone to the end.
     pub fn scrolled(&mut self) {
-        self.at_end = self.page.is_at_end();
+        let follows = self.page.is_at_end() && self.page.held.is_none();
+        if follows == self.at_end {
+            return;
+        }
+        self.at_end = follows;
+        if !self.is_thinking() {
+            return;
+        }
+        // The text of this row is only there if it is open or passes by.
+        self.version += 1;
+        if !follows {
+            let row = self.rows().len() - 1;
+            self.unfolded.insert(row);
+            self.page.held.get_or_insert(row);
+        }
     }
 
     /// What is sent: what has a reply or steps that count, and then the new
@@ -343,21 +388,23 @@ impl Dialog {
         // `opened` rows are open until the user folds them.
         // What is inside is worked out only for them, as there can be many.
         type Inside<'a> = &'a dyn Fn() -> Vec<Part>;
-        let mut fold = |parts: &mut Vec<Part>, row: String, opened: bool, inside: Inside| {
+        type Row = fn(usize) -> Show;
+        let mut fold = |parts: &mut Vec<Part>, show: Row, row: String, opened, inside: Inside| {
             let open = self.unfolded.contains(&rows) != opened;
-            let mark = if open { '▾' } else { '▸' };
-            parts.push(part(Show::Fold(rows), &format!("{mark} {row}")));
+            let mark = if open { OPEN } else { '▸' };
+            parts.push(part(show(rows), &format!("{mark} {row}")));
             if open {
                 parts.extend(inside());
             }
             rows += 1;
+            open
         };
 
         let newest = self.exchanges.len().saturating_sub(1);
         for (i, exchange) in self.exchanges.iter().enumerate() {
             parts.push(part(Show::Name, "You"));
             if let Some(note) = &exchange.note {
-                fold(&mut parts, told(note), false, &|| dim(note));
+                fold(&mut parts, Show::Fold, told(note), false, &|| dim(note));
             }
             parts.push(part(Show::Plain, &exchange.question));
             for attachment in &exchange.attached {
@@ -369,9 +416,9 @@ impl Dialog {
             parts.push(part(Show::Name, &exchange.model));
             for step in &exchange.steps {
                 if !step.thinking.is_empty() {
-                    fold(&mut parts, thought(&step.thinking), false, &|| {
-                        dim(&step.thinking)
-                    });
+                    let row = thought(&step.thinking);
+                    let inside = || vec![part(Show::Thinking, &step.thinking)];
+                    fold(&mut parts, Show::ThinkingFold, row, false, &inside);
                 }
                 parts.push(part(Show::Markdown, &step.text));
                 for (i, (call, outcome)) in step.calls.iter().enumerate() {
@@ -385,16 +432,18 @@ impl Dialog {
                         }
                         inside
                     };
-                    fold(&mut parts, row(call, outcome), opened, &inside);
+                    fold(&mut parts, Show::Fold, row(call, outcome), opened, &inside);
                 }
             }
             let arriving = exchange.end.is_none();
-            if arriving && exchange.reply.is_empty() {
-                parts.push(part(Show::Dim, &exchange.thinking));
-            } else if !exchange.thinking.is_empty() {
-                fold(&mut parts, thought(&exchange.thinking), false, &|| {
-                    dim(&exchange.thinking)
-                });
+            if !exchange.thinking.is_empty() {
+                let row = thought(&exchange.thinking);
+                let inside = || vec![part(Show::Thinking, &exchange.thinking)];
+                let open = fold(&mut parts, Show::ThinkingFold, row, false, &inside);
+                // It passes by while it grows, unless the user reads.
+                if !open && i == newest && self.is_thinking() && self.at_end {
+                    parts.extend(inside());
+                }
             }
             parts.push(part(Show::Markdown, &exchange.reply));
             if arriving && self.is_at(About::Programs) {
@@ -1158,7 +1207,7 @@ impl App {
         dialog.exchanges.push(exchange);
         dialog.version += 1;
         // Also if the user had scrolled up.
-        dialog.page.scroll(isize::MAX);
+        dialog.page.go_to_end();
         dialog.at_end = true;
         document.start_again("");
         self.focus = Focus::Editor;

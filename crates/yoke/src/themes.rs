@@ -38,7 +38,7 @@ const MODIFIERS: [(&str, Modifier); 4] = [
 ];
 
 /// Parts that have the background of the text, so must change with it.
-const ON_TEXT: [&str; 3] = ["dim", "current-number", "current-tab"];
+const ON_TEXT: [&str; 4] = ["dim", "thinking", "current-number", "current-tab"];
 
 /// Whether this can name a theme file.
 pub fn is_name(name: &str) -> bool {
@@ -289,9 +289,14 @@ mod tests {
         // The rest of the background follows that of the text.
         let text = "base = 'dark'\n[screen]\ntext = { bg = 17 }\ndim = { bg = 18 }";
         let theme = parse(text).unwrap();
-        let backgrounds = [theme.dim, theme.current_number, theme.current_tab];
+        let backgrounds = [
+            theme.dim,
+            theme.thinking,
+            theme.current_number,
+            theme.current_tab,
+        ];
         let backgrounds = backgrounds.map(|style| style.bg.unwrap());
-        assert_eq!(backgrounds, [18, 17, 17].map(Color::Indexed));
+        assert_eq!(backgrounds, [18, 17, 17, 17].map(Color::Indexed));
     }
 
     #[test]
@@ -305,7 +310,7 @@ mod tests {
             .map(|line| line.trim_start_matches("# ").replace("base = \"dark\"", ""))
             .collect();
         let text = format!("base = 'dark'\n{}", lines.join("\n"));
-        assert_eq!(text.matches(" = {").count(), 24);
+        assert_eq!(text.matches(" = {").count(), 25);
         assert_eq!(parse(&text), Ok(Theme::DARK));
     }
 

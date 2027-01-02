@@ -55,6 +55,8 @@ pub struct Places {
     pub preview: Option<Rect>,
     /// What divides them, if both are there.
     pub edge: Option<Rect>,
+    /// The mark that says there are more messages below.
+    pub more: Option<Rect>,
     /// The handle of the scroll bar.
     pub handle: Option<Rect>,
     pub results: Rect,
@@ -139,6 +141,7 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
     let document = &mut scene.documents[scene.current];
     places.text = text;
     let focused = scene.focus == Focus::Preview;
+    let mut between = Rect::default();
     let (source, beside) = if let Some(dialog) = &document.dialog {
         let limit = Dialog::most_rows(text);
         let rows = (document.view).rows_needed(&document.buffer, text.width, limit);
@@ -156,12 +159,7 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
             }
             fill(screen, rest, &dialog.header(scene.workspace), theme.bar);
         }
-        let style = if focused { theme.text } else { theme.dim };
-        if !line.is_empty() {
-            screen.set_string(line.x, line.y, "─".repeat(line.width.into()), style);
-            let width = line.width.into();
-            screen.set_stringn(line.x, line.y, dialog.attached(), width, style);
-        }
+        between = line;
         (Some(message), Some(messages))
     } else if document.preview.is_some() {
         scene.edges.split(text, focused)
@@ -221,6 +219,10 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         places.preview = Some(area);
         dialog.page.place(area);
         dialog.follow();
+        if !between.is_empty() {
+            let style = if focused { theme.text } else { theme.dim };
+            places.more = draw_line(screen, between, dialog, style, theme);
+        }
         draw_bar(screen, &dialog.page, theme);
         link = draw_page(screen, &dialog.page, focused, theme);
         if let Some(selection) = dialog.page.selection() {
@@ -272,6 +274,33 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         frame.set_cursor_position(at);
     }
     places
+}
+
+/// The line between the messages and the box. Returns the place of the mark that
+/// says there is more below, if it is there.
+fn draw_line(
+    screen: &mut Screen,
+    line: Rect,
+    dialog: &Dialog,
+    style: Style,
+    theme: &Theme,
+) -> Option<Rect> {
+    const MORE: &str = " ↓ more below ";
+    screen.set_string(line.x, line.y, "─".repeat(line.width.into()), style);
+    let width = if dialog.page.is_at_end() {
+        0
+    } else {
+        line.width.min(MORE.width() as u16)
+    };
+    let more = Rect {
+        x: line.right() - width,
+        width,
+        ..line
+    };
+    let rest = (line.width - width).into();
+    screen.set_stringn(line.x, line.y, dialog.attached(), rest, style);
+    screen.set_stringn(more.x, more.y, MORE, width.into(), theme.text);
+    (width > 0).then_some(more)
 }
 
 fn draw_bar(screen: &mut Screen, page: &Page, theme: &Theme) {

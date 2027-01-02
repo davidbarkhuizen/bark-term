@@ -304,7 +304,7 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | LLM-13 | Any part of the messages can be selected and copied, by mouse or keyboard, and so can the whole dialog |
 | LLM-14 | A tab in the messages of a dialog is copied as a tab |
 | LLM-15 | Text copied from a dialog has no control characters except line ends and tabs |
-| LLM-16 | A scroll bar on the right of the messages works like that of the preview (MD-7). At its end, the messages follow a reply as it arrives. A selection stays as it is |
+| LLM-16 | A scroll bar on the right of the messages works like that of the preview (MD-7). At its end, the messages follow a reply as it arrives, unless the user has opened something to read (LLM-55). A selection stays as it is |
 | LLM-17 | The messages keep their place when their width changes, and their end stays in sight if it was |
 | LLM-18 | Every dialog begins with a system prompt that says which model it is, and where |
 | LLM-19 | It does not change during a dialog, also when the dialog is opened again. Only the name of the model follows when the user changes that: the server has to read the dialog again then anyway |
@@ -335,6 +335,17 @@ LLM-35 to LLM-40 are kept free for a proposal about the size of the context.
 | LLM-49 | While yoke waits, the dialog says why, how often it has tried, and when it tries next. The user can try at once, or stop. The editor stays usable |
 | LLM-50 | Waiting has no end of its own, but after 5 replies in a row that broke off, yoke stops, as each may cost money |
 | LLM-51 | All servers are treated the same. `--ask` waits too, for up to 10 minutes |
+
+### Reading the thinking
+
+| ID | Requirement |
+|---|---|
+| LLM-52 | Thinking has its own colour, `thinking` in a theme, for its row and its text |
+| LLM-53 | Every piece of thinking has its row from its first character, and can be opened and closed while it grows. Until then its text passes by, and folds when the piece ends |
+| LLM-54 | A piece that the user has opened, or scrolled up in while it grew, stays open until the user closes it, also after the piece, the step and the reply have ended |
+| LLM-55 | While the user reads an opened piece, new output does not move the view. Only the user starts following again: with `End` or `Ctrl+End` in the messages, the scroll bar, the mark of LLM-56, a new message, or by closing the piece |
+| LLM-56 | If the end of the messages is not in sight, the line above the message box says so. A click there goes to the end |
+| LLM-57 | While yoke asks about a tool, the wheel scrolls the messages |
 
 ### Exporting
 

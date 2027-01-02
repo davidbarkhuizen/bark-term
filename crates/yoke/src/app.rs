@@ -1570,7 +1570,10 @@ impl App {
             self.mouse_with_menu(mouse);
             return;
         }
-        if self.prompt.is_some() {
+        if let Some(prompt) = &self.prompt {
+            if prompt.is_about_tools() {
+                self.wheel_in_messages(mouse);
+            }
             return;
         }
         if self.mouse_with_tree_drag(mouse) {
@@ -1595,6 +1598,7 @@ impl App {
         }
         if self.mouse_on_edge(mouse)
             || self.mouse_on_scroll_bar(mouse)
+            || self.click_on_more(mouse)
             || self.mouse_in_messages(mouse)
         {
             return;
