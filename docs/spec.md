@@ -346,6 +346,13 @@ LLM-35 to LLM-40 are kept free for a proposal about the size of the context.
 | LLM-55 | While the user reads an opened piece, new output does not move the view. Only the user starts following again: with `End` or `Ctrl+End` in the messages, the scroll bar, the mark of LLM-56, a new message, or by closing the piece |
 | LLM-56 | If the end of the messages is not in sight, the line above the message box says so. A click there goes to the end |
 | LLM-57 | While yoke asks about a tool, the wheel scrolls the messages |
+| LLM-58 | The header shows before the model how much credit is left, as money, if the server can say so. If the server says that it is not enough for requests, it shows `no credit` |
+| LLM-59 | yoke asks for it when a dialog gets its server, and once when a question has ended in any way. Never on a timer, never again by itself, and never for `--ask` |
+| LLM-60 | The last amount stays while a new one is asked for. If there is no good answer, nothing is shown |
+| LLM-61 | Asking never delays or disturbs anything: no message, no failed reply, no waiting when quitting |
+| LLM-62 | Amounts are shown as the server wrote them, without calculating. An answer with anything unexpected in it is not shown at all |
+| LLM-63 | The amount is only in memory and on the screen: not in kept dialogs, exports, copies, requests or error texts |
+| LLM-64 | A header that does not fit ends in `…` |
 
 ### Exporting
 

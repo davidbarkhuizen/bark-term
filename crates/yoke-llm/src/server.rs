@@ -296,6 +296,18 @@ pub fn models(server: &Server) -> Result<Vec<Model>, String> {
     Ok(wire::models(server.kind, &answer))
 }
 
+/// How much credit is left, short and safe to show. Waits for the answer.
+/// None if the server has no such thing, or gave no good answer.
+pub fn balance(server: &Server) -> Option<String> {
+    match server.kind {
+        Kind::Ollama => None,
+        Kind::DeepSeek => {
+            let answer = server.get(&server.agent(), "/user/balance").ok()?;
+            wire::balance(&answer)
+        }
+    }
+}
+
 /// Asks a server about one of its models, and waits for the answer.
 pub fn details(server: &Server, model: &str) -> Result<Details, String> {
     let agent = server.agent();

@@ -536,7 +536,9 @@ fn tools_can_be_changed_for_a_dialog() {
 
 #[test]
 fn another_server_has_a_setting_of_its_own() {
-    let (mut run, asked) = workspace("tools = 'on'\n[deepseek]\nmodel = 'x'");
+    // With a size that is known, and no end of the question, nothing is asked of
+    // the other server.
+    let (mut run, asked) = workspace("num-ctx = 100\ntools = 'on'\n[deepseek]\nmodel = 'x'");
     fs::write(run.path("config/deepseek.key"), "k").unwrap();
     let private = fs::Permissions::from_mode(0o600);
     fs::set_permissions(run.path("config/deepseek.key"), private).unwrap();
@@ -554,6 +556,41 @@ fn another_server_has_a_setting_of_its_own() {
     assert_eq!(run.app.document().id, id);
     first.call(&[READ]);
     assert_eq!(run.next(&asked).results(), ["1: text\n"]);
+}
+
+#[test]
+fn the_credit_is_asked_for_once_after_each_question() {
+    let (mut run, asked) = workspace("tools = 'on'");
+    run.app.pause = Duration::from_millis(5);
+    let before = front(&run.app).balances;
+    let count = |run: &Run| front(&run.app).balances - before;
+    run.send("one");
+    run.next(&asked).call(&[READ]);
+    // The server is away for a moment.
+    drop(run.next(&asked));
+    let last = run.next(&asked);
+    assert_eq!(count(&run), 0);
+    last.end();
+    run.ended();
+    assert_eq!(count(&run), 1);
+
+    run.send("two");
+    run.next(&asked).fails();
+    run.ended();
+    assert_eq!(count(&run), 2);
+
+    // The question is in the box again.
+    run.press("enter");
+    let _third = run.next(&asked);
+    run.press("esc");
+    run.ended();
+    assert_eq!(count(&run), 3);
+
+    run.app.use_model("big".into());
+    run.header("big");
+    run.app.use_thinking(Some("low".into()));
+    run.quiet();
+    assert_eq!(count(&run), 3);
 }
 
 #[test]

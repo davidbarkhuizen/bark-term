@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use yoke_test::Request as Asked;
 
 use crate::ask::{Limits, ask_within};
-use crate::{Again, Call, Details, Failure, Stop, Tool, details, models};
+use crate::{Again, Call, Details, Failure, Stop, Tool, balance, details, models};
 use crate::{Ending, Event, Key, Kind, Message, Model, Phase, Request, Server, Usage};
 
 const BOTH: [Kind; 2] = [Kind::Ollama, Kind::DeepSeek];
@@ -760,6 +760,126 @@ fn models_are_listed() {
     let deepseek = json!({ "data": [{ "id": "deepseek-flash" }] });
     let expected = [model("deepseek-flash", true)];
     assert_eq!(list(Kind::DeepSeek, deepseek), expected);
+}
+
+/// What is shown for an answer about the credit.
+fn credit(status: u16, body: &str) -> Option<String> {
+    let server = fake(vec![Send(whole(status, body))], None);
+    balance(&Server::fake(Kind::DeepSeek, server.address))
+}
+
+#[test]
+fn only_good_amounts_are_shown() {
+    let info =
+        |currency: &str, total: Value| json!({ "currency": currency, "total_balance": total });
+    let shown = |infos: Value| {
+        credit(
+            200,
+            &json!({ "is_available": true, "balance_infos": infos }).to_string(),
+        )
+    };
+    for (currency, total, expected) in [
+        ("USD", "4.20", "$4.20 left"),
+        ("CNY", "4.20", "¥4.20 left"),
+        ("EUR", "4.20", "EUR 4.20 left"),
+        ("USD", "0.00", "$0.00 left"),
+        ("USD", "-0.12", "-$0.12 left"),
+        ("USD", "7", "$7 left"),
+        ("USD", "123456789.12", "$123456789.12 left"),
+    ] {
+        let found = shown(json!([info(currency, total.into())]));
+        assert_eq!(found.as_deref(), Some(expected));
+    }
+    let (dollars, yuan) = (info("USD", "4.20".into()), info("CNY", "10.00".into()));
+    let both = shown(json!([dollars, yuan]));
+    assert_eq!(both.as_deref(), Some("$4.20 + ¥10.00 left"));
+
+    for odd in [
+        "",
+        ".",
+        "-",
+        "1.",
+        ".5",
+        "+1",
+        "1e5",
+        "1,5",
+        " 1",
+        "--1",
+        "1.2.3",
+        "٤.٢",
+        "4\u{1b}[2J",
+        "1234567890.12",
+    ] {
+        // Nor is the good one beside it.
+        let found = shown(json!([dollars, info("CNY", odd.into())]));
+        assert_eq!(found, None, "{odd:?}");
+    }
+    for odd in ["", "usd", "US", "USDT", "U\u{1b}D", "€"] {
+        assert_eq!(shown(json!([info(odd, "1.00".into())])), None, "{odd:?}");
+    }
+    for odd in [
+        json!([]),
+        json!([dollars, yuan, dollars]),
+        json!([info("USD", json!(4.2))]),
+        json!([{ "currency": "USD" }]),
+        json!(["USD"]),
+        json!({}),
+        Value::Null,
+    ] {
+        assert_eq!(shown(odd.clone()), None, "{odd}");
+    }
+
+    let none = json!({ "is_available": false, "balance_infos": [dollars] });
+    assert_eq!(credit(200, &none.to_string()).as_deref(), Some("no credit"));
+    for available in [Value::Null, json!("true"), json!(1)] {
+        let body = json!({ "is_available": available, "balance_infos": [dollars] });
+        assert_eq!(credit(200, &body.to_string()), None);
+    }
+    assert_eq!(
+        credit(200, &json!({ "balance_infos": [dollars] }).to_string()),
+        None
+    );
+}
+
+#[test]
+fn without_a_good_answer_there_is_no_amount() {
+    let good = json!({ "is_available": false }).to_string();
+    assert!(credit(200, &good).is_some());
+    for status in [401, 402, 500] {
+        assert_eq!(credit(status, &good), None);
+    }
+    assert_eq!(credit(200, "<html>"), None);
+    let other = fake(vec![Send(whole(200, &good))], None);
+    let to = format!(
+        "HTTP/1.1 307 X\r\nLocation: {}/\r\nContent-Length: 0\r\n\r\n",
+        other.address
+    );
+    let server = fake(vec![Send(to.into_bytes())], None);
+    assert_eq!(balance(&Server::fake(Kind::DeepSeek, server.address)), None);
+    assert!(other.asked.try_recv().is_err());
+}
+
+#[test]
+fn only_deepseek_is_asked_for_the_credit() {
+    let good = json!({ "is_available": false }).to_string();
+    for kind in BOTH {
+        let server = fake(vec![Send(whole(200, &good))], None);
+        let found = balance(&Server::fake(kind, server.address));
+        let asked = server.asked.try_recv();
+        assert!(server.asked.try_recv().is_err());
+        if kind == Kind::Ollama {
+            assert!(found.is_none() && asked.is_err());
+            continue;
+        }
+        assert_eq!(found.as_deref(), Some("no credit"));
+        let asked = asked.unwrap();
+        assert!(asked.line().starts_with("GET /user/balance "));
+        assert!(
+            asked.heading.contains("Bearer secret-key"),
+            "{}",
+            asked.heading
+        );
+    }
 }
 
 #[test]

@@ -9,6 +9,7 @@ use std::net::{TcpListener, TcpStream};
 use std::thread;
 
 use super::*;
+use crate::app::dialog::Update;
 use yoke_test::{Request, closed};
 
 /// One question to the server.
@@ -590,6 +591,90 @@ fn the_share_of_the_context_is_after_the_server() {
     run.press("esc");
     second.closed();
     run.header(" 7%  7 of 100  small");
+}
+
+impl Run {
+    /// The newest answer about the credit arrives. That of the server in the
+    /// test is then late.
+    fn credit(&mut self, left: Option<&str>) {
+        let document = self.app.document();
+        let id = document.id;
+        let dialog = document.dialog.as_mut().unwrap();
+        dialog.balances += 1;
+        let update = Update::Balance(dialog.balances, left.map(str::to_owned));
+        self.app.dialog_update(id, update);
+    }
+}
+
+#[test]
+fn the_credit_is_before_the_model() {
+    let (mut run, asked) = dialog_with("num-ctx = 100");
+    run.credit(Some("$4.20 left"));
+    run.header("  $4.20 left  small  think: default");
+    run.send("one");
+    let mut first = next(&asked);
+    first.reply("part");
+    run.header("  replying 0:0");
+    let header = front(&run.app).header(None);
+    assert!(
+        header.ends_with("  $4.20 left  small  think: default"),
+        "{header}"
+    );
+    first.end();
+    run.ended();
+    // It stays until there is a new one.
+    let header = front(&run.app).header(None);
+    assert!(header.contains("  7 of 100  $4.20 left  small"), "{header}");
+
+    // No answer takes it away, and says nothing.
+    run.app.notice.clear();
+    let before = run.screen().split_off(2);
+    run.credit(None);
+    assert!(!front(&run.app).header(None).contains("left"));
+    assert!(run.app.notice.is_empty());
+    assert_eq!(run.screen().split_off(2), before);
+}
+
+#[test]
+fn a_late_answer_about_the_credit_does_not_count() {
+    let (mut run, _asked) = dialog();
+    run.credit(Some("$4.20 left"));
+    let id = run.app.document().id;
+    let late = |run: &mut Run, number| {
+        let update = Update::Balance(number, Some("$9.99 left".into()));
+        run.app.dialog_update(id, update);
+    };
+    let number = front(&run.app).balances;
+    late(&mut run, number - 1);
+    assert_eq!(front(&run.app).balance.as_deref(), Some("$4.20 left"));
+
+    // The amount of the server before goes at once, and does not come back.
+    run.app.use_server(yoke_llm::Kind::Ollama);
+    assert_eq!(front(&run.app).balance, None);
+    late(&mut run, number);
+    assert_eq!(front(&run.app).balance, None);
+    run.header("small  think: default");
+
+    run.app.run_command(Command::CloseTab);
+    assert!(run.app.index(id).is_none());
+    late(&mut run, number + 2);
+    assert!(run.app.notice.is_empty());
+}
+
+#[test]
+fn a_header_that_does_not_fit_says_so() {
+    let (mut run, _asked) = dialog();
+    run.credit(Some("$120.00 left"));
+    let header = front(&run.app).header(None);
+    let mut row = |width| {
+        let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
+        terminal.draw(|frame| run.app.draw(frame)).unwrap();
+        rows(terminal.backend().buffer()).swap_remove(1)
+    };
+    let width = header.len() as u16;
+    assert_eq!(row(width).trim_end(), header);
+    let end = header.find(".00").unwrap();
+    assert_eq!(row(end as u16), format!("{}…", &header[..end - 1]));
 }
 
 #[test]

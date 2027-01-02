@@ -136,6 +136,13 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-55 | `opened_thinking_stays_open_and_in_place`, `only_the_user_follows_again_after_opening` | Tab 7 |
 | LLM-56 | `a_mark_says_that_there_is_more_below`, `only_the_user_follows_again_after_opening` | |
 | LLM-57 | `the_wheel_scrolls_while_yoke_asks_about_a_tool` | |
+| LLM-58 | `only_good_amounts_are_shown`, `only_deepseek_is_asked_for_the_credit`, `the_credit_is_before_the_model` | Tab 1 |
+| LLM-59 | `the_credit_is_asked_for_once_after_each_question` | Tab 1 |
+| LLM-60 | `without_a_good_answer_there_is_no_amount`, `the_credit_is_before_the_model`, `a_late_answer_about_the_credit_does_not_count` | |
+| LLM-61 | `the_credit_is_before_the_model`, `a_late_answer_about_the_credit_does_not_count` | |
+| LLM-62 | `only_good_amounts_are_shown` | |
+| LLM-63 | `the_credit_is_only_on_the_screen` | |
+| LLM-64 | `a_header_that_does_not_fit_says_so` | |
 | TOOL-1 | `files_are_listed_read_and_searched`, `a_model_can_read_a_workspace` | Tab 9 |
 | TOOL-2 | `tools_can_be_changed_for_a_dialog`, `another_server_has_a_setting_of_its_own`, `the_settings_for_models_are_read_and_mistakes_explained` | |
 | TOOL-3 | `nothing_that_a_tool_found_is_sent_before_the_user_agrees`, `the_user_can_refuse_or_always_agree`, `a_dialog_behind_another_tab_does_not_interrupt` | Tab 9, 10 |
@@ -345,7 +352,7 @@ Do these with `yoke --ask ollama` and `yoke --ask deepseek` in every pull reques
 
 The tab, for both servers:
 
-1. Press `Alt+Y`, write two lines with `Alt+Enter` between them, and send with `Enter`. The reply streams, and the header counts the seconds.
+1. Press `Alt+Y`, write two lines with `Alt+Enter` between them, and send with `Enter`. The reply streams, and the header counts the seconds. With DeepSeek, the header shows before the model how much credit is left, and asks again after the reply.
 2. Stop a long reply with `Esc`. The question is in the box again.
 3. Move to the messages with `F9` or a click, and scroll up during a reply. They stay where they are.
 4. Press `Ctrl+Q` with an unsent message. It asks first.

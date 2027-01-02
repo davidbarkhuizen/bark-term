@@ -133,6 +133,36 @@ fn folding_changes_neither_a_copy_nor_an_export() {
 }
 
 #[test]
+fn the_credit_is_only_on_the_screen() {
+    let (mut run, asked) = dialog();
+    run.credit(Some("$98765.43 left"));
+    run.exchange(&asked, "one", "first");
+    run.header("$98765.43 left");
+    run.app.run_command(Command::CopyDialog);
+    let copied = run.app.clipboard.paste(None).concat();
+    let summary = run.exported(Version::Summary);
+    let detail = run.exported(Version::Detail);
+    run.credit(Some("$98765.43 left"));
+    run.send("two");
+    let second = next(&asked);
+    run.finish_files();
+    let mut files = fs::read_dir(run.path("state/dialogs")).unwrap();
+    let file = fs::read_to_string(files.next().unwrap().unwrap().path()).unwrap();
+    for text in [
+        copied,
+        summary.markdown(),
+        summary.html(),
+        detail.markdown(),
+        detail.html(),
+        second.system,
+        second.body,
+        file,
+    ] {
+        assert!(!text.contains("98765"), "{text}");
+    }
+}
+
+#[test]
 fn html_is_saved_without_a_tab() {
     let (mut run, asked) = dialog();
     run.open_workspace();
