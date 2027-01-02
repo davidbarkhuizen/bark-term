@@ -1551,6 +1551,9 @@ impl App {
                 }
             }
             Event::Paste(text) => self.pasted(text),
+            Event::PasteBroke => {
+                self.notice = "the paste broke off: what comes next is lost until you pause".into();
+            }
             Event::Mouse(mouse) => self.mouse(mouse),
         }
         let leaves = self.focus != Focus::Preview;

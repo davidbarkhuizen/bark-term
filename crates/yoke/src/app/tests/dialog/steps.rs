@@ -306,6 +306,24 @@ fn the_user_can_refuse_or_always_agree() {
 }
 
 #[test]
+fn an_error_is_neither_counted_nor_refused() {
+    let (mut run, asked) = workspace("tools = 'ask'");
+    run.send("why?");
+    let missing = ("read_file", r#"{"path":"none.txt"}"#);
+    run.next(&asked).call(&[READ, missing]);
+    run.asks_to_send();
+    let question = run.question().to_owned();
+    assert!(
+        question.starts_with("Send 1 result (1 KB) to "),
+        "{question}"
+    );
+    run.answer("r");
+    let second = run.next(&asked);
+    let error = "error: there is no file none.txt in the workspace";
+    assert_eq!(second.results(), ["error: the user refused", error]);
+}
+
+#[test]
 fn a_question_with_tools_can_be_stopped_anywhere() {
     let (mut run, asked) = workspace("tools = 'ask'");
     // While yoke waits for an answer.
