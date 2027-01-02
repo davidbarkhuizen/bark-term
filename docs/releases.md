@@ -4,7 +4,8 @@ Every feature in the [specification](spec.md) works. [The checks](checks.md) say
 
 | Version | Day | |
 |---|---|---|
-| 0.13.0 | 2 January 2027 | `Alt+P` shows or hides the [Markdown preview](guide/markdown-preview.md), instead of `F8` |
+| 0.13.1 | 2 January 2027 | A paste that stalls no longer types its rest, which could send a half message. The question about what tools found counts only that, and after a refusal the model still sees its own errors |
+| 0.13.0 | | `Alt+P` shows or hides the [Markdown preview](guide/markdown-preview.md), instead of `F8` |
 | 0.12.0 | | Shows in the top row of a dialog [how much credit is left](models/README.md#the-context-and-changing-the-model), if the server can say so, as DeepSeek can |
 | 0.11.0 | | Shows the thinking of a model in a colour of its own. [What you open while a reply arrives](models/README.md#writing-and-waiting) stays open and in place, until you go on yourself. The mouse wheel works while yoke asks about a tool |
 | 0.10.0 | 1 January 2027 | Sends files to [tool servers](models/tool-servers.md) with their paths in the workspace, so that a model can copy a whole project into a sandbox in one step. Needs web-tool-service 0.5.0 for PDF and HTML files: update both together |
