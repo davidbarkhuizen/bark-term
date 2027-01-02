@@ -31,3 +31,5 @@ Drag the bar on the right of the messages to scroll them. At the end, they follo
 ## The context, and changing the model
 
 The top row also shows how much of the model's context the dialog fills: in per cent after the server, then in tokens. It says when the context is nearly full. There is no percentage before the first reply, or if the server does not say how large the context is. Ollama says so once the model is loaded, and `num-ctx` in the settings sets it. **Change LLM Server**, **Change LLM Model** and **Change LLM Thinking** in the palette are for the dialog in front. The new server gets the whole dialog with the next message.
+
+With DeepSeek, the top row also shows how much credit is left, or `no credit`. yoke asks for it when you open a dialog and after each question. It can lag a little behind, and does not see what you use elsewhere until then. If DeepSeek does not answer, it is not there. It is only on the screen, and never kept.

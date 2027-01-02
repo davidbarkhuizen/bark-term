@@ -157,7 +157,18 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
                 rest.x += mark.width;
                 rest.width -= mark.width;
             }
-            fill(screen, rest, &dialog.header(scene.workspace), theme.bar);
+            let shown = dialog.header(scene.workspace);
+            if shown.width() > usize::from(rest.width) && rest.width > 0 {
+                // An amount that is cut off would look like a smaller one.
+                rest.width -= 1;
+                let end = Rect {
+                    x: rest.right(),
+                    width: 1,
+                    ..rest
+                };
+                fill(screen, end, "…", theme.bar);
+            }
+            fill(screen, rest, &shown, theme.bar);
         }
         between = line;
         (Some(message), Some(messages))

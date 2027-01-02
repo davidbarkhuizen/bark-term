@@ -12,7 +12,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 pub use ask::{Stop, ask};
-pub use server::{Details, Key, Kind, Model, Server, details, models};
+pub use server::{Details, Key, Kind, Model, Server, balance, details, models};
 
 /// One question, with the dialog before it.
 pub struct Request {

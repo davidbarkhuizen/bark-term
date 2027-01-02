@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use yoke_core::{Buffer, Motion, Rope, Selection};
 use yoke_llm::{Again, Ending, Event, Message, Usage};
-use yoke_llm::{Call, Details, Kind, Model, Server, models};
+use yoke_llm::{Call, Details, Kind, Model, Server, balance, models};
 use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, start_dialog};
 
@@ -60,6 +60,8 @@ pub enum Update {
     Ready(u64, Box<Result<Start, String>>),
     Details(u64, Details),
     Models(u64, Result<Vec<Model>, String>),
+    /// How much credit is left, from the request for it with this number.
+    Balance(u64, Option<String>),
     /// These are for the request or the tools with this number.
     Reply(u64, Event),
     Results(u64, Vec<Outcome>),
@@ -104,6 +106,10 @@ pub struct Dialog {
     want: Option<Want>,
     /// None if they are not known.
     details: Option<Details>,
+    /// How much credit is left, safe to show. None if it is not known.
+    pub(super) balance: Option<String>,
+    /// Counts the requests for it, as answers can be late.
+    pub(super) balances: u64,
     /// Counts the questions about servers and models, as answers can be late.
     question: u64,
     /// The model was changed, and may not have the same levels of thinking.
@@ -202,6 +208,9 @@ impl Dialog {
             if self.is_nearly_full() {
                 header += " (nearly full)";
             }
+        }
+        if let Some(balance) = &self.balance {
+            header += &format!("  {balance}");
         }
         if start.model.is_empty() {
             return header + "  no model: use Change LLM Model";
@@ -761,6 +770,8 @@ impl App {
                 (e.kind, Some(wanted))
             }),
             details: None,
+            balance: None,
+            balances: 0,
             question: 0,
             new_model: false,
             wrong_key: false,
@@ -792,6 +803,8 @@ impl App {
         let Some((want, number)) = self.new_question(id, |dialog| {
             dialog.start = None;
             dialog.details = None;
+            dialog.balance = None;
+            dialog.balances += 1;
             dialog.want.clone()
         }) else {
             return;
@@ -994,6 +1007,8 @@ impl App {
         match update {
             Update::Ready(number, _) | Update::Details(number, _) | Update::Models(number, _)
                 if number != dialog.question => {}
+            Update::Balance(number, _) if number != dialog.balances => {}
+            Update::Balance(_, balance) => dialog.balance = balance,
             Update::Ready(_, start) => {
                 let common = (*start).as_ref().ok().map(|start| start.common);
                 dialog.start = Some(*start);
@@ -1001,6 +1016,7 @@ impl App {
                 dialog.version += 1;
                 if let Some(common) = common {
                     self.common_is_set(common);
+                    self.ask_for_balance(id);
                 }
             }
             Update::Details(_, details) => {
@@ -1100,6 +1116,7 @@ impl App {
         if full && index == self.current {
             self.notice = "the context is nearly full: a new dialog may be needed".into();
         }
+        self.ask_for_balance(id);
     }
 
     pub(super) fn send_message(&mut self) {
@@ -1256,6 +1273,22 @@ impl App {
             if let Some(details) = start.details() {
                 send(Update::Details(number, details));
             }
+        });
+    }
+
+    /// The last amount stays until the answer is here.
+    fn ask_for_balance(&mut self, id: Id) {
+        let Some(dialog) = self.dialog(id) else {
+            return;
+        };
+        let Some(Ok(start)) = &dialog.start else {
+            return;
+        };
+        let server = start.server.clone();
+        dialog.balances += 1;
+        let number = dialog.balances;
+        self.in_background(id, move |send| {
+            send(Update::Balance(number, balance(&server)));
         });
     }
 

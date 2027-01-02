@@ -252,6 +252,42 @@ pub fn models(kind: Kind, answer: &Value) -> Vec<Model> {
         .collect()
 }
 
+/// None if anything in the answer is unexpected, as a part would mislead.
+pub fn balance(answer: &Value) -> Option<String> {
+    if !answer["is_available"].as_bool()? {
+        return Some("no credit".into());
+    }
+    let infos = answer["balance_infos"].as_array()?;
+    if !(1..=2).contains(&infos.len()) {
+        return None;
+    }
+    let amounts: Option<Vec<_>> = infos.iter().map(amount).collect();
+    Some(format!("{} left", amounts?.join(" + ")))
+}
+
+/// As the server wrote it. It goes to the terminal, so nothing else gets through.
+fn amount(info: &Value) -> Option<String> {
+    let currency = info["currency"].as_str()?;
+    let total = info["total_balance"].as_str()?;
+    let (minus, rest) = match total.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", total),
+    };
+    let (whole, part) = rest.split_once('.').unwrap_or((rest, "0"));
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    if total.len() > 12 || !digits(whole) || !digits(part) {
+        return None;
+    }
+    match currency {
+        "USD" => Some(format!("{minus}${rest}")),
+        "CNY" => Some(format!("{minus}¥{rest}")),
+        code if code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase()) => {
+            Some(format!("{code} {total}"))
+        }
+        _ => None,
+    }
+}
+
 pub fn deepseek_details(models: &Value, model: &str) -> Details {
     let mut all = models["data"].as_array().into_iter().flatten();
     let found = all.find(|value| value["id"] == model);
