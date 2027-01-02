@@ -973,7 +973,7 @@ fn the_scroll_bar_shows_the_place_and_can_be_dragged() {
     // A preview in place of the text hides it.
     let mut run = start(&[("a.md", &"line\n\n".repeat(20))], &["a.md"]);
     assert!(handle(&mut run).is_some());
-    run.press("f8");
+    run.press("alt+p");
     assert_eq!(handle(&mut run), None);
 }
 
@@ -1767,7 +1767,7 @@ impl Run {
 fn a_preview_beside_the_source_follows_edits() {
     let mut run = start(&[("a.md", "# Title\n\n- item\n")], &["a.md"]);
     run.wide(100);
-    run.press("f8");
+    run.press("alt+p");
     let screen = run.wide(100);
     assert!(
         screen[1].contains("# Title") && screen[1].ends_with("│ Title"),
@@ -1777,7 +1777,7 @@ fn a_preview_beside_the_source_follows_edits() {
     assert_eq!(run.app.focus, Focus::Editor);
     run.typed("New ");
     assert!(run.wide(100)[1].ends_with("│ New # Title"));
-    run.press("f8");
+    run.press("alt+p");
     assert!(run.wide(100)[1].ends_with("New # Title"));
     assert!(run.app.documents[0].preview.is_none());
 }
@@ -1786,7 +1786,7 @@ fn a_preview_beside_the_source_follows_edits() {
 fn a_preview_in_a_narrow_window_replaces_the_source() {
     let mut run = start(&[("a.md", "# Title\n\nfind me\n")], &["a.md"]);
     run.wide(60);
-    run.press("f8");
+    run.press("alt+p");
     assert_eq!(run.wide(60)[1], "Title");
     // Keys do not change text that is out of sight.
     run.typed("xyz");
@@ -1794,7 +1794,7 @@ fn a_preview_in_a_narrow_window_replaces_the_source() {
     assert_eq!(run.text(), "# Title\n\nfind me\n");
     run.press("esc");
     assert!(run.wide(60)[1].contains("# Title"));
-    run.press("f8");
+    run.press("alt+p");
     assert_eq!(run.wide(60)[1], "Title");
     // Finding brings the source back.
     run.press("ctrl+f");
@@ -1802,7 +1802,7 @@ fn a_preview_in_a_narrow_window_replaces_the_source() {
     run.press("esc");
     run.press("f9");
     assert_eq!(run.wide(60)[1], "Title");
-    run.press("f8");
+    run.press("alt+p");
     assert!(run.wide(60)[1].contains("# Title"));
     assert_eq!(run.app.focus, Focus::Editor);
 }
@@ -1812,7 +1812,7 @@ fn a_preview_scrolls_with_the_source_and_by_itself() {
     let text: String = (0..60).map(|n| format!("para {n}\n\n")).collect();
     let mut run = start(&[("a.md", &text)], &["a.md"]);
     run.wide(100);
-    run.press("f8");
+    run.press("alt+p");
     run.wide(100);
     run.press("ctrl+end");
     let screen = run.wide(100);
@@ -1853,7 +1853,7 @@ fn long_preview(words: usize) -> Run {
     let text: String = (0..30).map(|n| format!("start{n} {words}\n\n")).collect();
     let mut run = start(&[("a.md", &text)], &["a.md"]);
     run.wide(100);
-    run.press("f8");
+    run.press("alt+p");
     run.wide(100);
     run
 }
@@ -1862,7 +1862,7 @@ fn with_preview(paragraphs: usize) -> Run {
     let text: String = (0..paragraphs).map(|n| format!("para {n}\n\n")).collect();
     let mut run = start(&[("a.md", &text), ("b.md", "b")], &["a.md"]);
     run.wide(100);
-    run.press("f8");
+    run.press("alt+p");
     run.wide(100);
     run
 }
@@ -1889,14 +1889,14 @@ fn the_edge_of_a_preview_can_be_dragged() {
     // It keeps its share.
     assert_eq!((run.edge(200), run.edge(70)), (Some(160), None));
     run.wide(100);
-    run.press("f8");
+    run.press("alt+p");
     assert_eq!(run.edge(100), None);
-    run.press("f8");
+    run.press("alt+p");
     assert_eq!(run.edge(100), Some(80));
     let other = run.path("b.md");
     run.app.open(other, false);
     run.until("open", |app| app.documents.len() == 2);
-    run.press("f8");
+    run.press("alt+p");
     assert_eq!(run.edge(100), Some(80));
 }
 
@@ -1962,7 +1962,7 @@ fn a_long_line_stays_when_its_width_changes() {
     let words: String = (0..800).map(|n| format!("w{n} ")).collect();
     let mut run = start(&[("a.md", &words)], &["a.md"]);
     run.wide(100);
-    run.press("f8");
+    run.press("alt+p");
     for _ in 0..15 {
         run.mouse_of(100, MouseEventKind::ScrollDown, 5, 5);
     }
@@ -2079,7 +2079,7 @@ fn a_preview_has_a_scroll_bar() {
     // A short page has no handle, but the same width.
     let mut run = start(&[("a.md", "short\n")], &["a.md"]);
     run.wide(100);
-    run.press("f8");
+    run.press("alt+p");
     assert_eq!(run.bar_of(100), None);
     assert!(run.wide(100)[1].ends_with("│ short"));
     assert_eq!(run.app.document().page().unwrap().area.width, 47);
@@ -2138,7 +2138,7 @@ fn dragging_the_bar_of_a_preview_ends_without_a_release_too() {
                 run.press("esc");
             }
             "closed" => {
-                run.press("f8");
+                run.press("alt+p");
                 run.wide(100);
                 run.mouse_of(100, DRAG, 99, 9);
                 assert_eq!(run.app.document().view.top_line(), 0);
@@ -2245,7 +2245,7 @@ fn a_scrolled_preview_keeps_its_place_when_its_width_changes() {
 fn a_preview_follows_what_is_typed_at_the_end() {
     let mut run = start(&[("a.md", "one\n\ntwo\n\nthree\n\nfour ")], &["a.md"]);
     run.wide(100);
-    run.press("f8");
+    run.press("alt+p");
     run.wide(100);
     run.press("ctrl+end");
     for n in 0..60 {
@@ -2296,7 +2296,7 @@ fn a_narrow_preview_opens_at_the_place_of_the_text() {
         run.mouse_of(70, MouseEventKind::ScrollDown, 5, 5);
     }
     assert_eq!(run.app.document().view.top_line(), 30);
-    run.press("f8");
+    run.press("alt+p");
     assert!(run.wide(70)[1].starts_with("para 15"));
     // And keeps the place that it was scrolled to, from the first time on.
     for _ in 0..2 {
@@ -2350,7 +2350,7 @@ fn a_click_after_changing_tabs_does_not_need_a_drawing() {
     let other = run.path("b.md");
     run.app.open(other, false);
     run.until("open", |app| app.documents.len() == 2);
-    run.press("f8");
+    run.press("alt+p");
     run.wide(100);
     for _ in 0..5 {
         run.app.run_command(Command::EdgeLeft);
@@ -2368,7 +2368,7 @@ fn nothing_of_the_text_shows_through_a_preview_in_its_place() {
         run.app.theme = theme.1;
         run.press("ctrl+a");
         run.wide(60);
-        run.press("f8");
+        run.press("alt+p");
         run.wide(60);
         let mut draw = || {
             let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
@@ -2409,7 +2409,7 @@ fn a_held_bar_belongs_to_one_document() {
     run.until("open", |app| app.documents.len() == 2);
     run.app.document().buffer.insert(&"more\n\n".repeat(50));
     run.press("ctrl+home");
-    run.press("f8");
+    run.press("alt+p");
     run.wide(100);
     run.app.show(0);
     run.mouse_of(100, LEFT, 99, 1);
@@ -2445,7 +2445,7 @@ fn a_scrolled_preview_keeps_its_place_when_its_rows_wrap_anew() {
     let text: String = (0..30).map(|n| format!("start{n} {words}\n\n")).collect();
     let mut run = start(&[("a.md", &text)], &["a.md"]);
     run.wide(100);
-    run.press("f8");
+    run.press("alt+p");
     run.mouse_of(100, LEFT, 99, 6);
     let first = |run: &mut Run| {
         run.wide(100);
@@ -2484,7 +2484,7 @@ fn links_open_files_beside_the_document() {
         &["a.md"],
     );
     run.wide(100);
-    run.press("f8");
+    run.press("alt+p");
     run.wide(100);
     run.press("f9");
     run.press("tab");
@@ -2519,7 +2519,7 @@ fn links_open_files_beside_the_document() {
 #[test]
 fn a_large_text_has_no_preview() {
     let mut run = start(&[("a.md", &"text ".repeat(2_100_000))], &["a.md"]);
-    run.press("f8");
+    run.press("alt+p");
     assert!(run.app.notice.contains("over 10 MB"));
     assert!(run.app.documents[0].preview.is_none());
 }
@@ -3110,7 +3110,7 @@ fn the_mouse_holds_one_edge() {
     run.app.open(run.path("workspace/a.md"), false);
     run.until("open", |app| app.documents[0].path.is_some());
     run.wide(132);
-    run.press("f8");
+    run.press("alt+p");
     assert_eq!((run.tree_width(132), run.edge(132)), (32, Some(50)));
     // Neither is released.
     run.mouse_of(132, LEFT, 31, 3);
@@ -3129,7 +3129,7 @@ fn a_wider_tree_can_hide_the_preview_and_bring_it_back() {
     run.app.open(run.path("workspace/a.md"), false);
     run.until("open", |app| app.documents[0].path.is_some());
     run.wide(120);
-    run.press("f8");
+    run.press("alt+p");
     run.mouse_of(120, LEFT, 31, 3);
     for focus in [Focus::Editor, Focus::Preview] {
         run.app.focus = focus;
@@ -4723,7 +4723,7 @@ fn text_that_is_not_utf8_is_never_replaced_and_says_so() {
 #[test]
 fn a_preview_one_row_high_still_moves_by_a_page() {
     let mut run = start(&[("a.md", "a\n\nb\n\nc\n")], &["a.md"]);
-    run.press("f8");
+    run.press("alt+p");
     run.screen();
     run.app.ask_for_preview();
     run.until("preview", |app| {

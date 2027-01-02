@@ -554,7 +554,7 @@ fn web_links_open_in_the_browser_or_show_their_address() {
     let follow = |variable| {
         let mut editor = Editor::start_with(folder.path(), &["a.md"], variable);
         editor.shows("[link]");
-        editor.send(b"\x1b[19~");
+        editor.send(b"\x1bp");
         editor.shows("│ link");
         editor
     };
