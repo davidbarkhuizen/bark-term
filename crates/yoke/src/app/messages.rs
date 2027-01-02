@@ -6,7 +6,7 @@ use yoke_tui::Place;
 use yoke_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
 use super::preview::Page;
-use super::{App, Focus};
+use super::{App, Focus, WHEEL};
 use crate::command::{self, Command, Movement};
 use crate::export::{Export, Version, zone};
 
@@ -94,6 +94,9 @@ impl Page {
         if let Some(row) = row {
             mark.head = self.sheet.place(row, mark.column);
         }
+        if movement == Movement::Step(Motion::FileEnd) {
+            self.held = None;
+        }
         if !extend {
             mark.anchor = mark.head;
         }
@@ -160,6 +163,36 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    /// Scrolls the messages while yoke asks about a tool.
+    pub(super) fn wheel_in_messages(&mut self, mouse: MouseEvent) {
+        let rows = match mouse.kind {
+            MouseEventKind::ScrollUp => -WHEEL,
+            MouseEventKind::ScrollDown => WHEEL,
+            _ => return,
+        };
+        let at = (mouse.column, mouse.row).into();
+        let inside = self.places.preview.is_some_and(|p| p.contains(at));
+        if let Some(dialog) = &mut self.document().dialog
+            && inside
+        {
+            dialog.page.scroll(rows);
+        }
+    }
+
+    /// Goes to the end if the click is on the mark that says there is more.
+    pub(super) fn click_on_more(&mut self, mouse: MouseEvent) -> bool {
+        let at = (mouse.column, mouse.row).into();
+        let clicked = mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && self.places.more.is_some_and(|more| more.contains(at));
+        let Some(dialog) = &mut self.document().dialog else {
+            return false;
+        };
+        if clicked {
+            dialog.page.go_to_end();
+        }
+        clicked
     }
 
     /// Uses the mouse in the messages, or while it selects there.

@@ -414,3 +414,21 @@ fn the_warning_can_be_off_and_is_not_given_without_a_limit() {
         }
     }
 }
+
+#[test]
+fn a_reply_that_is_asked_for_again_begins_folded() {
+    let (mut run, asked) = workspace("tools = 'on'");
+    run.send("one");
+    let mut first = run.next(&asked);
+    run.opens(&mut first);
+    drop(first);
+    let mut second = run.next(&asked);
+    second.thinks(0..2);
+    second.reply("done");
+    second.end();
+    run.ended();
+    run.press("f9");
+    run.press("ctrl+end");
+    let screen = run.shows("done");
+    assert!(screen.concat().contains("▸ thinking"), "{screen:#?}");
+}

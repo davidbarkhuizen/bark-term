@@ -817,6 +817,201 @@ fn past_thinking_can_be_shown() {
     run.header("7 tokens");
 }
 
+impl Asked {
+    /// Thinks the steps with these numbers, one in a row.
+    fn thinks(&mut self, steps: Range<usize>) {
+        let steps: String = steps.map(|i| format!("step {i}.\\n")).collect();
+        self.send(&format!(r#"{{"message":{{"thinking":"{steps}"}}}}"#));
+    }
+}
+
+impl Run {
+    /// Clicks on the row that contains this, and returns its place.
+    #[track_caller]
+    fn click_on(&mut self, text: &str) -> usize {
+        let screen = self.shows(text);
+        let row = screen.iter().position(|row| row.contains(text)).unwrap();
+        let column = screen[row].split(text).next().unwrap().chars().count() as u16;
+        self.mouse(MouseEventKind::Down(MouseButton::Left), column, row as u16);
+        self.mouse(MouseEventKind::Up(MouseButton::Left), column, row as u16);
+        row
+    }
+
+    /// Does something that makes the messages higher, and returns the screen.
+    #[track_caller]
+    fn grows(&mut self, grow: impl FnOnce()) -> Vec<String> {
+        let before = self.height();
+        grow();
+        self.gets_higher(before);
+        self.screen()
+    }
+
+    /// Opens a piece of thinking that grows, with the end in sight.
+    #[track_caller]
+    fn opens(&mut self, reply: &mut Asked) -> usize {
+        reply.thinks(0..2);
+        self.shows("step 1.");
+        let row = self.click_on("▸ thinking");
+        self.shows("▾ thinking");
+        row
+    }
+}
+
+const MORE: &str = "↓ more below";
+
+#[test]
+fn opened_thinking_stays_open_and_in_place() {
+    let (mut run, asked) = dialog();
+    run.send("go");
+    let mut reply = next(&asked);
+    let row = run.opens(&mut reply);
+    let stays = |screen: &[String]| {
+        assert!(screen[row].starts_with("▾ thinking"), "{screen:#?}");
+        assert!(screen[row + 1].starts_with("step 0."), "{screen:#?}");
+    };
+    stays(&run.grows(|| reply.thinks(2..30)));
+    stays(&run.grows(|| reply.reply("one\\n\\ntwo")));
+    run.mouse(MouseEventKind::Moved, 3, 3);
+    stays(&run.grows(|| reply.reply("\\n\\nthree")));
+    reply.end();
+    run.header("7 tokens");
+    stays(&run.screen());
+
+    // Both stay open, in another width and after another tab.
+    run.send("more");
+    let mut second = next(&asked);
+    run.opens(&mut second);
+    let open = |run: &Run| {
+        let sheet = &front(&run.app).page.sheet;
+        let text = sheet.text(sheet.place(0, 0), sheet.end());
+        text.matches("▾ thinking").count()
+    };
+    assert_eq!(open(&run), 2);
+    run.app.open(run.path("a.txt"), false);
+    run.until("open", |app| app.documents.len() == 2);
+    run.screen();
+    run.app.show(0);
+    let mut terminal = Terminal::new(TestBackend::new(50, 12)).unwrap();
+    terminal.draw(|frame| run.app.draw(frame)).unwrap();
+    run.app.ask_for_dialog();
+    run.until("width", |app| front(app).page.sheet.width == 49);
+    assert_eq!(open(&run), 2);
+}
+
+#[test]
+fn thinking_that_is_not_opened_passes_by() {
+    let (mut run, asked) = dialog();
+    run.send("go");
+    let mut reply = next(&asked);
+    reply.thinks(0..3);
+    let screen = run.shows("step 2.");
+    assert!(screen.iter().any(|row| row.contains("▸ thinking")));
+    reply.thinks(3..30);
+    let screen = run.shows("step 29.");
+    assert!(!screen.concat().contains(MORE), "{screen:#?}");
+    reply.reply("done");
+    let screen = run.shows("done");
+    assert!(screen.concat().contains("▸ thinking"), "{screen:#?}");
+    assert!(!screen.concat().contains("step"), "{screen:#?}");
+}
+
+#[test]
+fn thinking_stays_open_where_the_user_scrolls_up() {
+    let (mut run, asked) = dialog();
+    run.send("go");
+    let mut reply = next(&asked);
+    reply.thinks(0..30);
+    run.shows("step 29.");
+    run.mouse(MouseEventKind::ScrollUp, 3, 3);
+    let screen = run.screen();
+    assert!(screen[2].starts_with("step 22."), "{screen:#?}");
+    let screen = run.grows(|| reply.reply("done"));
+    assert!(screen[2].starts_with("step 22."), "{screen:#?}");
+}
+
+#[test]
+fn only_the_user_follows_again_after_opening() {
+    let (mut run, asked) = dialog();
+    run.send("go");
+    let mut reply = next(&asked);
+    run.opens(&mut reply);
+    let mut last = 2;
+    let ways = ["wheel", "end", "ctrl+end", "bar", "mark", "close"];
+    for way in ways {
+        run.grows(|| reply.thinks(last..last + 20));
+        last += 20;
+        let before = front(&run.app).page.top;
+        match way {
+            "wheel" => {
+                for _ in 0..40 {
+                    run.mouse(MouseEventKind::ScrollDown, 3, 3);
+                }
+            }
+            "bar" => {
+                let handle = front(&run.app).page.handle().unwrap();
+                run.mouse(MouseEventKind::Down(MouseButton::Left), 69, handle.y);
+                run.mouse(MouseEventKind::Drag(MouseButton::Left), 69, 11);
+                run.mouse(MouseEventKind::Up(MouseButton::Left), 69, 11);
+            }
+            "mark" => {
+                run.click_on(MORE);
+            }
+            // Its text is above the end, so it is all in sight then.
+            "close" => {
+                run.app.focus = Focus::Preview;
+                while !run.screen().concat().contains("▾ thinking") {
+                    run.press("pageup");
+                }
+                run.click_on("▾ thinking");
+            }
+            key => {
+                run.app.focus = Focus::Preview;
+                run.press(key);
+            }
+        }
+        if way != "close" {
+            let screen = run.screen();
+            assert!(front(&run.app).page.top > before, "{way}");
+            assert!(!screen.concat().contains(MORE), "{way}: {screen:#?}");
+        }
+        let next = format!("step {last}.");
+        if way == "wheel" {
+            let screen = run.grows(|| reply.thinks(last..last + 1));
+            assert!(!screen.concat().contains(&next), "{screen:#?}");
+            assert!(screen[7].contains(MORE), "{screen:#?}");
+        } else {
+            reply.thinks(last..last + 1);
+            run.shows(&next);
+        }
+        last += 1;
+        // It is held again for the next way.
+        run.mouse(MouseEventKind::ScrollUp, 3, 3);
+    }
+}
+
+#[test]
+fn a_mark_says_that_there_is_more_below() {
+    let (mut run, asked) = dialog();
+    run.exchange(&asked, "go", "one\\n\\ntwo\\n\\nthree\\n\\nfour");
+    run.shows("four");
+    run.app.open(run.path("a.txt"), false);
+    run.until("open", |app| app.documents.len() == 2);
+    run.app.run_command(Command::Attach);
+    assert!(!run.screen().concat().contains(MORE));
+    run.mouse(MouseEventKind::ScrollUp, 3, 3);
+    let line = run.screen()[7].clone();
+    assert!(line.starts_with("─ attached: a.txt (1 KB) ─"), "{line}");
+    assert!(line.trim_end().ends_with(MORE), "{line}");
+    let mut terminal = Terminal::new(TestBackend::new(24, 12)).unwrap();
+    terminal.draw(|frame| run.app.draw(frame)).unwrap();
+    let line = rows(terminal.backend().buffer())[7].clone();
+    assert!(line.starts_with("─ attach"), "{line}");
+    assert!(line.trim_end().ends_with(MORE), "{line}");
+    run.screen();
+    run.click_on(MORE);
+    assert!(!run.screen().concat().contains(MORE));
+}
+
 #[test]
 fn steps_are_shown_folded_and_sent_again() {
     let (mut run, asked) = dialog();

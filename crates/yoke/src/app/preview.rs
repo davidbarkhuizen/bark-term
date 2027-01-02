@@ -48,6 +48,9 @@ pub struct Page {
     pub link: Option<usize>,
     /// Only in the messages of a dialog.
     pub mark: Option<Mark>,
+    /// The row that the user opened last, in the messages of a dialog. They
+    /// stay where they are until the user goes to the end.
+    pub held: Option<usize>,
 }
 
 impl Preview {
@@ -133,6 +136,9 @@ impl Page {
         if let Some(above) = above {
             self.top = above.round() as usize;
             self.scrolled = true;
+            if self.is_at_end() {
+                self.held = None;
+            }
         }
     }
 
@@ -140,6 +146,11 @@ impl Page {
         self.top = self.top.saturating_add_signed(rows);
         self.scrolled = true;
         self.keep_inside();
+    }
+
+    pub fn go_to_end(&mut self) {
+        self.held = None;
+        self.scroll(isize::MAX);
     }
 
     fn last_top(&self) -> usize {
@@ -250,7 +261,7 @@ impl App {
                 Movement::PageUp => page.scroll(-far),
                 Movement::PageDown => page.scroll(far),
                 Movement::Step(Motion::LineStart | Motion::FileStart) => page.scroll(isize::MIN),
-                Movement::Step(Motion::LineEnd | Motion::FileEnd) => page.scroll(isize::MAX),
+                Movement::Step(Motion::LineEnd | Motion::FileEnd) => page.go_to_end(),
                 Movement::Step(_) => {}
             },
             Command::Indent | Command::Outdent => {

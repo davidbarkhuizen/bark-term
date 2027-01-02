@@ -8,6 +8,8 @@ pub struct Theme {
     pub text: Style,
     /// Line numbers, and other text that matters less.
     pub dim: Style,
+    /// What a model thought.
+    pub thinking: Style,
     pub current_number: Style,
     pub current_line: Style,
     pub selection: Style,
@@ -82,6 +84,7 @@ impl Theme {
     pub const TERMINAL: Self = Self {
         text: Style::new(),
         dim: Style::new().fg(Color::DarkGray),
+        thinking: Style::new().fg(Color::Yellow),
         current_number: Style::new().add_modifier(Modifier::BOLD),
         // No colour is sure to suit both light and dark backgrounds.
         current_line: Style::new(),
@@ -112,6 +115,7 @@ impl Theme {
     pub const DARK: Self = Self {
         text: on(252, 234),
         dim: on(243, 234),
+        thinking: on(172, 234),
         current_number: on(255, 234).add_modifier(Modifier::BOLD),
         current_line: bg(236),
         selection: bg(24),
@@ -129,6 +133,7 @@ impl Theme {
     pub const LIGHT: Self = Self {
         text: on(235, 231),
         dim: on(244, 231),
+        thinking: on(130, 231),
         current_number: on(232, 231).add_modifier(Modifier::BOLD),
         current_line: bg(255),
         selection: bg(153),
@@ -153,10 +158,11 @@ impl Theme {
     }
 
     /// The parts of the screen, by the names that theme files use.
-    pub fn screen(&mut self) -> [(&'static str, &mut Style); 13] {
+    pub fn screen(&mut self) -> [(&'static str, &mut Style); 14] {
         [
             ("text", &mut self.text),
             ("dim", &mut self.dim),
+            ("thinking", &mut self.thinking),
             ("current-number", &mut self.current_number),
             ("current-line", &mut self.current_line),
             ("selection", &mut self.selection),

@@ -231,6 +231,43 @@ fn nothing_that_a_tool_found_is_sent_before_the_user_agrees() {
 }
 
 #[test]
+fn the_wheel_scrolls_while_yoke_asks_about_a_tool() {
+    let (mut run, asked) = workspace("tools = 'ask'");
+    run.send("why?");
+    run.next(&asked).call(&[READ]);
+    run.asks_to_send();
+    run.shows("▸ read_file");
+    let question = run.question().to_owned();
+    let top = front(&run.app).page.top;
+    run.mouse(MouseEventKind::ScrollUp, 3, 3);
+    assert!(front(&run.app).page.top < top);
+    assert!(run.screen()[2].contains("You"));
+    // Nothing else of the mouse reaches the messages.
+    run.click_on("▸ thinking");
+    assert!(run.screen().concat().contains("▸ thinking"));
+    assert_eq!(run.question(), question);
+    run.answer("s");
+    assert_eq!(run.next(&asked).results(), ["1: text\n"]);
+}
+
+#[test]
+fn opened_thinking_stays_open_when_its_step_ends() {
+    let (mut run, asked) = workspace("tools = 'on'");
+    run.send("why?");
+    let mut first = run.next(&asked);
+    let row = run.opens(&mut first);
+    first.call(&[READ]);
+    let second = run.next(&asked);
+    run.until("step", |app| front(app).exchanges()[0].steps.len() == 1);
+    run.app.ask_for_dialog();
+    run.quiet();
+    let screen = run.screen();
+    assert!(screen[row].starts_with("▾ thinking"), "{screen:#?}");
+    assert!(screen[row + 1].starts_with("step 0."), "{screen:#?}");
+    run.ends(second, "done");
+}
+
+#[test]
 fn the_user_can_refuse_or_always_agree() {
     let (mut run, asked) = workspace("tools = 'ask'");
     fs::write(run.path("secret"), "hidden\n").unwrap();

@@ -506,8 +506,9 @@ impl Dialog {
             running.round.last = step.calls.iter().any(|(_, outcome)| outcome.is_last());
         }
         self.running = Some(running);
+        self.forget_rows();
         self.version += 1;
-        self.page.scroll(isize::MAX);
+        self.page.go_to_end();
         self.at_end = true;
     }
 
@@ -672,6 +673,7 @@ impl App {
             exchange.reply.clear();
             exchange.thinking.clear();
         }
+        dialog.forget_rows();
         self.ask_model(id);
     }
 
